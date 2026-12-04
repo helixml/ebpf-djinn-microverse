@@ -1,0 +1,31 @@
+services:
+  server:
+    build: .
+    hostname: real-server
+    privileged: true
+    networks:
+      labnet:
+        ipv4_address: 172.30.77.10
+
+  alice:
+    image: debian:bookworm-slim
+    hostname: alice
+    command: ["sleep", "infinity"]
+    networks:
+      labnet:
+        ipv4_address: 172.30.77.20
+
+  attacker:
+    image: debian:bookworm-slim
+    hostname: attacker
+    command: ["sleep", "infinity"]
+    networks:
+      labnet:
+        ipv4_address: 172.30.77.66
+
+networks:
+  labnet:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.77.0/24
