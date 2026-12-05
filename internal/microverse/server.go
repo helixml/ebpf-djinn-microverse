@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"strings"
+	"syscall"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/term"
@@ -22,9 +23,9 @@ type Server struct {
 	Hostname   string
 	Logger     *log.Logger
 
-	ln       *net.TCPListener
-	rawFile  *os.File
-	sshCfg   *ssh.ServerConfig
+	ln         *net.TCPListener
+	listenerFD int
+	sshCfg     *ssh.ServerConfig
 }
 
 // NewServer binds a hidden TCP listener (by default on an unroutable loopback
@@ -69,10 +70,31 @@ func NewServer(listenAddr, hostname string, logger *log.Logger) (*Server, error)
 		return nil, fmt.Errorf("expected *net.TCPListener for %s", listenAddr)
 	}
 
-	f, err := ln.File()
+	// Duplicate the listener FD via SyscallConn and keep it as a raw int rather
+	// than using ln.File() or os.File.Fd(): both clear O_NONBLOCK on the shared
+	// socket file description, which makes Accept() block in the kernel and
+	// deadlocks ln.Close() during graceful shutdown.
+	rawConn, err := ln.SyscallConn()
 	if err != nil {
 		ln.Close()
-		return nil, fmt.Errorf("dup listener fd: %w", err)
+		return nil, fmt.Errorf("get listener syscall conn: %w", err)
+	}
+	dupFD := -1
+	var dupErr error
+	if err := rawConn.Control(func(fd uintptr) {
+		r1, _, errno := syscall.Syscall(syscall.SYS_FCNTL, fd, syscall.F_DUPFD_CLOEXEC, 0)
+		if errno != 0 {
+			dupErr = errno
+			return
+		}
+		dupFD = int(r1)
+	}); err != nil {
+		ln.Close()
+		return nil, fmt.Errorf("control listener fd: %w", err)
+	}
+	if dupErr != nil {
+		ln.Close()
+		return nil, fmt.Errorf("dup listener fd: %w", dupErr)
 	}
 
 	return &Server{
@@ -80,14 +102,14 @@ func NewServer(listenAddr, hostname string, logger *log.Logger) (*Server, error)
 		Hostname:   hostname,
 		Logger:     logger,
 		ln:         ln,
-		rawFile:    f,
+		listenerFD: dupFD,
 		sshCfg:     cfg,
 	}, nil
 }
 
 // ListenerFD returns a file descriptor suitable for insertion into BPF_MAP_TYPE_SOCKMAP.
 func (s *Server) ListenerFD() int {
-	return int(s.rawFile.Fd())
+	return s.listenerFD
 }
 
 func (s *Server) Close() error {
@@ -95,8 +117,9 @@ func (s *Server) Close() error {
 	if s.ln != nil {
 		errs = append(errs, s.ln.Close())
 	}
-	if s.rawFile != nil {
-		errs = append(errs, s.rawFile.Close())
+	if s.listenerFD >= 0 {
+		errs = append(errs, syscall.Close(s.listenerFD))
+		s.listenerFD = -1
 	}
 	return errors.Join(errs...)
 }

@@ -77,6 +77,13 @@ struct {
 	__uint(max_entries, 1 << 18); // 256 KiB
 } djinn_events SEC(".maps");
 
+// Load-time defaults in .rodata so signed orchestrators like Helix Cyber
+// (cyberd) can configure ports via shirudo.shield `rodata` before verification.
+// If userspace writes a non-zero ssh_port into djinn_config_map[0], that
+// runtime config takes precedence.
+const volatile __u16 default_ssh_port = 22;
+const volatile __u16 default_tripwire_port = 2375;
+
 static __always_inline void emit_event(__u32 kind, struct bpf_sk_lookup *ctx,
 				       __u32 reason, __u32 hits)
 {
@@ -100,16 +107,15 @@ int djinn_portal(struct bpf_sk_lookup *ctx)
 {
 	__u32 zero = 0;
 	struct djinn_config *cfg;
-	__u16 ssh_port = 22;
-	__u16 tripwire_port = 2375;
+	__u16 ssh_port = default_ssh_port;
+	__u16 tripwire_port = default_tripwire_port;
 
 	if (ctx->family != AF_INET || ctx->protocol != IPPROTO_TCP)
 		return SK_PASS;
 
 	cfg = bpf_map_lookup_elem(&djinn_config_map, &zero);
-	if (cfg) {
-		if (cfg->ssh_port != 0)
-			ssh_port = cfg->ssh_port;
+	if (cfg && cfg->ssh_port != 0) {
+		ssh_port = cfg->ssh_port;
 		tripwire_port = cfg->tripwire_port;
 	}
 

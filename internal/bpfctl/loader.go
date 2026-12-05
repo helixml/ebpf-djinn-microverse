@@ -16,7 +16,8 @@ import (
 )
 
 const (
-	DefaultPinDir = "/sys/fs/bpf/djinn"
+	DefaultPinDir       = "/sys/fs/bpf/djinn"
+	DefaultCyberdMapDir = "/sys/fs/bpf/cyberd/custom/djinn/maps"
 
 	EvTripwireHit   uint32 = 1
 	EvDjinnCaptured uint32 = 2
@@ -86,6 +87,7 @@ type Portal struct {
 	eventsMap  *ebpf.Map
 	reader     *ringbuf.Reader
 	pinDir     string
+	ownsBPF    bool
 }
 
 // LoadAndAttach loads the compiled djinn.bpf.o object, registers the hidden
@@ -114,6 +116,7 @@ func LoadAndAttach(objPath string, listenerFD int, cfg Config, pinDir string) (*
 		configMap:  coll.Maps["djinn_config_map"],
 		eventsMap:  coll.Maps["djinn_events"],
 		pinDir:     pinDir,
+		ownsBPF:    true,
 	}
 
 	if p.sockmap == nil || p.trappedIPs == nil || p.configMap == nil || p.eventsMap == nil {
@@ -175,6 +178,80 @@ func LoadAndAttach(objPath string, listenerFD int, cfg Config, pinDir string) (*
 	return p, nil
 }
 
+// AttachPinned connects to BPF maps already loaded, attached, and pinned by an
+// external orchestrator such as Helix Cyber (`cyberd`), which pins custom CO-RE
+// module maps under /sys/fs/bpf/cyberd/custom/<shield_id>/maps/.
+//
+// In this mode Djinn does not load or attach djinn.bpf.o itself: it only
+// registers the hidden Microverse listener FD into djinn_sockmap[0], optionally
+// overrides djinn_config_map[0] when cfg is non-nil, and reads djinn_events.
+// On Close(), it removes its listener socket from djinn_sockmap[0] and closes
+// its map handles without deleting the orchestrator's bpffs pins.
+func AttachPinned(mapDir string, listenerFD int, cfg *Config) (*Portal, error) {
+	if mapDir == "" {
+		return nil, errors.New("map directory is required")
+	}
+
+	sockmap, err := ebpf.LoadPinnedMap(filepath.Join(mapDir, "djinn_sockmap"), nil)
+	if err != nil {
+		return nil, fmt.Errorf("open pinned djinn_sockmap in %s: %w", mapDir, err)
+	}
+	trappedIPs, err := ebpf.LoadPinnedMap(filepath.Join(mapDir, "djinn_trapped_ips"), nil)
+	if err != nil {
+		_ = sockmap.Close()
+		return nil, fmt.Errorf("open pinned djinn_trapped_ips in %s: %w", mapDir, err)
+	}
+	eventsMap, err := ebpf.LoadPinnedMap(filepath.Join(mapDir, "djinn_events"), nil)
+	if err != nil {
+		_ = sockmap.Close()
+		_ = trappedIPs.Close()
+		return nil, fmt.Errorf("open pinned djinn_events in %s: %w", mapDir, err)
+	}
+
+	var configMap *ebpf.Map
+	if cfg != nil {
+		configMap, err = ebpf.LoadPinnedMap(filepath.Join(mapDir, "djinn_config_map"), nil)
+		if err != nil {
+			_ = sockmap.Close()
+			_ = trappedIPs.Close()
+			_ = eventsMap.Close()
+			return nil, fmt.Errorf("open pinned djinn_config_map in %s: %w", mapDir, err)
+		}
+	}
+
+	p := &Portal{
+		sockmap:    sockmap,
+		trappedIPs: trappedIPs,
+		configMap:  configMap,
+		eventsMap:  eventsMap,
+		pinDir:     mapDir,
+		ownsBPF:    false,
+	}
+
+	var zero uint32
+	val := uint64(listenerFD)
+	if err := p.sockmap.Update(zero, val, ebpf.UpdateAny); err != nil {
+		_ = p.Close()
+		return nil, fmt.Errorf("insert listener fd %d into pinned djinn_sockmap: %w", listenerFD, err)
+	}
+
+	if cfg != nil && cfg.SSHPort != 0 {
+		if err := p.configMap.Update(zero, *cfg, ebpf.UpdateAny); err != nil {
+			_ = p.Close()
+			return nil, fmt.Errorf("write pinned djinn_config_map: %w", err)
+		}
+	}
+
+	rd, err := ringbuf.NewReader(p.eventsMap)
+	if err != nil {
+		_ = p.Close()
+		return nil, fmt.Errorf("open pinned ringbuf reader: %w", err)
+	}
+	p.reader = rd
+
+	return p, nil
+}
+
 func (p *Portal) TrapIP(ip netip.Addr) error {
 	return trapIPInMap(p.trappedIPs, ip)
 }
@@ -200,31 +277,67 @@ func (p *Portal) Close() error {
 	if p.reader != nil {
 		errs = append(errs, p.reader.Close())
 	}
-	if p.netnsLink != nil {
-		errs = append(errs, p.netnsLink.Close())
+	if p.ownsBPF {
+		if p.netnsLink != nil {
+			errs = append(errs, p.netnsLink.Close())
+		}
+		if p.pinDir != "" {
+			_ = os.Remove(filepath.Join(p.pinDir, "trapped_ips"))
+		}
+		if p.coll != nil {
+			p.coll.Close()
+		}
+		return errors.Join(errs...)
 	}
-	if p.pinDir != "" {
-		_ = os.Remove(filepath.Join(p.pinDir, "trapped_ips"))
+
+	// External orchestrator mode (e.g. cyberd): unregister our listener socket
+	// so sk_lookup cleanly falls through to real sshd, and close map handles
+	// without deleting bpffs pins owned by cyberd.
+	if p.sockmap != nil {
+		var zero uint32
+		_ = p.sockmap.Delete(zero)
+		errs = append(errs, p.sockmap.Close())
 	}
-	if p.coll != nil {
-		p.coll.Close()
+	if p.trappedIPs != nil {
+		errs = append(errs, p.trappedIPs.Close())
+	}
+	if p.configMap != nil {
+		errs = append(errs, p.configMap.Close())
+	}
+	if p.eventsMap != nil {
+		errs = append(errs, p.eventsMap.Close())
 	}
 	return errors.Join(errs...)
 }
 
-func TrapPinnedIP(pinDir string, ip netip.Addr) error {
-	m, err := ebpf.LoadPinnedMap(filepath.Join(pinDir, "trapped_ips"), nil)
+func openPinnedTrappedMap(pinDir string) (*ebpf.Map, error) {
+	// Prefer the raw BPF map name pinned by cyberd (`djinn_trapped_ips`), then
+	// fall back to standalone `djinn run`'s legacy pin name (`trapped_ips`).
+	primary := filepath.Join(pinDir, "djinn_trapped_ips")
+	if m, err := ebpf.LoadPinnedMap(primary, nil); err == nil {
+		return m, nil
+	}
+	fallback := filepath.Join(pinDir, "trapped_ips")
+	m, err := ebpf.LoadPinnedMap(fallback, nil)
 	if err != nil {
-		return fmt.Errorf("open pinned map: %w", err)
+		return nil, fmt.Errorf("open pinned map (tried %s and %s): %w", primary, fallback, err)
+	}
+	return m, nil
+}
+
+func TrapPinnedIP(pinDir string, ip netip.Addr) error {
+	m, err := openPinnedTrappedMap(pinDir)
+	if err != nil {
+		return err
 	}
 	defer m.Close()
 	return trapIPInMap(m, ip)
 }
 
 func UntrapPinnedIP(pinDir string, ip netip.Addr) error {
-	m, err := ebpf.LoadPinnedMap(filepath.Join(pinDir, "trapped_ips"), nil)
+	m, err := openPinnedTrappedMap(pinDir)
 	if err != nil {
-		return fmt.Errorf("open pinned map: %w", err)
+		return err
 	}
 	defer m.Close()
 	return untrapIPInMap(m, ip)
@@ -236,9 +349,9 @@ type TrappedRecord struct {
 }
 
 func ListPinnedIPs(pinDir string) ([]TrappedRecord, error) {
-	m, err := ebpf.LoadPinnedMap(filepath.Join(pinDir, "trapped_ips"), nil)
+	m, err := openPinnedTrappedMap(pinDir)
 	if err != nil {
-		return nil, fmt.Errorf("open pinned map: %w", err)
+		return nil, err
 	}
 	defer m.Close()
 

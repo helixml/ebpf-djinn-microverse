@@ -45,6 +45,44 @@ djinn list
 djinn untrap 172.30.77.66
 ```
 
+## Deploy across a fleet through Helix Cyber (`cyberd`)
+
+Instead of running `djinn run` with `CAP_BPF` on every server, you can let **[Helix Cyber](https://cyber.helix.ml)** (`cyberd`) own the signed kernel lifecycle—cryptographic bundle verification, atomic `sk_lookup` attach/upgrade, self-protection, and 90-second dead-man rollback—while running only the memory-only SSH Microverse listener as a lightweight companion process:
+
+1. **Export a signed-ready `shirudo.shield` policy** containing the compiled CO-RE `djinn.bpf.o` object, SHA-256 digest, and `.rodata` port defaults:
+
+   ```bash
+   ./scripts/export-helix-cyber-policy.sh -o djinn-shield.json
+   ```
+
+   Deploy `djinn-shield.json` as a custom CO-RE `shirudo.shield` (`hook: "sk_lookup"`, `target: "stock_ebpf"`, `min_kernel: "5.9"`). `cyberd` verifies the bundle signature and SHA-256 digest, rewrites `.rodata` (`default_ssh_port`, `default_tripwire_port`), attaches `djinn_portal` to the host netns via `BPF_NETNS_SK_LOOKUP`, and pins its maps under:
+
+   ```text
+   /sys/fs/bpf/cyberd/custom/djinn/maps/
+     ├── djinn_sockmap
+     ├── djinn_trapped_ips
+     ├── djinn_config_map
+     └── djinn_events
+   ```
+
+   Across atomic upgrades and `cyberd` restarts, `cyberd` reuses the existing pinned maps so active trapped IPs and the registered Microverse socket survive intact.
+
+2. **Start the Microverse SSH listener** on target hosts pointing at `cyberd`'s pinned map directory:
+
+   ```bash
+   djinn microverse --map-dir /sys/fs/bpf/cyberd/custom/djinn/maps --hostname prod-gpu-01
+   ```
+
+   `djinn microverse` never loads or attaches an eBPF object itself—it binds `127.13.37.1:2222`, registers its listening socket FD in `djinn_sockmap[0]`, and streams kernel ringbuf events alongside Microverse session logs. If `djinn microverse` stops, it removes its FD from `djinn_sockmap[0]` so traffic cleanly falls through (`SK_PASS`) to your real `sshd` without touching `cyberd`'s pins.
+
+3. **Manage trapped IPs live** (auto-detects `/sys/fs/bpf/cyberd/custom/djinn/maps` when standalone `/sys/fs/bpf/djinn` is absent):
+
+   ```bash
+   djinn trap 203.0.113.42
+   djinn list
+   djinn untrap 203.0.113.42
+   ```
+
 ## Two real-world kernel gotchas we hit while building this
 
 1. **Go 1.24 enables MPTCP by default on Linux listeners:** `net.ListenTCP` creates sockets with `IPPROTO_MPTCP` (`262`) on modern Linux kernels, and `BPF_MAP_TYPE_SOCKMAP` rejects them with `EOPNOTSUPP`. Calling `net.ListenConfig.SetMultipathTCP(false)` forces plain `IPPROTO_TCP` (`6`) so `SOCKMAP` accepts the listener FD.
