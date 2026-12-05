@@ -73,13 +73,18 @@ docker run -d \
   -c 'mount -t bpf bpffs /sys/fs/bpf 2>/dev/null || true; exec /usr/local/bin/djinn run --bpf /usr/local/lib/djinn/djinn.bpf.o --listen 127.13.37.1:2222 --ssh-port 22 --tripwire-port 2375 --hostname prod-gpu-01 --pin-dir /sys/fs/bpf/djinn'
 ```
 
-Manage trapped IPs and inspect live logs from the host:
+Manage trapped IPs, inspect live logs, and view attacker telemetry from the host:
 
 ```bash
 docker logs -f djinn-microverse
 docker exec djinn-microverse djinn list
+docker exec djinn-microverse djinn stats
 docker exec djinn-microverse djinn trap 203.0.113.42
 docker exec djinn-microverse djinn untrap 203.0.113.42
+
+# Loopback metrics endpoints (default --metrics-addr 127.0.0.1:9199, set "" to disable)
+curl -s http://127.0.0.1:9199/metrics      # Prometheus exposition
+curl -s http://127.0.0.1:9199/stats.json   # Structured JSON scorecard + recent sessions
 ```
 
 Stopping or removing the container (`docker rm -f djinn-microverse`) detaches the `sk_lookup` program and restores plain `sshd` immediately.
@@ -94,6 +99,9 @@ djinn trap 172.30.77.66
 
 # List currently trapped IPs directly from the pinned BPF map
 djinn list
+
+# Print the attacker trap scorecard (SSH dwell time, max hop depth, files read, canary reads, etc.)
+djinn stats
 
 # Release an IP back to the real sshd
 djinn untrap 172.30.77.66

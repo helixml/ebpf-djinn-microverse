@@ -28,6 +28,7 @@ type Shell struct {
 	History  []string
 	Started  time.Time
 	Cluster  *Cluster
+	Tracker  *SessionTracker
 	OnEvent  func(msg string)
 
 	stack []hopFrame
@@ -111,6 +112,7 @@ func (s *Shell) PopHop() (string, bool) {
 	popped := s.stack[len(s.stack)-1]
 	s.stack = s.stack[:len(s.stack)-1]
 	s.syncActive()
+	s.Tracker.RecordHopExit(s.CurrentHost(), s.HopDepth())
 	label := popped.TargetAs
 	if label == "" {
 		label = popped.Host.Spec.Hostname
@@ -199,6 +201,7 @@ func (s *Shell) execPipeline(cmdLine string) (string, int, bool) {
 	if cmdLine == "" {
 		return "", 0, false
 	}
+	s.Tracker.RecordCommand()
 
 	var redirPath string
 	var redirAppend bool
@@ -244,6 +247,7 @@ func (s *Shell) execPipeline(cmdLine string) (string, int, bool) {
 		if err != nil {
 			return fmt.Sprintf("bash: %s: %v\n", redirPath, err), 1, false
 		}
+		s.Tracker.RecordFileWrite(s.CurrentHost(), target)
 		return "", 0, quit
 	}
 	return out, code, quit
@@ -359,6 +363,7 @@ func (s *Shell) dispatch(args []string, stdin string, hasStdin bool) (string, in
 			if err := s.VFS.WriteFile(abs, "", "-rw-r--r--", s.User, time.Now().UTC()); err != nil {
 				return fmt.Sprintf("touch: cannot touch '%s': %v\n", t, err), 1, false
 			}
+			s.Tracker.RecordFileWrite(s.CurrentHost(), abs)
 		}
 		return "", 0, false
 
@@ -608,12 +613,14 @@ func (s *Shell) cmdSSH(args []string) (string, int, bool) {
 
 	// Remote one-shot execution: ssh host "cmd"
 	if remoteCmd != "" {
+		s.Tracker.RecordRemoteExec(spec.Hostname)
 		s.emitEvent(fmt.Sprintf("lateral-ssh-exec from=%s to=%s(%s) user=%s cmd=%q",
 			s.CurrentHost(), spec.Hostname, spec.IP, targetUser, remoteCmd))
 		cwd := ensureUserHome(targetState.VFS, targetUser)
 		sub := &Shell{
 			Cluster: s.Cluster,
 			Started: s.Started,
+			Tracker: s.Tracker,
 			OnEvent: s.OnEvent,
 			stack: []hopFrame{
 				{
@@ -650,6 +657,7 @@ func (s *Shell) cmdSSH(args []string) (string, int, bool) {
 		TargetAs: targetHost,
 	})
 	s.syncActive()
+	s.Tracker.RecordHop(spec.Hostname, s.HopDepth())
 
 	s.emitEvent(fmt.Sprintf("lateral-ssh-hop from=%s(%s) to=%s(%s) role=%s user=%s depth=%d",
 		fromHost, fromIP, spec.Hostname, spec.IP, spec.Role, targetUser, s.HopDepth()))
@@ -679,6 +687,7 @@ func (s *Shell) cmdSCP(args []string) (string, int, bool) {
 	srcVFS := s.VFS
 	srcCwd := s.Cwd
 	srcUser := s.User
+	srcHostName := s.CurrentHost()
 	if srcHostStr != "" {
 		if srcSpec == nil {
 			return fmt.Sprintf("ssh: Could not resolve hostname %s: Name or service not known\n", srcHostStr), 1, false
@@ -686,11 +695,13 @@ func (s *Shell) cmdSCP(args []string) (string, int, bool) {
 		hs := s.Cluster.GetOrCreateHost(srcSpec)
 		srcVFS = hs.VFS
 		srcCwd = ensureUserHome(srcVFS, srcUser)
+		srcHostName = srcSpec.Hostname
 	}
 
 	dstVFS := s.VFS
 	dstCwd := s.Cwd
 	dstUser := s.User
+	dstHostName := s.CurrentHost()
 	if dstHostStr != "" {
 		if dstSpec == nil {
 			return fmt.Sprintf("ssh: Could not resolve hostname %s: Name or service not known\n", dstHostStr), 1, false
@@ -698,6 +709,7 @@ func (s *Shell) cmdSCP(args []string) (string, int, bool) {
 		hs := s.Cluster.GetOrCreateHost(dstSpec)
 		dstVFS = hs.VFS
 		dstCwd = ensureUserHome(dstVFS, dstUser)
+		dstHostName = dstSpec.Hostname
 	}
 
 	srcAbs := srcVFS.ResolveWithHome(srcCwd, "/home/"+srcUser, srcPath)
@@ -713,6 +725,10 @@ func (s *Shell) cmdSCP(args []string) (string, int, bool) {
 	if err := dstVFS.WriteFile(dstAbs, node.Content, node.Mode, dstUser, time.Now().UTC()); err != nil {
 		return fmt.Sprintf("scp: %s: %v\n", dstPath, err), 1, false
 	}
+
+	s.Tracker.RecordSCP()
+	s.Tracker.RecordFileRead(srcHostName, srcAbs, node.Content)
+	s.Tracker.RecordFileWrite(dstHostName, dstAbs)
 
 	s.emitEvent(fmt.Sprintf("lateral-scp from=%s src=%s dst=%s bytes=%d",
 		s.CurrentHost(), positional[0], positional[1], len(node.Content)))
@@ -804,6 +820,7 @@ func (s *Shell) cmdNmap(args []string) (string, int, bool) {
 		return "Nmap 7.94SVN ( https://nmap.org )\nUsage: nmap [Scan Type(s)] [Options] {target specification}\n", 0, false
 	}
 
+	s.Tracker.RecordNmap()
 	s.emitEvent(fmt.Sprintf("lateral-nmap from=%s target=%s", s.CurrentHost(), target))
 
 	hosts := s.Cluster.ScanSubnet(target)
@@ -1363,6 +1380,7 @@ func (s *Shell) cmdCat(args []string) (string, int, bool) {
 		if n.IsDir {
 			return fmt.Sprintf("cat: %s: Is a directory\n", a), 1, false
 		}
+		s.Tracker.RecordFileRead(s.CurrentHost(), abs, n.Content)
 		b.WriteString(n.Content)
 	}
 	return b.String(), 0, false
@@ -1407,10 +1425,12 @@ func (s *Shell) cmdHead(args []string, stdin string, hasStdin bool) (string, int
 		content = stdin
 	} else {
 		target := files[len(files)-1]
-		n, ok := s.VFS.Lookup(s.resolve(target))
+		abs := s.resolve(target)
+		n, ok := s.VFS.Lookup(abs)
 		if !ok || n.IsDir {
 			return fmt.Sprintf("head: cannot open '%s' for reading: No such file or directory\n", target), 1, false
 		}
+		s.Tracker.RecordFileRead(s.CurrentHost(), abs, n.Content)
 		content = n.Content
 	}
 	lines := strings.Split(strings.TrimSuffix(content, "\n"), "\n")
@@ -1433,10 +1453,12 @@ func (s *Shell) cmdTail(args []string, stdin string, hasStdin bool) (string, int
 		content = stdin
 	} else {
 		target := files[len(files)-1]
-		n, ok := s.VFS.Lookup(s.resolve(target))
+		abs := s.resolve(target)
+		n, ok := s.VFS.Lookup(abs)
 		if !ok || n.IsDir {
 			return fmt.Sprintf("tail: cannot open '%s' for reading: No such file or directory\n", target), 1, false
 		}
+		s.Tracker.RecordFileRead(s.CurrentHost(), abs, n.Content)
 		content = n.Content
 	}
 	lines := strings.Split(strings.TrimSuffix(content, "\n"), "\n")
@@ -1472,10 +1494,12 @@ func (s *Shell) cmdWC(args []string, stdin string, hasStdin bool) (string, int, 
 
 	content := stdin
 	if len(files) > 0 {
-		n, ok := s.VFS.Lookup(s.resolve(files[0]))
+		abs := s.resolve(files[0])
+		n, ok := s.VFS.Lookup(abs)
 		if !ok || n.IsDir {
 			return fmt.Sprintf("wc: %s: No such file or directory\n", files[0]), 1, false
 		}
+		s.Tracker.RecordFileRead(s.CurrentHost(), abs, n.Content)
 		content = n.Content
 	} else if !hasStdin {
 		return "", 0, false
@@ -1500,10 +1524,12 @@ func (s *Shell) cmdSort(args []string, stdin string, hasStdin bool) (string, int
 	content := stdin
 	for _, a := range args {
 		if !strings.HasPrefix(a, "-") {
-			n, ok := s.VFS.Lookup(s.resolve(a))
+			abs := s.resolve(a)
+			n, ok := s.VFS.Lookup(abs)
 			if !ok || n.IsDir {
 				return fmt.Sprintf("sort: cannot read: %s: No such file or directory\n", a), 2, false
 			}
+			s.Tracker.RecordFileRead(s.CurrentHost(), abs, n.Content)
 			content = n.Content
 			break
 		}
@@ -1588,10 +1614,12 @@ func (s *Shell) cmdGrep(args []string, stdin string, hasStdin bool) (string, int
 	var content string
 	if len(positional) >= 2 {
 		target := positional[1]
-		n, ok := s.VFS.Lookup(s.resolve(target))
+		abs := s.resolve(target)
+		n, ok := s.VFS.Lookup(abs)
 		if !ok || n.IsDir {
 			return fmt.Sprintf("grep: %s: No such file or directory\n", target), 2, false
 		}
+		s.Tracker.RecordFileRead(s.CurrentHost(), abs, n.Content)
 		content = n.Content
 	} else if hasStdin {
 		content = stdin

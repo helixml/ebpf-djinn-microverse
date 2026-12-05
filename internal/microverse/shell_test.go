@@ -203,3 +203,59 @@ func TestProceduralSupercomputerLateralMovement(t *testing.T) {
 	}
 }
 
+func TestMetricsCollectionAndExposition(t *testing.T) {
+	m := NewMetrics()
+	m.RecordAuth("password")
+	m.RecordKernelEvent("TRIPWIRE_HIT")
+	m.RecordKernelEvent("DJINN_CAPTURED")
+
+	sh := NewShell("root", "100.103.24.53", "prod-gpu-01")
+	st := m.StartSession("100.103.24.53:51234", "100.103.24.53", "root", sh.CurrentHost())
+	sh.Tracker = st
+
+	sh.Execute("cat /srv/inference/.env")
+	sh.Execute("cat /etc/hostname")
+	sh.Execute("nmap -sn 10.42.0.0/24")
+	sh.Execute("ssh slurm-ctl-01")
+	sh.Execute("ssh train-b200-01")
+	sh.Execute("tail -n 2 /var/log/training/megatron.log")
+	sh.Execute("scp model-vault-01:/mnt/lustre/weights/MANIFEST.json /tmp/")
+	sh.Execute("echo payload > /tmp/drop.sh")
+
+	activeSnap := m.Snapshot()
+	if activeSnap.SessionsActive != 1 || activeSnap.MaxHopDepth != 2 {
+		t.Fatalf("expected 1 active session at depth 2, got active=%d depth=%d", activeSnap.SessionsActive, activeSnap.MaxHopDepth)
+	}
+
+	ended := m.EndSession(st)
+	if ended.MaxHopDepth != 2 || ended.LateralHops != 2 {
+		t.Fatalf("expected max_hop_depth=2 lateral_hops=2, got %+v", ended)
+	}
+	if ended.FilesRead != 4 || ended.CanaryFilesRead != 2 {
+		t.Fatalf("expected files_read=4 canary_files_read=2 (.env + MANIFEST.json), got read=%d canary=%d files=%v",
+			ended.FilesRead, ended.CanaryFilesRead, ended.UniqueFilesRead)
+	}
+	if ended.FilesWritten != 2 || ended.SCPTransfers != 1 || ended.NmapScans != 1 {
+		t.Fatalf("expected files_written=2 scp=1 nmap=1, got %+v", ended)
+	}
+
+	prom := m.RenderPrometheus()
+	for _, want := range []string{
+		"djinn_sessions_total 1",
+		"djinn_max_hop_depth 2",
+		"djinn_files_read_total 4",
+		"djinn_canary_files_read_total 2",
+		"djinn_files_written_total 2",
+		"djinn_scp_transfers_total 1",
+		"djinn_nmap_scans_total 1",
+		`djinn_kernel_events_total{kind="tripwire_hit"} 1`,
+		`djinn_auth_attempts_total{method="password"} 1`,
+		"djinn_ssh_session_duration_seconds_count 1",
+	} {
+		if !strings.Contains(prom, want) {
+			t.Fatalf("prometheus output missing %q:\n%s", want, prom)
+		}
+	}
+}
+
+

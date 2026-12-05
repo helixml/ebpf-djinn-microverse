@@ -22,6 +22,7 @@ type Server struct {
 	ListenAddr string
 	Hostname   string
 	Logger     *log.Logger
+	Metrics    *Metrics
 
 	ln         *net.TCPListener
 	listenerFD int
@@ -44,13 +45,17 @@ func NewServer(listenAddr, hostname string, logger *log.Logger) (*Server, error)
 		return nil, fmt.Errorf("create ssh signer: %w", err)
 	}
 
+	metrics := NewMetrics()
+
 	cfg := &ssh.ServerConfig{
 		ServerVersion: "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13",
 		PasswordCallback: func(c ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
+			metrics.RecordAuth("password")
 			logger.Printf("[microverse] auth accepted (password) user=%q remote=%s password=%q", c.User(), c.RemoteAddr(), string(pass))
 			return &ssh.Permissions{}, nil
 		},
 		PublicKeyCallback: func(c ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+			metrics.RecordAuth("pubkey")
 			logger.Printf("[microverse] auth accepted (pubkey) user=%q remote=%s fp=%s", c.User(), c.RemoteAddr(), ssh.FingerprintSHA256(key))
 			return &ssh.Permissions{}, nil
 		},
@@ -101,6 +106,7 @@ func NewServer(listenAddr, hostname string, logger *log.Logger) (*Server, error)
 		ListenAddr: listenAddr,
 		Hostname:   hostname,
 		Logger:     logger,
+		Metrics:    metrics,
 		ln:         ln,
 		listenerFD: dupFD,
 		sshCfg:     cfg,
@@ -156,9 +162,15 @@ func (s *Server) handleConn(raw net.Conn) {
 		host = remote
 	}
 	sh := NewShell(sshConn.User(), host, s.Hostname)
+	tracker := s.Metrics.StartSession(remote, host, sshConn.User(), sh.CurrentHost())
+	sh.Tracker = tracker
 	sh.OnEvent = func(msg string) {
 		s.Logger.Printf("[microverse] %s remote=%s", msg, remote)
 	}
+	defer func() {
+		snap := s.Metrics.EndSession(tracker)
+		s.Logger.Printf("[microverse] %s", snap.SummaryLine())
+	}()
 
 	for newChan := range chans {
 		if newChan.ChannelType() != "session" {
@@ -169,7 +181,7 @@ func (s *Server) handleConn(raw net.Conn) {
 		if err != nil {
 			continue
 		}
-		go s.handleSession(ch, requests, sh, remote)
+		s.handleSession(ch, requests, sh, remote)
 	}
 }
 
