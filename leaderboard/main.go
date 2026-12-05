@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
@@ -28,7 +30,16 @@ import (
 )
 
 //go:embed ui.html
-var uiHTML []byte
+var rawUIHTML []byte
+
+//go:embed world_land_path.txt
+var worldLandPath string
+
+var renderedUIHTML []byte
+
+func init() {
+	renderedUIHTML = bytes.ReplaceAll(rawUIHTML, []byte("{{WORLD_LAND_PATH}}"), []byte(strings.TrimSpace(worldLandPath)))
+}
 
 const (
 	collectionNodes    = "nodes"
@@ -62,28 +73,28 @@ type telemetryReport struct {
 }
 
 type metricsSnapshot struct {
-	StartedAt               time.Time         `json:"started_at"`
-	UptimeSeconds           float64           `json:"uptime_seconds"`
-	SessionsTotal           uint64            `json:"sessions_total"`
-	SessionsActive          int               `json:"sessions_active"`
-	TotalSSHSeconds         float64           `json:"total_ssh_seconds"`
-	MaxSessionSeconds       float64           `json:"max_session_seconds"`
-	CommandsTotal           uint64            `json:"commands_total"`
-	LateralHopsTotal        uint64            `json:"lateral_hops_total"`
-	LateralExecsTotal       uint64            `json:"lateral_execs_total"`
-	MaxHopDepth             int               `json:"max_hop_depth"`
-	DistinctHostsVisited    int               `json:"distinct_hosts_visited"`
-	FilesReadTotal          uint64            `json:"files_read_total"`
-	CanaryFilesReadTotal    uint64            `json:"canary_files_read_total"`
-	FilesWrittenTotal       uint64            `json:"files_written_total"`
-	SCPTransfersTotal       uint64            `json:"scp_transfers_total"`
-	NmapScansTotal          uint64            `json:"nmap_scans_total"`
-	KernelTripwireHits      uint64            `json:"kernel_tripwire_hits"`
-	KernelCaptured          uint64            `json:"kernel_captured"`
-	JupyterRequestsTotal    uint64            `json:"jupyter_requests_total"`
-	JupyterTrapsTotal       uint64            `json:"jupyter_traps_total"`
-	ActiveSessions          []sessionSnapshot `json:"active_sessions"`
-	RecentSessions          []sessionSnapshot `json:"recent_sessions"`
+	StartedAt            time.Time         `json:"started_at"`
+	UptimeSeconds        float64           `json:"uptime_seconds"`
+	SessionsTotal        uint64            `json:"sessions_total"`
+	SessionsActive       int               `json:"sessions_active"`
+	TotalSSHSeconds      float64           `json:"total_ssh_seconds"`
+	MaxSessionSeconds    float64           `json:"max_session_seconds"`
+	CommandsTotal        uint64            `json:"commands_total"`
+	LateralHopsTotal     uint64            `json:"lateral_hops_total"`
+	LateralExecsTotal    uint64            `json:"lateral_execs_total"`
+	MaxHopDepth          int               `json:"max_hop_depth"`
+	DistinctHostsVisited int               `json:"distinct_hosts_visited"`
+	FilesReadTotal       uint64            `json:"files_read_total"`
+	CanaryFilesReadTotal uint64            `json:"canary_files_read_total"`
+	FilesWrittenTotal    uint64            `json:"files_written_total"`
+	SCPTransfersTotal    uint64            `json:"scp_transfers_total"`
+	NmapScansTotal       uint64            `json:"nmap_scans_total"`
+	KernelTripwireHits   uint64            `json:"kernel_tripwire_hits"`
+	KernelCaptured       uint64            `json:"kernel_captured"`
+	JupyterRequestsTotal uint64            `json:"jupyter_requests_total"`
+	JupyterTrapsTotal    uint64            `json:"jupyter_traps_total"`
+	ActiveSessions       []sessionSnapshot `json:"active_sessions"`
+	RecentSessions       []sessionSnapshot `json:"recent_sessions"`
 }
 
 type sessionSnapshot struct {
@@ -110,18 +121,30 @@ type sessionSnapshot struct {
 }
 
 // Public API response types.
+type leaderboardFilter struct {
+	Range   string `json:"range"`
+	From    string `json:"from,omitempty"`
+	To      string `json:"to,omitempty"`
+	Country string `json:"country,omitempty"`
+}
+
 type leaderboardResponse struct {
-	GeneratedAt time.Time        `json:"generated_at"`
-	Summary     globalSummary    `json:"summary"`
-	Agents      []agentEntry     `json:"agents"`
-	Sessions    []sessionEntry   `json:"sessions"`
-	Nodes       []nodeEntry      `json:"nodes"`
+	GeneratedAt   time.Time          `json:"generated_at"`
+	Filter        leaderboardFilter  `json:"filter"`
+	Summary       globalSummary      `json:"summary"`
+	TimeSeries    []timeBucket       `json:"timeseries"`
+	Distributions distributionStats  `json:"distributions"`
+	Geo           geoSummary         `json:"geo"`
+	Agents        []agentEntry       `json:"agents"`
+	Sessions      []sessionEntry     `json:"sessions"`
+	Nodes         []nodeEntry        `json:"nodes"`
 }
 
 type globalSummary struct {
 	NodesTotal           int     `json:"nodes_total"`
 	NodesOnline          int     `json:"nodes_online"`
 	UniqueAgents         int     `json:"unique_agents"`
+	UniqueCountries      int     `json:"unique_countries"`
 	SessionsTotal        int     `json:"sessions_total"`
 	SessionsActive       int     `json:"sessions_active"`
 	TotalDwellSeconds    float64 `json:"total_dwell_seconds"`
@@ -135,9 +158,73 @@ type globalSummary struct {
 	KernelTripwireHits   int     `json:"kernel_tripwire_hits"`
 }
 
+type timeBucket struct {
+	Bucket       string  `json:"bucket"`
+	Label        string  `json:"label"`
+	Sessions     int     `json:"sessions"`
+	UniqueAgents int     `json:"unique_agents"`
+	DwellSeconds float64 `json:"dwell_seconds"`
+	Commands     int     `json:"commands"`
+	Canaries     int     `json:"canaries"`
+}
+
+type distributionStats struct {
+	Sources         []sourceSlice   `json:"sources"`
+	DurationBuckets []labeledBucket `json:"duration_buckets"`
+	DepthBuckets    []labeledBucket `json:"depth_buckets"`
+}
+
+type sourceSlice struct {
+	Source       string  `json:"source"`
+	Sessions     int     `json:"sessions"`
+	DwellSeconds float64 `json:"dwell_seconds"`
+}
+
+type labeledBucket struct {
+	Label string `json:"label"`
+	Count int    `json:"count"`
+}
+
+type geoSummary struct {
+	Countries     []countryStat `json:"countries"`
+	Points        []geoPoint    `json:"points"`
+	LocalSessions int           `json:"local_sessions"`
+}
+
+type countryStat struct {
+	CountryCode  string  `json:"country_code"`
+	CountryName  string  `json:"country_name"`
+	UniqueAgents int     `json:"unique_agents"`
+	Sessions     int     `json:"sessions"`
+	DwellSeconds float64 `json:"dwell_seconds"`
+	Commands     int     `json:"commands"`
+	Canaries     int     `json:"canaries"`
+	Active       bool    `json:"active"`
+}
+
+type geoPoint struct {
+	ID           string  `json:"id"`
+	CountryCode  string  `json:"country_code"`
+	CountryName  string  `json:"country_name"`
+	City         string  `json:"city"`
+	ASNOrg       string  `json:"asn_org,omitempty"`
+	Lat          float64 `json:"lat"`
+	Lon          float64 `json:"lon"`
+	UniqueAgents int     `json:"unique_agents"`
+	Sessions     int     `json:"sessions"`
+	DwellSeconds float64 `json:"dwell_seconds"`
+	Commands     int     `json:"commands"`
+	Canaries     int     `json:"canaries"`
+	Active       bool    `json:"active"`
+}
+
 type agentEntry struct {
 	AgentID           string   `json:"agent_id"`
 	AgentIPMasked     string   `json:"agent_ip_masked"`
+	CountryCode       string   `json:"country_code"`
+	CountryName       string   `json:"country_name"`
+	City              string   `json:"city,omitempty"`
+	ASNOrg            string   `json:"asn_org,omitempty"`
 	Active            bool     `json:"active"`
 	SessionsTotal     int      `json:"sessions_total"`
 	TotalDwellSeconds float64  `json:"total_dwell_seconds"`
@@ -160,6 +247,10 @@ type sessionEntry struct {
 	Source          string   `json:"source"`
 	AgentID         string   `json:"agent_id"`
 	AgentIPMasked   string   `json:"agent_ip_masked"`
+	CountryCode     string   `json:"country_code"`
+	CountryName     string   `json:"country_name"`
+	City            string   `json:"city,omitempty"`
+	ASNOrg          string   `json:"asn_org,omitempty"`
 	User            string   `json:"user"`
 	Active          bool     `json:"active"`
 	StartedAt       string   `json:"started_at"`
@@ -193,6 +284,15 @@ type nodeEntry struct {
 	KernelTripwireHits   int     `json:"kernel_tripwire_hits"`
 	UptimeSeconds        float64 `json:"uptime_seconds"`
 	LastSeenAt           string  `json:"last_seen_at"`
+}
+
+type queryParams struct {
+	Range   string
+	From    time.Time
+	To      time.Time
+	Country string
+	SortBy  string
+	Limit   int
 }
 
 // ipLimiter implements a lightweight per-IP sliding window limiter for /api/djinn/ingest.
@@ -242,23 +342,61 @@ func (l *ipLimiter) Allow(ip string, now time.Time) bool {
 func main() {
 	app := pocketbase.New()
 	cfg := loadConfig()
+	var geo *geoResolver
 
 	app.OnBootstrap().BindFunc(func(e *core.BootstrapEvent) error {
 		if err := e.Next(); err != nil {
 			return err
 		}
-		return ensureSchema(e.App)
+		if err := ensureSchema(e.App); err != nil {
+			return err
+		}
+		geo = newGeoResolver(e.App)
+		go backfillSessionGeo(e.App, geo)
+		return nil
 	})
 
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
-		// Disable first-run superuser installer URL banner in container logs.
 		se.InstallerFunc = nil
-		registerRoutes(se.App, se.Router, cfg)
+		if geo == nil {
+			geo = newGeoResolver(se.App)
+		}
+		registerRoutes(se.App, se.Router, cfg, geo)
 		return se.Next()
 	})
 
 	if err := app.Start(); err != nil {
 		log.Fatal(err)
+	}
+}
+
+func backfillSessionGeo(app core.App, geo *geoResolver) {
+	if app == nil || geo == nil {
+		return
+	}
+	recs, err := app.FindRecordsByFilter(collectionSessions, "country_code = '' || country_code = 'UN'", "", 500, 0)
+	if err != nil {
+		return
+	}
+	for _, rec := range recs {
+		rawIP := rec.GetString("agent_ip")
+		if rawIP == "" {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		info := geo.Resolve(ctx, rawIP)
+		cancel()
+		if info.CountryCode == "" {
+			continue
+		}
+		rec.Set("country_code", info.CountryCode)
+		rec.Set("country_name", info.CountryName)
+		rec.Set("city", info.City)
+		rec.Set("asn_org", info.ASNOrg)
+		rec.Set("lat", info.Lat)
+		rec.Set("lon", info.Lon)
+		rec.Set("has_coords", info.HasCoords)
+		_ = app.Save(rec)
 	}
 }
 
@@ -298,7 +436,7 @@ func ensureSchema(app core.App) error {
 		}
 	}
 
-	if _, err := app.FindCollectionByNameOrId(collectionSessions); err != nil {
+	if existing, err := app.FindCollectionByNameOrId(collectionSessions); err != nil {
 		c := core.NewBaseCollection(collectionSessions)
 		c.Fields.Add(
 			&core.TextField{Name: "session_key", Required: true, Max: 256},
@@ -309,6 +447,13 @@ func ensureSchema(app core.App) error {
 			&core.TextField{Name: "agent_id", Max: 64},
 			&core.TextField{Name: "agent_ip", Max: 64},
 			&core.TextField{Name: "agent_ip_masked", Max: 64},
+			&core.TextField{Name: "country_code", Max: 16},
+			&core.TextField{Name: "country_name", Max: 96},
+			&core.TextField{Name: "city", Max: 96},
+			&core.TextField{Name: "asn_org", Max: 128},
+			&core.NumberField{Name: "lat"},
+			&core.NumberField{Name: "lon"},
+			&core.BoolField{Name: "has_coords"},
 			&core.TextField{Name: "user", Max: 64},
 			&core.BoolField{Name: "active"},
 			&core.TextField{Name: "started_at", Max: 64},
@@ -329,22 +474,63 @@ func ensureSchema(app core.App) error {
 		c.AddIndex("idx_sessions_key", true, "session_key", "")
 		c.AddIndex("idx_sessions_node_id", false, "node_id", "")
 		c.AddIndex("idx_sessions_agent_id", false, "agent_id", "")
+		c.AddIndex("idx_sessions_country", false, "country_code", "")
 		if err := app.Save(c); err != nil {
 			return fmt.Errorf("create %s collection: %w", collectionSessions, err)
+		}
+	} else {
+		// Idempotently migrate existing sessions collection to add GeoIP fields.
+		changed := false
+		addIfMissing := func(f core.Field) {
+			if existing.Fields.GetByName(f.GetName()) == nil {
+				existing.Fields.Add(f)
+				changed = true
+			}
+		}
+		addIfMissing(&core.TextField{Name: "country_code", Max: 16})
+		addIfMissing(&core.TextField{Name: "country_name", Max: 96})
+		addIfMissing(&core.TextField{Name: "city", Max: 96})
+		addIfMissing(&core.TextField{Name: "asn_org", Max: 128})
+		addIfMissing(&core.NumberField{Name: "lat"})
+		addIfMissing(&core.NumberField{Name: "lon"})
+		addIfMissing(&core.BoolField{Name: "has_coords"})
+		if changed {
+			existing.AddIndex("idx_sessions_country", false, "country_code", "")
+			if err := app.Save(existing); err != nil {
+				return fmt.Errorf("migrate %s collection: %w", collectionSessions, err)
+			}
+		}
+	}
+
+	if _, err := app.FindCollectionByNameOrId(collectionGeoCache); err != nil {
+		c := core.NewBaseCollection(collectionGeoCache)
+		c.Fields.Add(
+			&core.TextField{Name: "ip", Required: true, Max: 64},
+			&core.TextField{Name: "country_code", Max: 16},
+			&core.TextField{Name: "country_name", Max: 96},
+			&core.TextField{Name: "city", Max: 96},
+			&core.TextField{Name: "asn_org", Max: 128},
+			&core.NumberField{Name: "lat"},
+			&core.NumberField{Name: "lon"},
+			&core.BoolField{Name: "has_coords"},
+		)
+		c.AddIndex("idx_geo_cache_ip", true, "ip", "")
+		if err := app.Save(c); err != nil {
+			return fmt.Errorf("create %s collection: %w", collectionGeoCache, err)
 		}
 	}
 
 	return nil
 }
 
-func registerRoutes(app core.App, r *router.Router[*core.RequestEvent], cfg config) {
+func registerRoutes(app core.App, r *router.Router[*core.RequestEvent], cfg config, geo *geoResolver) {
 	limiter := newIPLimiter(maxRatePerMinute, time.Minute)
 	var ingestMu sync.Mutex
 
 	r.GET("/", func(e *core.RequestEvent) error {
 		e.Response.Header().Set("Content-Type", "text/html; charset=utf-8")
 		e.Response.Header().Set("Cache-Control", "no-store")
-		_, err := e.Response.Write(uiHTML)
+		_, err := e.Response.Write(renderedUIHTML)
 		return err
 	})
 
@@ -400,7 +586,7 @@ func registerRoutes(app core.App, r *router.Router[*core.RequestEvent], cfg conf
 		ingestMu.Lock()
 		defer ingestMu.Unlock()
 
-		upserted, err := ingestReport(app, cfg, clientIP, report, time.Now().UTC())
+		upserted, err := ingestReport(e.Request.Context(), app, cfg, geo, clientIP, report, time.Now().UTC())
 		if err != nil {
 			return e.JSON(http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		}
@@ -416,21 +602,10 @@ func registerRoutes(app core.App, r *router.Router[*core.RequestEvent], cfg conf
 		setCORS(e.Response)
 		e.Response.Header().Set("Cache-Control", "no-store")
 
-		sortBy := strings.ToLower(strings.TrimSpace(e.Request.URL.Query().Get("sort")))
-		if sortBy == "" {
-			sortBy = "duration"
-		}
-		limit := 50
-		if raw := strings.TrimSpace(e.Request.URL.Query().Get("limit")); raw != "" {
-			if n, err := strconv.Atoi(raw); err == nil && n > 0 {
-				if n > 200 {
-					n = 200
-				}
-				limit = n
-			}
-		}
+		now := time.Now().UTC()
+		qp := parseLeaderboardQuery(e.Request, now)
 
-		resp, err := buildLeaderboard(app, sortBy, limit, time.Now().UTC())
+		resp, err := buildLeaderboard(app, qp, now)
 		if err != nil {
 			return e.JSON(http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		}
@@ -438,12 +613,90 @@ func registerRoutes(app core.App, r *router.Router[*core.RequestEvent], cfg conf
 	})
 }
 
+func parseLeaderboardQuery(req *http.Request, now time.Time) queryParams {
+	q := req.URL.Query()
+	sortBy := strings.ToLower(strings.TrimSpace(q.Get("sort")))
+	if sortBy == "" {
+		sortBy = "duration"
+	}
+	limit := 100
+	if raw := strings.TrimSpace(q.Get("limit")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			if n > 200 {
+				n = 200
+			}
+			limit = n
+		}
+	}
+
+	country := strings.ToUpper(strings.TrimSpace(q.Get("country")))
+	rangeParam := strings.ToLower(strings.TrimSpace(q.Get("range")))
+	fromStr := strings.TrimSpace(q.Get("from"))
+	toStr := strings.TrimSpace(q.Get("to"))
+
+	var fromT, toT time.Time
+	if fromStr != "" || toStr != "" {
+		rangeParam = "custom"
+		if fromStr != "" {
+			fromT = parseFilterDate(fromStr, false)
+		}
+		if toStr != "" {
+			toT = parseFilterDate(toStr, true)
+		}
+		if !fromT.IsZero() && !toT.IsZero() && fromT.After(toT) {
+			fromT, toT = toT, fromT
+		}
+	} else {
+		switch rangeParam {
+		case "24h":
+			fromT = now.Add(-24 * time.Hour)
+			toT = now
+		case "7d":
+			fromT = now.Add(-7 * 24 * time.Hour)
+			toT = now
+		case "30d":
+			fromT = now.Add(-30 * 24 * time.Hour)
+			toT = now
+		case "90d":
+			fromT = now.Add(-90 * 24 * time.Hour)
+			toT = now
+		default:
+			rangeParam = "all"
+		}
+	}
+
+	return queryParams{
+		Range:   rangeParam,
+		From:    fromT,
+		To:      toT,
+		Country: country,
+		SortBy:  sortBy,
+		Limit:   limit,
+	}
+}
+
+func parseFilterDate(raw string, endOfDay bool) time.Time {
+	if t, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+		return t.UTC()
+	}
+	if t, err := time.Parse(time.RFC3339, raw); err == nil {
+		return t.UTC()
+	}
+	if t, err := time.Parse("2006-01-02", raw); err == nil {
+		if endOfDay {
+			return t.UTC().Add(24*time.Hour - time.Nanosecond)
+		}
+		return t.UTC()
+	}
+	return time.Time{}
+}
+
 func setCORS(w http.ResponseWriter) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
 }
 
-func ingestReport(app core.App, cfg config, reporterIP string, report telemetryReport, now time.Time) (int, error) {
+func ingestReport(ctx context.Context, app core.App, cfg config, geo *geoResolver, reporterIP string, report telemetryReport, now time.Time) (int, error) {
 	nodesCol, err := app.FindCollectionByNameOrId(collectionNodes)
 	if err != nil {
 		return 0, err
@@ -504,12 +757,11 @@ func ingestReport(app core.App, cfg config, reporterIP string, report telemetryR
 	activeKeys := make(map[string]bool, len(m.ActiveSessions))
 	upserted := 0
 
-	// Upsert active sessions first, then recent (ended) sessions so ended wins on overlap.
 	for _, s := range m.ActiveSessions {
 		s.Active = true
 		key := makeSessionKey(report.NodeID, s)
 		activeKeys[key] = true
-		if err := upsertSession(app, sessionsCol, cfg, report.NodeID, label, hostname, key, s); err != nil {
+		if err := upsertSession(ctx, app, sessionsCol, cfg, geo, report.NodeID, label, hostname, key, s); err != nil {
 			return upserted, err
 		}
 		upserted++
@@ -518,13 +770,12 @@ func ingestReport(app core.App, cfg config, reporterIP string, report telemetryR
 		s.Active = false
 		key := makeSessionKey(report.NodeID, s)
 		delete(activeKeys, key)
-		if err := upsertSession(app, sessionsCol, cfg, report.NodeID, label, hostname, key, s); err != nil {
+		if err := upsertSession(ctx, app, sessionsCol, cfg, geo, report.NodeID, label, hostname, key, s); err != nil {
 			return upserted, err
 		}
 		upserted++
 	}
 
-	// Reconcile previously active sessions for this node that are no longer active.
 	staleActive, err := app.FindRecordsByFilter(
 		collectionSessions,
 		"node_id = {:node_id} && active = true",
@@ -553,7 +804,7 @@ func makeSessionKey(nodeID string, s sessionSnapshot) string {
 	return clampString(fmt.Sprintf("%s:%d:%d", nodeID, s.ID, started), 256)
 }
 
-func upsertSession(app core.App, col *core.Collection, cfg config, nodeID, nodeLabel, hostname, key string, s sessionSnapshot) error {
+func upsertSession(ctx context.Context, app core.App, col *core.Collection, cfg config, geo *geoResolver, nodeID, nodeLabel, hostname, key string, s sessionSnapshot) error {
 	rec, err := app.FindFirstRecordByFilter(collectionSessions, "session_key = {:key}", dbx.Params{"key": key})
 	if err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
@@ -582,6 +833,19 @@ func upsertSession(app core.App, col *core.Collection, cfg config, nodeID, nodeL
 	user := clampString(strings.TrimSpace(s.User), 64)
 	if user == "" {
 		user = "root"
+	}
+
+	if geo != nil && (rec.GetString("country_code") == "" || rec.GetString("country_code") == "UN") {
+		geoCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		info := geo.Resolve(geoCtx, rawIP)
+		cancel()
+		rec.Set("country_code", clampString(info.CountryCode, 16))
+		rec.Set("country_name", clampString(info.CountryName, 96))
+		rec.Set("city", clampString(info.City, 96))
+		rec.Set("asn_org", clampString(info.ASNOrg, 128))
+		rec.Set("lat", info.Lat)
+		rec.Set("lon", info.Lon)
+		rec.Set("has_coords", info.HasCoords)
 	}
 
 	rec.Set("node_id", nodeID)
@@ -615,7 +879,7 @@ func upsertSession(app core.App, col *core.Collection, cfg config, nodeID, nodeL
 	return app.Save(rec)
 }
 
-func buildLeaderboard(app core.App, sortBy string, limit int, now time.Time) (leaderboardResponse, error) {
+func buildLeaderboard(app core.App, qp queryParams, now time.Time) (leaderboardResponse, error) {
 	nodeRecs, err := app.FindAllRecords(collectionNodes)
 	if err != nil {
 		return leaderboardResponse{}, err
@@ -634,24 +898,84 @@ func buildLeaderboard(app core.App, sortBy string, limit int, now time.Time) (le
 	}
 
 	type nodeAgg struct {
-		agents          map[string]bool
-		sessionsTotal   int
-		sessionsActive  int
-		dwellSeconds    float64
-		maxSessionSec   float64
-		maxHopDepth     int
-		commandsTotal   int
-		filesReadTotal  int
-		canariesTotal   int
+		agents         map[string]bool
+		sessionsTotal  int
+		sessionsActive int
+		dwellSeconds   float64
+		maxSessionSec  float64
+		maxHopDepth    int
+		commandsTotal  int
+		filesReadTotal int
+		canariesTotal  int
+	}
+
+	type countryAgg struct {
+		stat   countryStat
+		agents map[string]bool
+	}
+
+	type pointAgg struct {
+		pt     geoPoint
+		agents map[string]bool
+	}
+
+	type filteredSession struct {
+		entry     sessionEntry
+		started   time.Time
+		lat       float64
+		lon       float64
+		hasCoords bool
 	}
 
 	agentsMap := make(map[string]*agentAgg)
 	nodeStats := make(map[string]*nodeAgg)
+	countriesMap := make(map[string]*countryAgg)
+	pointsMap := make(map[string]*pointAgg)
+	sourceTotals := make(map[string]*sourceSlice)
+
+	durCounts := make([]int, 5)
+	depthCounts := make([]int, 4)
+
+	filtered := make([]filteredSession, 0, len(sessionRecs))
 	sessions := make([]sessionEntry, 0, len(sessionRecs))
 
 	var summary globalSummary
+	localSessions := 0
 
 	for _, rec := range sessionRecs {
+		startedAtStr := rec.GetString("started_at")
+		endedAtStr := rec.GetString("ended_at")
+		ts := parseTimestamp(startedAtStr, endedAtStr)
+
+		// Apply date range filter.
+		if !qp.From.IsZero() && !ts.IsZero() && ts.Before(qp.From) {
+			continue
+		}
+		if !qp.To.IsZero() && !ts.IsZero() && ts.After(qp.To) {
+			continue
+		}
+
+		cc := strings.ToUpper(strings.TrimSpace(rec.GetString("country_code")))
+		cn := strings.TrimSpace(rec.GetString("country_name"))
+		if cc == "" {
+			if strings.HasPrefix(rec.GetString("agent_ip_masked"), "127.") ||
+				strings.HasPrefix(rec.GetString("agent_ip_masked"), "10.") ||
+				strings.HasPrefix(rec.GetString("agent_ip_masked"), "192.168.") {
+				cc = "LOCAL"
+				cn = "Local / Private"
+			} else {
+				cc = "UN"
+				cn = "Unknown"
+			}
+		}
+		if cn == "" {
+			cn = cc
+		}
+
+		if qp.Country != "" && cc != qp.Country {
+			continue
+		}
+
 		se := sessionEntry{
 			SessionKey:      rec.GetString("session_key"),
 			NodeID:          rec.GetString("node_id"),
@@ -660,10 +984,14 @@ func buildLeaderboard(app core.App, sortBy string, limit int, now time.Time) (le
 			Source:          rec.GetString("source"),
 			AgentID:         rec.GetString("agent_id"),
 			AgentIPMasked:   rec.GetString("agent_ip_masked"),
+			CountryCode:     cc,
+			CountryName:     cn,
+			City:            rec.GetString("city"),
+			ASNOrg:          rec.GetString("asn_org"),
 			User:            rec.GetString("user"),
 			Active:          rec.GetBool("active"),
-			StartedAt:       rec.GetString("started_at"),
-			EndedAt:         rec.GetString("ended_at"),
+			StartedAt:       startedAtStr,
+			EndedAt:         endedAtStr,
 			DurationSeconds: round2(rec.GetFloat("duration_seconds")),
 			Commands:        int(rec.GetFloat("commands")),
 			MaxHopDepth:     int(rec.GetFloat("max_hop_depth")),
@@ -676,6 +1004,15 @@ func buildLeaderboard(app core.App, sortBy string, limit int, now time.Time) (le
 		if se.Source == "" {
 			se.Source = "ssh"
 		}
+
+		fs := filteredSession{
+			entry:     se,
+			started:   ts,
+			lat:       rec.GetFloat("lat"),
+			lon:       rec.GetFloat("lon"),
+			hasCoords: rec.GetBool("has_coords"),
+		}
+		filtered = append(filtered, fs)
 		sessions = append(sessions, se)
 
 		summary.SessionsTotal++
@@ -694,6 +1031,93 @@ func buildLeaderboard(app core.App, sortBy string, limit int, now time.Time) (le
 		summary.FilesReadTotal += se.FilesRead
 		summary.CanaryFilesReadTotal += se.CanaryFilesRead
 
+		// Distributions.
+		sl, ok := sourceTotals[se.Source]
+		if !ok {
+			sl = &sourceSlice{Source: se.Source}
+			sourceTotals[se.Source] = sl
+		}
+		sl.Sessions++
+		sl.DwellSeconds += se.DurationSeconds
+
+		switch {
+		case se.DurationSeconds < 10:
+			durCounts[0]++
+		case se.DurationSeconds < 60:
+			durCounts[1]++
+		case se.DurationSeconds < 300:
+			durCounts[2]++
+		case se.DurationSeconds < 900:
+			durCounts[3]++
+		default:
+			durCounts[4]++
+		}
+
+		switch {
+		case se.MaxHopDepth <= 0:
+			depthCounts[0]++
+		case se.MaxHopDepth == 1:
+			depthCounts[1]++
+		case se.MaxHopDepth == 2:
+			depthCounts[2]++
+		default:
+			depthCounts[3]++
+		}
+
+		// Geo aggregation.
+		if cc == "LOCAL" {
+			localSessions++
+		}
+		ca, ok := countriesMap[cc]
+		if !ok {
+			ca = &countryAgg{
+				stat: countryStat{
+					CountryCode: cc,
+					CountryName: cn,
+				},
+				agents: map[string]bool{},
+			}
+			countriesMap[cc] = ca
+		}
+		ca.agents[se.AgentID] = true
+		ca.stat.Sessions++
+		ca.stat.DwellSeconds += se.DurationSeconds
+		ca.stat.Commands += se.Commands
+		ca.stat.Canaries += se.CanaryFilesRead
+		if se.Active {
+			ca.stat.Active = true
+		}
+
+		if fs.hasCoords && cc != "LOCAL" && cc != "UN" {
+			latR := math.Round(fs.lat*10) / 10
+			lonR := math.Round(fs.lon*10) / 10
+			ptKey := fmt.Sprintf("%s:%s:%.1f:%.1f", cc, se.City, latR, lonR)
+			pa, ok := pointsMap[ptKey]
+			if !ok {
+				pa = &pointAgg{
+					pt: geoPoint{
+						ID:          ptKey,
+						CountryCode: cc,
+						CountryName: cn,
+						City:        se.City,
+						ASNOrg:      se.ASNOrg,
+						Lat:         fs.lat,
+						Lon:         fs.lon,
+					},
+					agents: map[string]bool{},
+				}
+				pointsMap[ptKey] = pa
+			}
+			pa.agents[se.AgentID] = true
+			pa.pt.Sessions++
+			pa.pt.DwellSeconds += se.DurationSeconds
+			pa.pt.Commands += se.Commands
+			pa.pt.Canaries += se.CanaryFilesRead
+			if se.Active {
+				pa.pt.Active = true
+			}
+		}
+
 		// Per-agent aggregation.
 		ag, ok := agentsMap[se.AgentID]
 		if !ok {
@@ -701,12 +1125,22 @@ func buildLeaderboard(app core.App, sortBy string, limit int, now time.Time) (le
 				entry: agentEntry{
 					AgentID:       se.AgentID,
 					AgentIPMasked: se.AgentIPMasked,
+					CountryCode:   se.CountryCode,
+					CountryName:   se.CountryName,
+					City:          se.City,
+					ASNOrg:        se.ASNOrg,
 				},
 				sources: map[string]bool{},
 				users:   map[string]bool{},
 				nodes:   map[string]bool{},
 			}
 			agentsMap[se.AgentID] = ag
+		}
+		if ag.entry.CountryCode == "" || ag.entry.CountryCode == "UN" {
+			ag.entry.CountryCode = se.CountryCode
+			ag.entry.CountryName = se.CountryName
+			ag.entry.City = se.City
+			ag.entry.ASNOrg = se.ASNOrg
 		}
 		if se.Active {
 			ag.entry.Active = true
@@ -733,12 +1167,12 @@ func buildLeaderboard(app core.App, sortBy string, limit int, now time.Time) (le
 		if nodeDisplay != "" {
 			ag.nodes[nodeDisplay] = true
 		}
-		if ts := parseTimestamp(se.EndedAt, se.StartedAt); ts.After(ag.lastTime) {
-			ag.lastTime = ts
-			ag.entry.LastSeenAt = ts.UTC().Format(time.RFC3339)
+		if endTS := parseTimestamp(se.EndedAt, se.StartedAt); endTS.After(ag.lastTime) {
+			ag.lastTime = endTS
+			ag.entry.LastSeenAt = endTS.UTC().Format(time.RFC3339)
 		}
 
-		// Per-node durable session aggregation.
+		// Per-node aggregation.
 		ns, ok := nodeStats[se.NodeID]
 		if !ok {
 			ns = &nodeAgg{agents: map[string]bool{}}
@@ -765,6 +1199,77 @@ func buildLeaderboard(app core.App, sortBy string, limit int, now time.Time) (le
 	summary.TotalDwellSeconds = round2(summary.TotalDwellSeconds)
 	summary.MaxSessionSeconds = round2(summary.MaxSessionSeconds)
 
+	// Finalize geo summary.
+	countries := make([]countryStat, 0, len(countriesMap))
+	publicCountryCount := 0
+	for cc, ca := range countriesMap {
+		ca.stat.UniqueAgents = len(ca.agents)
+		ca.stat.DwellSeconds = round2(ca.stat.DwellSeconds)
+		countries = append(countries, ca.stat)
+		if cc != "LOCAL" && cc != "UN" {
+			publicCountryCount++
+		}
+	}
+	summary.UniqueCountries = publicCountryCount
+	sort.Slice(countries, func(i, j int) bool {
+		if countries[i].DwellSeconds != countries[j].DwellSeconds {
+			return countries[i].DwellSeconds > countries[j].DwellSeconds
+		}
+		return countries[i].Sessions > countries[j].Sessions
+	})
+
+	points := make([]geoPoint, 0, len(pointsMap))
+	for _, pa := range pointsMap {
+		pa.pt.UniqueAgents = len(pa.agents)
+		pa.pt.DwellSeconds = round2(pa.pt.DwellSeconds)
+		points = append(points, pa.pt)
+	}
+	sort.Slice(points, func(i, j int) bool {
+		if points[i].DwellSeconds != points[j].DwellSeconds {
+			return points[i].DwellSeconds > points[j].DwellSeconds
+		}
+		return points[i].Sessions > points[j].Sessions
+	})
+
+	// Finalize distributions.
+	sources := make([]sourceSlice, 0, len(sourceTotals))
+	for _, sl := range sourceTotals {
+		sl.DwellSeconds = round2(sl.DwellSeconds)
+		sources = append(sources, *sl)
+	}
+	sort.Slice(sources, func(i, j int) bool {
+		if sources[i].Sessions != sources[j].Sessions {
+			return sources[i].Sessions > sources[j].Sessions
+		}
+		return sources[i].DwellSeconds > sources[j].DwellSeconds
+	})
+
+	dist := distributionStats{
+		Sources: sources,
+		DurationBuckets: []labeledBucket{
+			{Label: "< 10s", Count: durCounts[0]},
+			{Label: "10s – 1m", Count: durCounts[1]},
+			{Label: "1m – 5m", Count: durCounts[2]},
+			{Label: "5m – 15m", Count: durCounts[3]},
+			{Label: "15m+", Count: durCounts[4]},
+		},
+		DepthBuckets: []labeledBucket{
+			{Label: "0 hops", Count: depthCounts[0]},
+			{Label: "1 hop", Count: depthCounts[1]},
+			{Label: "2 hops", Count: depthCounts[2]},
+			{Label: "3+ hops", Count: depthCounts[3]},
+		},
+	}
+
+	// Build adaptive time series.
+	tsEntries := make([]sessionEntry, len(filtered))
+	tsTimes := make([]time.Time, len(filtered))
+	for i, fs := range filtered {
+		tsEntries[i] = fs.entry
+		tsTimes[i] = fs.started
+	}
+	series := buildTimeSeries(tsEntries, tsTimes, qp, now)
+
 	// Finalize agents list.
 	agents := make([]agentEntry, 0, len(agentsMap))
 	for _, ag := range agentsMap {
@@ -784,13 +1289,13 @@ func buildLeaderboard(app core.App, sortBy string, limit int, now time.Time) (le
 		}
 		return agents[i].CommandsTotal > agents[j].CommandsTotal
 	})
-	if len(agents) > limit {
-		agents = agents[:limit]
+	if len(agents) > qp.Limit {
+		agents = agents[:qp.Limit]
 	}
 
 	// Sort sessions list.
 	sort.Slice(sessions, func(i, j int) bool {
-		switch sortBy {
+		switch qp.SortBy {
 		case "depth":
 			if sessions[i].MaxHopDepth != sessions[j].MaxHopDepth {
 				return sessions[i].MaxHopDepth > sessions[j].MaxHopDepth
@@ -803,15 +1308,15 @@ func buildLeaderboard(app core.App, sortBy string, limit int, now time.Time) (le
 			return sessions[i].DurationSeconds > sessions[j].DurationSeconds
 		case "recent":
 			return sessions[i].StartedAt > sessions[j].StartedAt
-		default: // "duration"
+		default:
 			if sessions[i].DurationSeconds != sessions[j].DurationSeconds {
 				return sessions[i].DurationSeconds > sessions[j].DurationSeconds
 			}
 			return sessions[i].StartedAt > sessions[j].StartedAt
 		}
 	})
-	if len(sessions) > limit {
-		sessions = sessions[:limit]
+	if len(sessions) > qp.Limit {
+		sessions = sessions[:qp.Limit]
 	}
 
 	// Finalize nodes list.
@@ -865,13 +1370,124 @@ func buildLeaderboard(app core.App, sortBy string, limit int, now time.Time) (le
 		return nodes[i].LastSeenAt > nodes[j].LastSeenAt
 	})
 
+	filterOut := leaderboardFilter{
+		Range:   qp.Range,
+		Country: qp.Country,
+	}
+	if !qp.From.IsZero() {
+		filterOut.From = qp.From.UTC().Format(time.RFC3339)
+	}
+	if !qp.To.IsZero() {
+		filterOut.To = qp.To.UTC().Format(time.RFC3339)
+	}
+
 	return leaderboardResponse{
-		GeneratedAt: now.UTC(),
-		Summary:     summary,
-		Agents:      agents,
-		Sessions:    sessions,
-		Nodes:       nodes,
+		GeneratedAt:   now.UTC(),
+		Filter:        filterOut,
+		Summary:       summary,
+		TimeSeries:    series,
+		Distributions: dist,
+		Geo: geoSummary{
+			Countries:     countries,
+			Points:        points,
+			LocalSessions: localSessions,
+		},
+		Agents:   agents,
+		Sessions: sessions,
+		Nodes:    nodes,
 	}, nil
+}
+
+func buildTimeSeries(entries []sessionEntry, times []time.Time, qp queryParams, now time.Time) []timeBucket {
+	end := qp.To
+	if end.IsZero() {
+		end = now.UTC()
+	}
+	start := qp.From
+	if start.IsZero() {
+		for _, t := range times {
+			if !t.IsZero() && (start.IsZero() || t.Before(start)) {
+				start = t.UTC()
+			}
+		}
+		if start.IsZero() || end.Sub(start) < 24*time.Hour {
+			start = end.Add(-24 * time.Hour)
+		}
+	}
+	if !end.After(start) {
+		start = end.Add(-24 * time.Hour)
+	}
+
+	span := end.Sub(start)
+	var step time.Duration
+	var labelFmt string
+	switch {
+	case span <= 48*time.Hour:
+		step = time.Hour
+		labelFmt = "15:04"
+		start = start.Truncate(time.Hour)
+	case span <= 10*24*time.Hour:
+		step = 6 * time.Hour
+		labelFmt = "Jan 2 15h"
+		start = start.Truncate(6 * time.Hour)
+	case span <= 45*24*time.Hour:
+		step = 24 * time.Hour
+		labelFmt = "Jan 2"
+		start = start.Truncate(24 * time.Hour)
+	default:
+		days := int(math.Ceil(span.Hours() / 24.0 / 28.0))
+		if days < 2 {
+			days = 2
+		}
+		step = time.Duration(days) * 24 * time.Hour
+		labelFmt = "Jan 2"
+		start = start.Truncate(24 * time.Hour)
+	}
+
+	numBuckets := int(end.Sub(start)/step) + 1
+	if numBuckets < 1 {
+		numBuckets = 1
+	}
+	if numBuckets > 60 {
+		step = span / 48
+		if step < time.Minute {
+			step = time.Minute
+		}
+		numBuckets = int(end.Sub(start)/step) + 1
+	}
+
+	buckets := make([]timeBucket, numBuckets)
+	bucketAgents := make([]map[string]bool, numBuckets)
+	for i := 0; i < numBuckets; i++ {
+		bt := start.Add(time.Duration(i) * step).UTC()
+		buckets[i] = timeBucket{
+			Bucket: bt.Format(time.RFC3339),
+			Label:  bt.Format(labelFmt),
+		}
+		bucketAgents[i] = make(map[string]bool)
+	}
+
+	for i, se := range entries {
+		t := times[i]
+		if t.IsZero() {
+			continue
+		}
+		idx := int(t.UTC().Sub(start) / step)
+		if idx < 0 || idx >= numBuckets {
+			continue
+		}
+		buckets[idx].Sessions++
+		buckets[idx].DwellSeconds += se.DurationSeconds
+		buckets[idx].Commands += se.Commands
+		buckets[idx].Canaries += se.CanaryFilesRead
+		bucketAgents[idx][se.AgentID] = true
+	}
+
+	for i := range buckets {
+		buckets[i].DwellSeconds = round2(buckets[i].DwellSeconds)
+		buckets[i].UniqueAgents = len(bucketAgents[i])
+	}
+	return buckets
 }
 
 func deriveAgentID(ip, salt string) string {
