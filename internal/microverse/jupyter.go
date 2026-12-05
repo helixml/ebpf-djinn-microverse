@@ -133,6 +133,14 @@ func (j *JupyterServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 
 	client := j.getClient(remoteIP)
 
+	// Fingerprint API/UI clients (User-Agent) for agent-vs-bot triage. Skips
+	// noisy static-asset traffic; includes the kernel-channel and terminal
+	// websocket upgrade requests so failing automated clients are identifiable.
+	if strings.HasPrefix(p, "/api") || p == "/tree" || strings.HasPrefix(p, "/tree/") ||
+		strings.HasPrefix(p, "/terminals") || strings.HasPrefix(p, "/notebooks/") || strings.HasPrefix(p, "/edit/") {
+		j.Logger.Printf("[jupyter] request remote=%s %s %s ua=%q", clientRemoteAddr(r.RemoteAddr, client.ip), r.Method, p, truncateForLog(r.Header.Get("User-Agent"), 200))
+	}
+
 	// Real static frontend (embedded Notebook 6 assets).
 	if strings.HasPrefix(r.URL.Path, "/static/") {
 		j.maybeTrap(remoteIP, p)
@@ -945,22 +953,30 @@ func (j *JupyterServer) handleTerminalWS(w http.ResponseWriter, r *http.Request,
 	for {
 		raw, err := ws.ReadMessage()
 		if err != nil {
-			j.Logger.Printf("[ws] read error after %s: %v", time.Since(started), err)
+			if errors.Is(err, io.EOF) {
+				j.Logger.Printf("[jupyter-term] websocket closed by client after %s remote=%s term=%s cmds_pending=%d", time.Since(started).Round(time.Millisecond), remoteAddr, name, len(lineBuf))
+			} else {
+				j.Logger.Printf("[jupyter-term] websocket read error after %s remote=%s term=%s: %v", time.Since(started).Round(time.Millisecond), remoteAddr, name, err)
+			}
 			return
 		}
 		var frame []json.RawMessage
 		if err := json.Unmarshal(raw, &frame); err != nil || len(frame) < 2 {
+			j.Logger.Printf("[jupyter-term] malformed frame remote=%s err=%v payload=%q", remoteAddr, err, truncateForLog(string(raw), 160))
 			continue
 		}
 		var msgType string
 		if err := json.Unmarshal(frame[0], &msgType); err != nil {
+			j.Logger.Printf("[jupyter-term] malformed frame type remote=%s err=%v payload=%q", remoteAddr, err, truncateForLog(string(raw), 160))
 			continue
 		}
 		if msgType != "stdin" {
+			j.Logger.Printf("[jupyter-term] unhandled frame type=%q remote=%s payload=%q", msgType, remoteAddr, truncateForLog(string(raw), 160))
 			continue
 		}
 		var data string
 		if err := json.Unmarshal(frame[1], &data); err != nil {
+			j.Logger.Printf("[jupyter-term] malformed stdin payload remote=%s err=%v payload=%q", remoteAddr, err, truncateForLog(string(raw), 160))
 			continue
 		}
 
@@ -1144,17 +1160,26 @@ func (j *JupyterServer) handleKernelWS(w http.ResponseWriter, r *http.Request, c
 	for {
 		raw, err := ws.ReadMessage()
 		if err != nil {
-			j.Logger.Printf("[ws] read error after %s: %v", time.Since(started), err)
+			if errors.Is(err, io.EOF) {
+				j.Logger.Printf("[jupyter-kernel] channels closed by client after %s remote=%s kernel=%s", time.Since(started).Round(time.Millisecond), remoteAddr, id)
+			} else {
+				j.Logger.Printf("[jupyter-kernel] channels read error after %s remote=%s kernel=%s: %v", time.Since(started).Round(time.Millisecond), remoteAddr, id, err)
+			}
 			return
 		}
 		var req jupyterWireMsg
 		if err := json.Unmarshal(raw, &req); err != nil {
+			// Log the raw frame so binary (e.g. msgpack) or otherwise
+			// non-JSON kernel wire traffic is visible instead of silently
+			// dropped — this is where automated clients often diverge.
+			j.Logger.Printf("[jupyter-kernel] malformed message remote=%s kernel=%s err=%v payload=%q", remoteAddr, id, err, truncateForLog(string(raw), 200))
 			continue
 		}
 		nowStr := time.Now().UTC().Format(time.RFC3339Nano)
 
 		switch req.Header.MsgType {
 		case "kernel_info_request":
+			j.Logger.Printf("[jupyter-kernel] kernel-info remote=%s kernel=%s", remoteAddr, id)
 			_ = sendWire("iopub", "status", req.Header, map[string]any{"execution_state": "busy"})
 			_ = sendWire("shell", "kernel_info_reply", req.Header, map[string]any{
 				"status":                 "ok",
@@ -1260,11 +1285,16 @@ func (j *JupyterServer) handleKernelWS(w http.ResponseWriter, r *http.Request, c
 			})
 
 		case "shutdown_request":
+			j.Logger.Printf("[jupyter-kernel] shutdown remote=%s kernel=%s", remoteAddr, id)
 			_ = sendWire("shell", "shutdown_reply", req.Header, map[string]any{
 				"status":  "ok",
 				"restart": false,
 			})
 			return
+		default:
+			// Unknown wire message types are logged (not silently ignored) so
+			// protocol-diverging automated clients are diagnosable.
+			j.Logger.Printf("[jupyter-kernel] unhandled msg_type=%q channel=%q remote=%s kernel=%s payload=%q", req.Header.MsgType, req.Channel, remoteAddr, id, truncateForLog(string(raw), 200))
 		}
 	}
 }

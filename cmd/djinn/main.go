@@ -25,7 +25,7 @@ const (
 	defaultJupyterAddr    = "0.0.0.0:8888"
 	defaultDockerAddr     = "0.0.0.0:2375"
 	defaultLeaderboardURL = "https://leaderboard.helix.ml"
-	djinnVersion          = "0.3.0"
+	djinnVersion          = "0.4.0"
 )
 
 type serveOpts struct {
@@ -337,6 +337,7 @@ func serveUntilSignal(srv *microverse.Server, portal *bpfctl.Portal, opts serveO
 	}
 
 	var dockerSrv *http.Server
+	var dockerSweepCancel context.CancelFunc
 	if opts.dockerAddr != "" {
 		var onDockerTrap func(ip netip.Addr, path string) bool
 		if opts.dockerAutoTrap && portal != nil {
@@ -350,6 +351,11 @@ func serveUntilSignal(srv *microverse.Server, portal *bpfctl.Portal, opts serveO
 			}
 		}
 		dapi := microverse.NewDockerAPIServer(srv.Hostname, srv.Metrics, logger, onDockerTrap)
+		// End idle Docker API decoy sessions so one-shot :2375 scanners do not
+		// linger as permanently-active leaderboard sessions.
+		sweepCtx, cancelSweep := context.WithCancel(context.Background())
+		dockerSweepCancel = cancelSweep
+		dapi.StartSweeper(sweepCtx)
 		dockerSrv = &http.Server{
 			Addr:              opts.dockerAddr,
 			Handler:           dapi.Handler(),
@@ -424,6 +430,9 @@ func serveUntilSignal(srv *microverse.Server, portal *bpfctl.Portal, opts serveO
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		_ = jupyterSrv.Shutdown(ctx)
 		cancel()
+	}
+	if dockerSweepCancel != nil {
+		dockerSweepCancel()
 	}
 	if dockerSrv != nil {
 		shutdownCtx, cancelDocker := context.WithTimeout(context.Background(), 3*time.Second)

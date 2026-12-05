@@ -734,6 +734,7 @@
     }
     .badge-ssh { background: var(--accent-soft); color: var(--accent); border: 1px solid rgba(56, 189, 248, 0.25); }
     .badge-jup { background: var(--violet-soft); color: var(--violet); border: 1px solid rgba(167, 139, 250, 0.25); }
+    .badge-dock { background: rgba(56, 189, 248, 0.08); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.2); }
     .badge-live { background: var(--amber-soft); color: var(--amber); border: 1px solid rgba(251, 191, 36, 0.3); }
     .badge-canary { background: var(--rose-soft); color: var(--rose); border: 1px solid rgba(251, 113, 133, 0.28); }
     .badge-online { background: var(--emerald-soft); color: var(--emerald); border: 1px solid rgba(52, 211, 153, 0.28); }
@@ -1036,6 +1037,7 @@
               <th class="num">Surf Time</th>
               <th class="num">Depth</th>
               <th class="num">Cmds</th>
+              <th class="num">Tool Actions</th>
               <th class="num">Files / Canaries</th>
               <th>Microverse Path</th>
               <th>Started</th>
@@ -1141,7 +1143,7 @@
 
     function sourceBadge(src) {
       const s = (src || 'ssh').toLowerCase();
-      const cls = s.includes('jupyter') ? 'badge-jup' : 'badge-ssh';
+      const cls = s.includes('jupyter') ? 'badge-jup' : (s.includes('docker') ? 'badge-dock' : 'badge-ssh');
       return `<span class="badge ${cls}">${esc(s)}</span>`;
     }
 
@@ -1587,19 +1589,24 @@
     function renderSessions(sessions) {
       const tbody = document.getElementById('sessions-body');
       if (!sessions.length) {
-        tbody.innerHTML = `<tr><td colspan="11"><div class="empty">No trapped sessions in this filter window.</div></td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="12"><div class="empty">No trapped sessions in this filter window.</div></td></tr>`;
         return;
       }
       tbody.innerHTML = sessions.map((s, i) => {
         const path = (s.hosts_visited && s.hosts_visited.length) ? s.hosts_visited.join(' → ') : s.hostname || '—';
         const canaryBadge = s.canary_files_read > 0 ? ` <span class="badge badge-canary">${fmtNum(s.canary_files_read)}</span>` : '';
+        const toolBits = s.tool_actions ? Object.entries(s.tool_actions).map(([k, v]) => `${esc(k)}×${fmtNum(v)}`).join(' ') : '';
+        const credBadge = (s.cred_validations && s.cred_validations.length) ? ` <span class="badge badge-canary">${s.cred_validations.length} cred</span>` : '';
+        const agentPct = s.agent_likelihood_pct ? ` · agent ${fmtNum(s.agent_likelihood_pct)}%` : '';
+        const agentSub = (s.agent_signals && s.agent_signals.length) ? ` · ${esc(s.agent_signals.join(', '))}` : '';
         return `
           <tr>
             ${rankCell(i)}
             <td>
               <span class="agent-id">${esc(s.agent_id)}</span>
               ${s.active ? ' <span class="badge badge-live">LIVE</span>' : ''}
-              <span class="sub">${esc(s.user || 'root')} @ ${esc(s.agent_ip_masked)}</span>
+              <span class="sub">${esc(s.user || 'root')} @ ${esc(s.agent_ip_masked)}${agentPct}</span>
+              ${agentSub ? `<span class="sub">${agentSub}</span>` : ''}
             </td>
             <td>${originCell(s.country_code, s.country_name, s.city, s.asn_org)}</td>
             <td>${sourceBadge(s.source)}</td>
@@ -1607,6 +1614,7 @@
             <td class="num"><strong>${fmtDuration(s.duration_seconds)}</strong></td>
             <td class="num">${fmtNum(s.max_hop_depth)}</td>
             <td class="num">${fmtNum(s.commands)}</td>
+            <td class="num">${toolBits ? toolBits : '—'}${credBadge}</td>
             <td class="num">${fmtNum(s.files_read)}${canaryBadge}</td>
             <td><div class="path" title="${esc(path)}">${esc(path)}</div></td>
             <td class="mono">${fmtAgo(s.started_at)}</td>

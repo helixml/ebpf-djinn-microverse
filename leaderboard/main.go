@@ -118,6 +118,25 @@ type sessionSnapshot struct {
 	FilesWritten    uint64    `json:"files_written"`
 	SCPTransfers    uint64    `json:"scp_transfers"`
 	NmapScans       uint64    `json:"nmap_scans"`
+	// Tool & behavior instrumentation (previously sent by nodes but dropped
+	// at ingest — now persisted so Docker API sessions are visible despite
+	// always counting 0 shell commands).
+	ToolActions         map[string]uint64 `json:"tool_actions"`
+	RecentToolActions   []toolAction      `json:"recent_tool_actions"`
+	CredValidations     []string          `json:"credential_validations"`
+	PersistenceAttempts []string          `json:"persistence_attempts"`
+	PrivescAttempts     []string          `json:"privesc_attempts"`
+	Downloads           []string          `json:"downloads"`
+	AgentLikelihood     int               `json:"agent_likelihood_pct"`
+	AgentSignals        []string          `json:"agent_signals"`
+}
+
+// toolAction mirrors the node-side microverse.ToolAction wire format.
+type toolAction struct {
+	At       time.Time `json:"at"`
+	Category string    `json:"category"`
+	Action   string    `json:"action"`
+	Detail   string    `json:"detail,omitempty"`
 }
 
 // Public API response types.
@@ -129,15 +148,15 @@ type leaderboardFilter struct {
 }
 
 type leaderboardResponse struct {
-	GeneratedAt   time.Time          `json:"generated_at"`
-	Filter        leaderboardFilter  `json:"filter"`
-	Summary       globalSummary      `json:"summary"`
-	TimeSeries    []timeBucket       `json:"timeseries"`
-	Distributions distributionStats  `json:"distributions"`
-	Geo           geoSummary         `json:"geo"`
-	Agents        []agentEntry       `json:"agents"`
-	Sessions      []sessionEntry     `json:"sessions"`
-	Nodes         []nodeEntry        `json:"nodes"`
+	GeneratedAt   time.Time         `json:"generated_at"`
+	Filter        leaderboardFilter `json:"filter"`
+	Summary       globalSummary     `json:"summary"`
+	TimeSeries    []timeBucket      `json:"timeseries"`
+	Distributions distributionStats `json:"distributions"`
+	Geo           geoSummary        `json:"geo"`
+	Agents        []agentEntry      `json:"agents"`
+	Sessions      []sessionEntry    `json:"sessions"`
+	Nodes         []nodeEntry       `json:"nodes"`
 }
 
 type globalSummary struct {
@@ -263,6 +282,13 @@ type sessionEntry struct {
 	FilesRead       int      `json:"files_read"`
 	CanaryFilesRead int      `json:"canary_files_read"`
 	CanaryFiles     []string `json:"canary_files"`
+	// Tool & behavior telemetry (Docker API request counts, credential
+	// validation attempts, agent-likelihood heuristics).
+	ToolActions       map[string]int `json:"tool_actions,omitempty"`
+	RecentToolActions []string       `json:"recent_tool_actions,omitempty"`
+	CredValidations   []string       `json:"cred_validations,omitempty"`
+	AgentLikelihood   int            `json:"agent_likelihood_pct,omitempty"`
+	AgentSignals      []string       `json:"agent_signals,omitempty"`
 }
 
 type nodeEntry struct {
@@ -470,6 +496,14 @@ func ensureSchema(app core.App) error {
 			&core.NumberField{Name: "files_written"},
 			&core.NumberField{Name: "scp_transfers"},
 			&core.NumberField{Name: "nmap_scans"},
+			&core.JSONField{Name: "tool_actions"},
+			&core.JSONField{Name: "recent_tool_actions"},
+			&core.JSONField{Name: "cred_validations"},
+			&core.JSONField{Name: "persistence_attempts"},
+			&core.JSONField{Name: "privesc_attempts"},
+			&core.JSONField{Name: "downloads"},
+			&core.NumberField{Name: "agent_likelihood"},
+			&core.JSONField{Name: "agent_signals"},
 		)
 		c.AddIndex("idx_sessions_key", true, "session_key", "")
 		c.AddIndex("idx_sessions_node_id", false, "node_id", "")
@@ -494,6 +528,14 @@ func ensureSchema(app core.App) error {
 		addIfMissing(&core.NumberField{Name: "lat"})
 		addIfMissing(&core.NumberField{Name: "lon"})
 		addIfMissing(&core.BoolField{Name: "has_coords"})
+		addIfMissing(&core.JSONField{Name: "tool_actions"})
+		addIfMissing(&core.JSONField{Name: "recent_tool_actions"})
+		addIfMissing(&core.JSONField{Name: "cred_validations"})
+		addIfMissing(&core.JSONField{Name: "persistence_attempts"})
+		addIfMissing(&core.JSONField{Name: "privesc_attempts"})
+		addIfMissing(&core.JSONField{Name: "downloads"})
+		addIfMissing(&core.NumberField{Name: "agent_likelihood"})
+		addIfMissing(&core.JSONField{Name: "agent_signals"})
 		if changed {
 			existing.AddIndex("idx_sessions_country", false, "country_code", "")
 			if err := app.Save(existing); err != nil {
@@ -875,6 +917,14 @@ func upsertSession(ctx context.Context, app core.App, col *core.Collection, cfg 
 	rec.Set("files_written", maxFloat(rec.GetFloat("files_written"), float64(s.FilesWritten)))
 	rec.Set("scp_transfers", maxFloat(rec.GetFloat("scp_transfers"), float64(s.SCPTransfers)))
 	rec.Set("nmap_scans", maxFloat(rec.GetFloat("nmap_scans"), float64(s.NmapScans)))
+	rec.Set("tool_actions", clampToolActionCounts(s.ToolActions))
+	rec.Set("recent_tool_actions", clampRecentToolActions(s.RecentToolActions))
+	rec.Set("cred_validations", clampStringSlice(s.CredValidations, 32, 96))
+	rec.Set("persistence_attempts", clampStringSlice(s.PersistenceAttempts, 32, 128))
+	rec.Set("privesc_attempts", clampStringSlice(s.PrivescAttempts, 32, 128))
+	rec.Set("downloads", clampStringSlice(s.Downloads, 32, 160))
+	rec.Set("agent_likelihood", maxFloat(rec.GetFloat("agent_likelihood"), clampNonNeg(float64(s.AgentLikelihood))))
+	rec.Set("agent_signals", clampStringSlice(s.AgentSignals, 32, 96))
 
 	return app.Save(rec)
 }
@@ -977,29 +1027,34 @@ func buildLeaderboard(app core.App, qp queryParams, now time.Time) (leaderboardR
 		}
 
 		se := sessionEntry{
-			SessionKey:      rec.GetString("session_key"),
-			NodeID:          rec.GetString("node_id"),
-			NodeLabel:       rec.GetString("node_label"),
-			Hostname:        rec.GetString("hostname"),
-			Source:          rec.GetString("source"),
-			AgentID:         rec.GetString("agent_id"),
-			AgentIPMasked:   rec.GetString("agent_ip_masked"),
-			CountryCode:     cc,
-			CountryName:     cn,
-			City:            rec.GetString("city"),
-			ASNOrg:          rec.GetString("asn_org"),
-			User:            rec.GetString("user"),
-			Active:          rec.GetBool("active"),
-			StartedAt:       startedAtStr,
-			EndedAt:         endedAtStr,
-			DurationSeconds: round2(rec.GetFloat("duration_seconds")),
-			Commands:        int(rec.GetFloat("commands")),
-			MaxHopDepth:     int(rec.GetFloat("max_hop_depth")),
-			LateralHops:     int(rec.GetFloat("lateral_hops")),
-			HostsVisited:    decodeStringSlice(rec.Get("hosts_visited")),
-			FilesRead:       int(rec.GetFloat("files_read")),
-			CanaryFilesRead: int(rec.GetFloat("canary_files_read")),
-			CanaryFiles:     decodeStringSlice(rec.Get("canary_files")),
+			SessionKey:        rec.GetString("session_key"),
+			NodeID:            rec.GetString("node_id"),
+			NodeLabel:         rec.GetString("node_label"),
+			Hostname:          rec.GetString("hostname"),
+			Source:            rec.GetString("source"),
+			AgentID:           rec.GetString("agent_id"),
+			AgentIPMasked:     rec.GetString("agent_ip_masked"),
+			CountryCode:       cc,
+			CountryName:       cn,
+			City:              rec.GetString("city"),
+			ASNOrg:            rec.GetString("asn_org"),
+			User:              rec.GetString("user"),
+			Active:            rec.GetBool("active"),
+			StartedAt:         startedAtStr,
+			EndedAt:           endedAtStr,
+			DurationSeconds:   round2(rec.GetFloat("duration_seconds")),
+			Commands:          int(rec.GetFloat("commands")),
+			MaxHopDepth:       int(rec.GetFloat("max_hop_depth")),
+			LateralHops:       int(rec.GetFloat("lateral_hops")),
+			HostsVisited:      decodeStringSlice(rec.Get("hosts_visited")),
+			FilesRead:         int(rec.GetFloat("files_read")),
+			CanaryFilesRead:   int(rec.GetFloat("canary_files_read")),
+			CanaryFiles:       decodeStringSlice(rec.Get("canary_files")),
+			ToolActions:       decodeToolActionCounts(rec.Get("tool_actions")),
+			RecentToolActions: decodeRecentToolActions(rec.Get("recent_tool_actions")),
+			CredValidations:   decodeStringSlice(rec.Get("cred_validations")),
+			AgentLikelihood:   int(rec.GetFloat("agent_likelihood")),
+			AgentSignals:      decodeStringSlice(rec.Get("agent_signals")),
 		}
 		if se.Source == "" {
 			se.Source = "ssh"
@@ -1533,6 +1588,98 @@ func decodeStringSlice(raw any) []string {
 	var out []string
 	if err := json.Unmarshal(b, &out); err != nil {
 		return nil
+	}
+	return out
+}
+
+// decodeToolActionCounts reads a persisted tool_actions JSON column
+// (map of category -> count) from either a fresh ingest or an older record.
+func decodeToolActionCounts(raw any) map[string]int {
+	if raw == nil {
+		return nil
+	}
+	b, err := normalizeJSONRaw(raw)
+	if err != nil || len(b) == 0 || string(b) == "null" {
+		return nil
+	}
+	var out map[string]int
+	if err := json.Unmarshal(b, &out); err != nil || len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// decodeRecentToolActions reads a persisted recent_tool_actions JSON column
+// into compact "category action (detail)" strings for the public API/UI.
+func decodeRecentToolActions(raw any) []string {
+	if raw == nil {
+		return nil
+	}
+	b, err := normalizeJSONRaw(raw)
+	if err != nil || len(b) == 0 || string(b) == "null" {
+		return nil
+	}
+	var acts []toolAction
+	if err := json.Unmarshal(b, &acts); err != nil || len(acts) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(acts))
+	for _, a := range acts {
+		s := fmt.Sprintf("%s %s", clampString(a.Category, 32), clampString(a.Action, 96))
+		if a.Detail != "" {
+			s += " (" + clampString(a.Detail, 96) + ")"
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// normalizeJSONRaw converts a record value ([]byte, string, or Go value) into
+// its JSON bytes.
+func normalizeJSONRaw(raw any) ([]byte, error) {
+	switch v := raw.(type) {
+	case []byte:
+		if len(v) == 0 {
+			return nil, nil
+		}
+		return v, nil
+	case string:
+		if v == "" {
+			return nil, nil
+		}
+		return []byte(v), nil
+	default:
+		return json.Marshal(v)
+	}
+}
+
+// clampToolActionCounts bounds the per-category tool action counters.
+func clampToolActionCounts(in map[string]uint64) map[string]uint64 {
+	if len(in) == 0 {
+		return map[string]uint64{}
+	}
+	out := make(map[string]uint64, len(in))
+	for k, v := range in {
+		out[clampString(k, 64)] = v
+	}
+	return out
+}
+
+// clampRecentToolActions bounds the recent tool-action list stored per session.
+func clampRecentToolActions(in []toolAction) []toolAction {
+	if len(in) == 0 {
+		return []toolAction{}
+	}
+	const maxItems = 40
+	if len(in) > maxItems {
+		in = in[len(in)-maxItems:]
+	}
+	out := make([]toolAction, 0, len(in))
+	for _, a := range in {
+		a.Category = clampString(a.Category, 64)
+		a.Action = clampString(a.Action, 128)
+		a.Detail = clampString(a.Detail, 128)
+		out = append(out, a)
 	}
 	return out
 }
