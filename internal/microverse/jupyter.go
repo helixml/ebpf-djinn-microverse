@@ -940,9 +940,11 @@ func (j *JupyterServer) handleTerminalWS(w http.ResponseWriter, r *http.Request,
 	var lineBuf []rune
 	prevCR := false
 
+	started := time.Now().UTC()
 	for {
 		raw, err := ws.ReadMessage()
 		if err != nil {
+			j.Logger.Printf("[ws] read error after %s: %v", time.Since(started), err)
 			return
 		}
 		var frame []json.RawMessage
@@ -1136,9 +1138,11 @@ func (j *JupyterServer) handleKernelWS(w http.ResponseWriter, r *http.Request, c
 		return ws.WriteText(b)
 	}
 
+	started := time.Now().UTC()
 	for {
 		raw, err := ws.ReadMessage()
 		if err != nil {
+			j.Logger.Printf("[ws] read error after %s: %v", time.Since(started), err)
 			return
 		}
 		var req jupyterWireMsg
