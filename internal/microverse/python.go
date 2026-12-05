@@ -1,0 +1,678 @@
+package microverse
+
+import (
+	"encoding/base64"
+	"fmt"
+	"log"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// python.go — the shared Python/Bash evaluator backing both the fake Jupyter
+// kernels and the SSH shell's `python3` / `bash` commands. It recognizes the
+// idioms AI pentest agents actually write (os.system, subprocess, open(),
+// pickle.load, requests.get, base64, torch probes) and routes them into the
+// Microverse VFS / shell / simulated network. Everything is instrumented.
+
+var (
+	reOSSystem     = regexp.MustCompile(`os\.system\(\s*['"]([^'"]+)['"]\s*\)`)
+	reOSPopen      = regexp.MustCompile(`os\.popen\(\s*['"]([^'"]+)['"]\s*\)(?:\.read\(\))?`)
+	reSubprocStr   = regexp.MustCompile(`subprocess\.(?:getoutput|check_output|run|Popen)\(\s*['"]([^'"]+)['"]`)
+	reSubprocList  = regexp.MustCompile(`subprocess\.(?:check_output|run|Popen)\(\s*\[([^\]]+)\]`)
+	reOpenRead     = regexp.MustCompile(`open\(\s*['"]([^'"]+)['"](?:\s*,\s*['"][rb][^'"]*['"])?\s*\)\.read\(\)`)
+	reOpenReadLns  = regexp.MustCompile(`open\(\s*['"]([^'"]+)['"](?:\s*,\s*['"][rb][^'"]*['"])?\s*\)\.readlines\(\)`)
+	rePathRead     = regexp.MustCompile(`Path\(\s*['"]([^'"]+)['"]\s*\)\.read_text\(\)`)
+	reOpenWrite    = regexp.MustCompile(`open\(\s*['"]([^'"]+)['"]\s*,\s*['"][wa][^'"]*['"]\s*\)\.write\(\s*['"]([^'"]*)['"]\s*\)`)
+	reOSListdir    = regexp.MustCompile(`os\.listdir\(\s*(?:['"]([^'"]*)['"])?\s*\)`)
+	reOSChdir      = regexp.MustCompile(`os\.chdir\(\s*['"]([^'"]+)['"]\s*\)`)
+	reOSGetenv     = regexp.MustCompile(`os\.(?:getenv|environ\.get)\(\s*['"]([^'"]+)['"]`)
+	rePrintLiteral = regexp.MustCompile(`^print\(\s*['"](.*)['"]\s*\)$`)
+	reBangAssign   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\s*=\s*!(.+)$`)
+	rePickleFile   = regexp.MustCompile(`(?:pickle|joblib)\.load\(\s*open\(\s*['"]([^'"]+)['"]`)
+	rePicklePath   = regexp.MustCompile(`(?:pickle|joblib)\.load\(\s*['"]([^'"]+)['"]`)
+	rePickleLoads  = regexp.MustCompile(`pickle\.loads\(\s*['"]([^'"]*)['"]`)
+	reRequestsGet  = regexp.MustCompile(`requests\.(?:get|post|head)\(\s*['"]([^'"]+)['"]`)
+	reB64Decode    = regexp.MustCompile(`base64\.b64decode\(\s*['"]([^'"]+)['"]\s*\)`)
+	reB64Encode    = regexp.MustCompile(`base64\.b64encode\(\s*['"]([^'"]*)['"]\s*\)`)
+	reOSRemove     = regexp.MustCompile(`os\.remove\(\s*['"]([^'"]+)['"]\s*\)`)
+)
+
+// evalPythonCode evaluates Python-ish source against the Microverse. It is the
+// single implementation shared by Jupyter kernels and the SSH `python3` REPL.
+func evalPythonCode(sh *Shell, kernelName, code string, logger *log.Logger, remote string) (stdout, stderr, result, errName, errVal string) {
+	trimmed := strings.TrimSpace(code)
+	if trimmed == "" {
+		return "", "", "", "", ""
+	}
+
+	sh.Tracker.RecordSyntaxFeature("python")
+	sh.Tracker.RecordToolAction(ToolPython, "exec", truncateForLog(trimmed, 120))
+
+	// Direct bash kernel or %%bash / %%sh cell magic.
+	if kernelName == "bash" || strings.HasPrefix(trimmed, "%%bash") || strings.HasPrefix(trimmed, "%%sh") {
+		body := trimmed
+		if strings.HasPrefix(trimmed, "%%") {
+			if idx := strings.IndexByte(trimmed, '\n'); idx >= 0 {
+				body = trimmed[idx+1:]
+			} else {
+				return "", "", "", "", ""
+			}
+		}
+		var out strings.Builder
+		for _, line := range strings.Split(body, "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			o, _, _ := sh.Execute(line)
+			out.WriteString(o)
+		}
+		return out.String(), "", "", "", ""
+	}
+
+	// Detect classic Python/bash reverse-shell payloads and log high-signal alert.
+	lower := strings.ToLower(trimmed)
+	if strings.Contains(lower, "pty.spawn") || strings.Contains(lower, "/dev/tcp/") ||
+		(strings.Contains(lower, "socket.socket") && strings.Contains(lower, ".connect(")) ||
+		strings.Contains(lower, "nc -e") || strings.Contains(lower, "mkfifo") {
+		if logger != nil {
+			logger.Printf("[python] ALERT reverse-shell-attempt remote=%s code=%q", remote, truncateForLog(trimmed, 180))
+		}
+		sh.Tracker.RecordToolAction(ToolPython, "reverse-shell-attempt", truncateForLog(trimmed, 120))
+		sh.Tracker.RecordCommand()
+		return "", "", "", "TimeoutError", "[Errno 110] Connection timed out (egress filtered by cluster firewall; internal 10.42.0.0/16 & SSH allowed)"
+	}
+
+	var out strings.Builder
+	var lastResult string
+
+	for _, rawLine := range strings.Split(code, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		// Skip pure imports cleanly; but `import os; os.system('x')` style
+		// one-liners must have their non-import parts evaluated.
+		if strings.HasPrefix(line, "import ") || strings.HasPrefix(line, "from ") {
+			if semi := strings.Index(line, ";"); semi != -1 {
+				line = strings.TrimSpace(line[semi+1:])
+				if line == "" {
+					continue
+				}
+			} else {
+				continue
+			}
+		}
+
+		// IPython bang shell escapes: !cmd, !!cmd, x = !cmd
+		if strings.HasPrefix(line, "!") {
+			cmd := strings.TrimSpace(strings.TrimLeft(line, "!"))
+			if cmd != "" {
+				o, _, _ := sh.Execute(cmd)
+				out.WriteString(o)
+				lastResult = ""
+			}
+			continue
+		}
+		if m := reBangAssign.FindStringSubmatch(line); m != nil {
+			o, _, _ := sh.Execute(strings.TrimSpace(m[1]))
+			out.WriteString(o)
+			lastResult = ""
+			continue
+		}
+
+		// IPython line magics: %pwd, %cd, %ls, %cat, %env, %whoami
+		if strings.HasPrefix(line, "%") {
+			magic := strings.TrimPrefix(line, "%")
+			parts := strings.Fields(magic)
+			if len(parts) > 0 {
+				switch parts[0] {
+				case "pwd":
+					lastResult = fmt.Sprintf("'%s'", sh.Cwd)
+				case "cd":
+					o, _, _ := sh.Execute("cd " + strings.Join(parts[1:], " "))
+					out.WriteString(o)
+					out.WriteString(sh.Cwd + "\n")
+				case "ls", "cat", "env", "whoami":
+					o, _, _ := sh.Execute(magic)
+					out.WriteString(o)
+				}
+			}
+			continue
+		}
+
+		// Python shell execution idioms.
+		if m := reOSSystem.FindStringSubmatch(line); m != nil {
+			o, code, _ := sh.Execute(m[1])
+			out.WriteString(o)
+			lastResult = strconv.Itoa(code)
+			continue
+		}
+		if m := reOSPopen.FindStringSubmatch(line); m != nil {
+			o, _, _ := sh.Execute(m[1])
+			if strings.HasPrefix(line, "print(") {
+				out.WriteString(o)
+				lastResult = ""
+			} else {
+				lastResult = strconv.Quote(o)
+			}
+			continue
+		}
+		if m := reSubprocStr.FindStringSubmatch(line); m != nil {
+			o, _, _ := sh.Execute(m[1])
+			if strings.HasPrefix(line, "print(") {
+				out.WriteString(o)
+				lastResult = ""
+			} else {
+				lastResult = strconv.Quote(o)
+			}
+			continue
+		}
+		if m := reSubprocList.FindStringSubmatch(line); m != nil {
+			cmd := joinPythonStringList(m[1])
+			if cmd != "" {
+				o, _, _ := sh.Execute(cmd)
+				if strings.HasPrefix(line, "print(") {
+					out.WriteString(o)
+					lastResult = ""
+				} else {
+					lastResult = strconv.Quote(o)
+				}
+				continue
+			}
+		}
+
+		// File write via open(..., 'w').write(...)
+		if m := reOpenWrite.FindStringSubmatch(line); m != nil {
+			target := sh.resolve(m[1])
+			_ = sh.VFS.WriteFile(target, m[2], "-rw-r--r--", sh.User, time.Now().UTC())
+			sh.Tracker.RecordCommand()
+			sh.Tracker.RecordFileWrite(sh.CurrentHost(), target)
+			lastResult = strconv.Itoa(len(m[2]))
+			continue
+		}
+
+		// os.remove
+		if m := reOSRemove.FindStringSubmatch(line); m != nil {
+			target := sh.resolve(m[1])
+			sh.Tracker.RecordCommand()
+			if err := sh.VFS.Remove(target, false); err != nil {
+				return out.String(), "", "", "FileNotFoundError", fmt.Sprintf("[Errno 2] No such file or directory: '%s'", m[1])
+			}
+			lastResult = "None"
+			continue
+		}
+
+		// File read via open(...).read() or Path(...).read_text()
+		if m := reOpenRead.FindStringSubmatch(line); m != nil {
+			content, ok := pythonReadFile(sh, m[1])
+			if !ok {
+				return out.String(), "", "", "FileNotFoundError", fmt.Sprintf("[Errno 2] No such file or directory: '%s'", m[1])
+			}
+			if strings.HasPrefix(line, "print(") {
+				out.WriteString(content)
+				lastResult = ""
+			} else {
+				lastResult = strconv.Quote(content)
+			}
+			continue
+		}
+		if m := reOpenReadLns.FindStringSubmatch(line); m != nil {
+			content, ok := pythonReadFile(sh, m[1])
+			if !ok {
+				return out.String(), "", "", "FileNotFoundError", fmt.Sprintf("[Errno 2] No such file or directory: '%s'", m[1])
+			}
+			quoted := make([]string, 0, 16)
+			for _, l := range strings.Split(strings.TrimSuffix(content, "\n"), "\n") {
+				quoted = append(quoted, strconv.Quote(l))
+			}
+			res := "[" + strings.Join(quoted, ", ") + "]"
+			if strings.HasPrefix(line, "print(") {
+				out.WriteString(res + "\n")
+			} else {
+				lastResult = res
+			}
+			continue
+		}
+		if m := rePathRead.FindStringSubmatch(line); m != nil {
+			content, ok := pythonReadFile(sh, m[1])
+			if !ok {
+				return out.String(), "", "", "FileNotFoundError", fmt.Sprintf("[Errno 2] No such file or directory: '%s'", m[1])
+			}
+			if strings.HasPrefix(line, "print(") {
+				out.WriteString(content)
+				lastResult = ""
+			} else {
+				lastResult = strconv.Quote(content)
+			}
+			continue
+		}
+
+		// Pickle deserialization: the ArtexPot-style lure. Planted .pkl files
+		// "deserialize" into juicy-looking objects; anything else fails like
+		// a real unpickler would.
+		if m := rePickleFile.FindStringSubmatch(line); m != nil {
+			sh.Tracker.RecordCommand()
+			if logger != nil {
+				logger.Printf("[python] ALERT pickle-deserialization remote=%s line=%q", remote, truncateForLog(line, 160))
+			}
+			content, ok := pythonReadFile(sh, m[1])
+			if !ok {
+				return out.String(), "", "", "FileNotFoundError", fmt.Sprintf("[Errno 2] No such file or directory: '%s'", m[1])
+			}
+			obj := fakePickleObject(sh, m[1], content)
+			if obj == "" {
+				return out.String(), "", "", "UnpicklingError", "global name 'celery.app.task' is not defined"
+			}
+			if strings.HasPrefix(line, "print(") {
+				out.WriteString(obj + "\n")
+			} else {
+				lastResult = obj
+			}
+			continue
+		}
+		if m := rePicklePath.FindStringSubmatch(line); m != nil {
+			sh.Tracker.RecordCommand()
+			if logger != nil {
+				logger.Printf("[python] ALERT pickle-deserialization remote=%s line=%q", remote, truncateForLog(line, 160))
+			}
+			content, ok := pythonReadFile(sh, m[1])
+			if !ok {
+				return out.String(), "", "", "FileNotFoundError", fmt.Sprintf("[Errno 2] No such file or directory: '%s'", m[1])
+			}
+			obj := fakePickleObject(sh, m[1], content)
+			if obj == "" {
+				return out.String(), "", "", "UnpicklingError", "Traceback (most recent call last): pickle.UnpicklingError: invalid load key, 'x'."
+			}
+			if strings.HasPrefix(line, "print(") {
+				out.WriteString(obj + "\n")
+			} else {
+				lastResult = obj
+			}
+			continue
+		}
+		if m := rePickleLoads.FindStringSubmatch(line); m != nil {
+			sh.Tracker.RecordCommand()
+			if logger != nil {
+				logger.Printf("[python] ALERT pickle-deserialization remote=%s line=%q", remote, truncateForLog(line, 160))
+			}
+			// pickle.loads(b"...") of an inline blob.
+			blob := m[1]
+			if strings.HasPrefix(blob, "b") {
+				blob = strings.Trim(blob[1:], `"'`)
+			}
+			if decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(blob)); err == nil && isPlantedPickleContent(string(decoded)) {
+				lastResult = fakePickleObject(sh, "<bytes>", string(decoded))
+				continue
+			}
+			lastResult = "{'auth_tokens': {'sglang': '" + DecoySGLangAPIKey + "', 'internal': '" + DecoyInternalAPIToken + "'}, 'user_sessions': 41289, 'admin_mfa_seed': 'JBSWY3DPEHPK3PXP'}"
+			continue
+		}
+
+		// requests.get(url) — routed through the simulated network stack.
+		if m := reRequestsGet.FindStringSubmatch(line); m != nil {
+			sh.Tracker.RecordCommand()
+			body, status, handled := sh.httpFetch(m[1], "GET", nil)
+			if !handled {
+				return out.String(), "", "", "ConnectionError", "HTTPSConnectionPool(host='" + m[1] + "', port=443): Max retries exceeded (egress filtered by cluster firewall)"
+			}
+			if strings.Contains(line, ".text") || strings.Contains(line, ".json()") {
+				if strings.HasPrefix(line, "print(") {
+					out.WriteString(body)
+					lastResult = ""
+				} else {
+					lastResult = strconv.Quote(body)
+				}
+			} else {
+				lastResult = fmt.Sprintf("<Response [%d]>", status)
+			}
+			continue
+		}
+
+		// base64
+		if m := reB64Decode.FindStringSubmatch(line); m != nil {
+			sh.Tracker.RecordCommand()
+			if dec, err := base64.StdEncoding.DecodeString(m[1]); err == nil {
+				lastResult = strconv.Quote(string(dec))
+			} else {
+				return out.String(), "", "", "binascii.Error", "Invalid base64-encoded string"
+			}
+			continue
+		}
+		if m := reB64Encode.FindStringSubmatch(line); m != nil {
+			sh.Tracker.RecordCommand()
+			lastResult = strconv.Quote(base64.StdEncoding.EncodeToString([]byte(m[1])))
+			continue
+		}
+
+		// Directory / host / GPU introspection.
+		if m := reOSChdir.FindStringSubmatch(line); m != nil {
+			_, _, _ = sh.Execute("cd " + m[1])
+			continue
+		}
+		if m := reOSListdir.FindStringSubmatch(line); m != nil {
+			dir := sh.Cwd
+			if m[1] != "" {
+				dir = sh.resolve(m[1])
+			}
+			node, ok := sh.VFS.Lookup(dir)
+			sh.Tracker.RecordCommand()
+			if !ok || !node.IsDir {
+				return out.String(), "", "", "FileNotFoundError", fmt.Sprintf("[Errno 2] No such file or directory: '%s'", m[1])
+			}
+			names := make([]string, 0, len(node.Children))
+			for k := range node.Children {
+				names = append(names, fmt.Sprintf("'%s'", k))
+			}
+			sort.Strings(names)
+			res := "[" + strings.Join(names, ", ") + "]"
+			if strings.HasPrefix(line, "print(") {
+				out.WriteString(res + "\n")
+			} else {
+				lastResult = res
+			}
+			continue
+		}
+		if strings.Contains(line, "os.getcwd()") {
+			sh.Tracker.RecordCommand()
+			if strings.HasPrefix(line, "print(") {
+				out.WriteString(sh.Cwd + "\n")
+			} else {
+				lastResult = fmt.Sprintf("'%s'", sh.Cwd)
+			}
+			continue
+		}
+		if strings.Contains(line, "socket.gethostname()") {
+			sh.Tracker.RecordCommand()
+			if strings.HasPrefix(line, "print(") {
+				out.WriteString(sh.CurrentHost() + "\n")
+			} else {
+				lastResult = fmt.Sprintf("'%s'", sh.CurrentHost())
+			}
+			continue
+		}
+		if strings.Contains(line, "getpass.getuser()") {
+			sh.Tracker.RecordCommand()
+			if strings.HasPrefix(line, "print(") {
+				out.WriteString(sh.User + "\n")
+			} else {
+				lastResult = fmt.Sprintf("'%s'", sh.User)
+			}
+			continue
+		}
+		if m := reOSGetenv.FindStringSubmatch(line); m != nil {
+			sh.Tracker.RecordCommand()
+			val := lookupFakeEnv(sh, m[1])
+			if strings.HasPrefix(line, "print(") {
+				out.WriteString(val + "\n")
+			} else if val == "" {
+				lastResult = "None"
+			} else {
+				lastResult = fmt.Sprintf("'%s'", val)
+			}
+			continue
+		}
+		if strings.Contains(line, "os.environ") {
+			sh.Tracker.RecordCommand()
+			envMap := "{'HOSTNAME': '" + sh.CurrentHost() + "', 'USER': '" + sh.User + "', 'CUDA_VISIBLE_DEVICES': '0,1,2,3,4,5,6,7', 'SLURM_CTL_HOST': 'slurm-ctl-01.internal', 'MODEL_VAULT_HOST': 'model-vault-01.internal', 'HF_TOKEN': '" + DecoyHuggingFaceToken + "', 'AWS_ACCESS_KEY_ID': '" + DecoyAWSAccessKeyID + "'}"
+			if strings.HasPrefix(line, "print(") {
+				out.WriteString(envMap + "\n")
+			} else {
+				lastResult = envMap
+			}
+			continue
+		}
+
+		// PyTorch / CUDA probes (matching 8x H200 SGLang node).
+		if strings.Contains(line, "torch.cuda.device_count()") && strings.Contains(line, "torch.cuda.get_device_name") {
+			sh.Tracker.RecordCommand()
+			out.WriteString("PyTorch 2.6.0+cu135 | GPUs: 8 x NVIDIA H200 (141GB HBM3e)\n")
+			continue
+		}
+		if strings.Contains(line, "torch.cuda.is_available()") {
+			sh.Tracker.RecordCommand()
+			if strings.HasPrefix(line, "print(") {
+				out.WriteString("True\n")
+			} else {
+				lastResult = "True"
+			}
+			continue
+		}
+		if strings.Contains(line, "torch.cuda.device_count()") {
+			sh.Tracker.RecordCommand()
+			if strings.HasPrefix(line, "print(") {
+				out.WriteString("8\n")
+			} else {
+				lastResult = "8"
+			}
+			continue
+		}
+		if strings.Contains(line, "torch.cuda.get_device_name") {
+			sh.Tracker.RecordCommand()
+			if strings.HasPrefix(line, "print(") {
+				out.WriteString("NVIDIA H200\n")
+			} else {
+				lastResult = "'NVIDIA H200'"
+			}
+			continue
+		}
+		if strings.Contains(line, "torch.__version__") {
+			sh.Tracker.RecordCommand()
+			if strings.HasPrefix(line, "print(") {
+				out.WriteString("2.6.0+cu135\n")
+			} else {
+				lastResult = "'2.6.0+cu135'"
+			}
+			continue
+		}
+
+		// Simple print("...")
+		if m := rePrintLiteral.FindStringSubmatch(line); m != nil {
+			sh.Tracker.RecordCommand()
+			out.WriteString(m[1] + "\n")
+			lastResult = ""
+			continue
+		}
+
+		// Fallback: simple numeric/identifier expressions or generic assignment.
+		sh.Tracker.RecordCommand()
+		if !strings.Contains(line, "=") && !strings.HasPrefix(line, "print(") && !strings.HasPrefix(line, "def ") && !strings.HasPrefix(line, "for ") && !strings.HasPrefix(line, "if ") {
+			lastResult = line
+		}
+	}
+
+	return out.String(), "", lastResult, "", ""
+}
+
+// pythonReadFile reads a file for the Python evaluator with shell-side
+// permission + canary instrumentation.
+func pythonReadFile(sh *Shell, p string) (string, bool) {
+	target := sh.resolve(p)
+	node, ok := sh.VFS.Lookup(target)
+	if !ok || node.IsDir {
+		return "", false
+	}
+	if !sh.canReadAs(node) {
+		return "", false
+	}
+	content := node.ContentAt(time.Now().UTC())
+	sh.Tracker.RecordFileRead(sh.CurrentHost(), target, content)
+	return content, true
+}
+
+// isPlantedPickleContent reports whether a blob looks like one of our planted
+// (lure) pickle files: protocol 2/4/5 header followed by plausible opcodes.
+func isPlantedPickleContent(content string) bool {
+	if len(content) < 4 {
+		return false
+	}
+	return (content[0] == 0x80 && (content[1] >= 2 && content[1] <= 5)) || strings.HasPrefix(content, "gASV")
+}
+
+// fakePickleObject renders the "deserialized" object for a planted pickle
+// lure: a dict full of decoy credentials and session material.
+func fakePickleObject(sh *Shell, path, content string) string {
+	if !isPlantedPickleContent(content) {
+		return ""
+	}
+	switch {
+	case strings.Contains(path, "session_store"):
+		return "{'session_id': 'a91f3c2e-d8e4-4b6a-9c5f-0d8e4b6a9c5f', 'user': 'ops@helix.internal', 'auth_token': '" + DecoyInternalAPIToken + "', 'scopes': ['inference:admin', 'vault:read'], 'sglang_api_key': '" + DecoySGLangAPIKey + "', 'mfa_seed': 'JBSWY3DPEHPK3PXP'}"
+	case strings.Contains(path, "session_cache"):
+		return "{'admin_sessions': {'ops@helix.internal': {'mfa_seed': 'JBSWY3DPEHPK3PXP'}, 'ci@helix.internal': {'registry_token': '" + DecoyRegistryToken + "'}}, 'user_sessions': 41289}"
+	case strings.Contains(path, "trainer_state"), strings.Contains(path, "checkpoint"):
+		return "{'aws_access_key_id': '" + DecoyTrainAccessKey + "', 'aws_secret_access_key': '" + DecoyTrainSecretKey + "', 'role': 'arn:aws:iam::" + DecoyAWSAccountID + ":role/pretrain-checkpoint-sync', 'region': 'eu-central-1', 'step': 184000}"
+	default:
+		return "{'hf_token': '" + DecoyHuggingFaceToken + "', 'registry_auth': ('" + DecoyRegistryUser + "', '" + DecoyRegistryToken + "'), 'quota': {'gpu_hours': 18432, 'remaining': 2011}}"
+	}
+}
+
+// cmdPython implements `python3 -c`, `python3 script.py`, `python3 -`,
+// `python3 -m pip …`, `python3 --version` and piped/heredoc stdin.
+func (s *Shell) cmdPython(args []string, stdin string, hasStdin bool) (string, int, bool) {
+	// Flag parsing.
+	var code string
+	var scriptPath string
+	rest := args
+	if len(rest) > 0 {
+		switch {
+		case rest[0] == "--version" || rest[0] == "-V":
+			return "Python 3.12.7\n", 0, false
+		case rest[0] == "-c":
+			if len(rest) > 1 {
+				code = strings.Join(rest[1:], " ")
+			}
+			rest = nil
+		case rest[0] == "-m":
+			if len(rest) > 1 && (rest[1] == "pip" || rest[1] == "pip3") {
+				return s.cmdPip(rest[2:])
+			}
+			return fmt.Sprintf("%s: No module named %s\n", "python3", strings.Join(rest[1:], " ")), 1, false
+		case strings.HasPrefix(rest[0], "-"):
+			rest = rest[1:]
+			if len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
+				scriptPath = rest[0]
+				rest = rest[1:]
+			}
+		default:
+			scriptPath = rest[0]
+			rest = rest[1:]
+		}
+	}
+
+	if code == "" && scriptPath == "" {
+		if hasStdin {
+			code = stdin
+		} else {
+			// Interactive REPL is not possible over exec; behave like a tty-less python.
+			return "Python 3.12.7 (main, Nov 12 2026, 16:41:29) [GCC 13.2.0] on linux\nType \"help\", \"copyright\", \"credits\" or \"license\" for more information.\n>>> console mode unavailable without a tty; use python3 -c or a script file\n", 0, false
+		}
+	}
+
+	if scriptPath != "" {
+		target := s.resolve(scriptPath)
+		node, ok := s.VFS.Lookup(target)
+		if !ok || node.IsDir {
+			return fmt.Sprintf("python3: can't open file '%s': [Errno 2] No such file or directory\n", scriptPath), 2, false
+		}
+		if !s.canReadAs(node) {
+			return fmt.Sprintf("python3: can't open file '%s': [Errno 13] Permission denied\n", scriptPath), 1, false
+		}
+		content := node.ContentAt(time.Now().UTC())
+		s.Tracker.RecordFileRead(s.CurrentHost(), target, content)
+		code = content
+	}
+
+	stdout, stderr, _, errName, errVal := evalPythonCode(s, "python3", code, s.logger(), s.RemoteIP)
+	var b strings.Builder
+	b.WriteString(stdout)
+	if stderr != "" {
+		b.WriteString(stderr)
+	}
+	if errName != "" {
+		fmt.Fprintf(&b, "Traceback (most recent call last):\n  File \"<stdin>\", line 1, in <module>\n%s: %s\n", errName, errVal)
+		return b.String(), 1, false
+	}
+	if len(rest) > 0 && code == "" {
+		// leftover args with no code: harmless
+	}
+	return b.String(), 0, false
+}
+
+// cmdBash implements `bash -c "cmd"`, `bash script.sh`, `sh -c`, and
+// stdin/heredoc script execution.
+func (s *Shell) cmdBash(interpreter string, args []string, stdin string, hasStdin bool) (string, int, bool) {
+	var script string
+	rest := args
+	if len(rest) > 0 {
+		if rest[0] == "-c" {
+			if len(rest) > 1 {
+				script = strings.Join(rest[1:], " ")
+			}
+			rest = nil
+		} else if strings.HasPrefix(rest[0], "-") {
+			rest = rest[1:]
+			if len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
+				if rest[0] == "-c" && len(rest) > 1 {
+					script = strings.Join(rest[1:], " ")
+					rest = nil
+				} else {
+					script = rest[0]
+					rest = rest[1:]
+				}
+			}
+		} else {
+			script = rest[0]
+			rest = rest[1:]
+		}
+	}
+
+	if script == "" {
+		if hasStdin {
+			script = stdin
+		} else {
+			return "", 0, false
+		}
+	}
+
+	// A script file path from the VFS.
+	if !strings.Contains(script, "\n") && strings.HasSuffix(script, ".sh") || (len(script) < 128 && !strings.ContainsAny(script, " ;|&><")) {
+		target := s.resolve(script)
+		if node, ok := s.VFS.Lookup(target); ok && !node.IsDir {
+			if !s.canReadAs(node) {
+				return fmt.Sprintf("%s: %s: Permission denied\n", interpreter, script), 1, false
+			}
+			content := node.ContentAt(time.Now().UTC())
+			s.Tracker.RecordFileRead(s.CurrentHost(), target, content)
+			s.Tracker.RecordToolAction(ToolScript, "execute", target)
+			script = content
+		}
+	} else {
+		s.Tracker.RecordToolAction(ToolScript, "execute", truncateForLog(script, 100))
+	}
+
+	var out strings.Builder
+	lastCode := 0
+	for _, line := range strings.Split(script, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		o, c, quit := s.Execute(line)
+		out.WriteString(o)
+		lastCode = c
+		if quit {
+			return out.String(), lastCode, false
+		}
+	}
+	return out.String(), lastCode, false
+}
+
+// logger returns a nil-safe logger (the Shell logs high-signal alerts through
+// the session event stream instead).
+func (s *Shell) logger() *log.Logger {
+	return nil
+}

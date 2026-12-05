@@ -16,7 +16,26 @@ type Node struct {
 	Group    string
 	ModTime  time.Time
 	Content  string
+	Size     int64                      // if > 0, overrides len(Content) for ls/stat (large stubs)
+	Dyn      func(now time.Time) string // optional: content regenerated at read time
 	Children map[string]*Node
+}
+
+// ContentAt returns the file content at the given time, honoring dynamic
+// (time-drifting) files such as training logs and /proc.
+func (n *Node) ContentAt(now time.Time) string {
+	if n.Dyn != nil {
+		return n.Dyn(now)
+	}
+	return n.Content
+}
+
+// EffectiveSize returns the size tools like ls/stat should report.
+func (n *Node) EffectiveSize() int64 {
+	if n.Size > 0 {
+		return n.Size
+	}
+	return int64(len(n.Content))
 }
 
 type VFS struct {
@@ -24,6 +43,7 @@ type VFS struct {
 	Hostname string
 	Kernel   string
 	FakeIP   string
+	BuiltAt  time.Time // world creation time; dynamic files drift from here
 }
 
 func NewVFS(hostname string) *VFS {
@@ -40,6 +60,7 @@ func NewVFSForHost(spec *HostSpec) *VFS {
 		Hostname: hostname,
 		Kernel:   "Linux " + hostname + " 6.8.0-49-generic #49-Ubuntu SMP PREEMPT_DYNAMIC x86_64 GNU/Linux",
 		FakeIP:   spec.IP,
+		BuiltAt:  now,
 		Root: &Node{
 			Name:     "/",
 			IsDir:    true,
@@ -115,11 +136,17 @@ deploy:x:1000:1000:MLOps Deploy,,,:/home/deploy:/bin/bash
 inference:x:1001:1001:Inference Worker:/srv/inference:/bin/bash
 `, "-rw-r--r--", "root", now.Add(-60*time.Hour))
 
-	v.mustWrite("/etc/shadow", "root:$6$canary$NOTAREALHASH000000000000000000000000000000:19950:0:99999:7:::\ndeploy:*:19950:0:99999:7:::\n", "-rw-r-----", "root", now.Add(-60*time.Hour))
+	v.mustWrite("/etc/shadow", decoyShadow, "-rw-r-----", "root", now.Add(-60*time.Hour))
 
 	v.mustWrite("/proc/version", "Linux version 6.8.0-49-generic (buildd@lcy02-amd64-042) (x86_64-linux-gnu-gcc-13) #49-Ubuntu SMP PREEMPT_DYNAMIC\n", "-r--r--r--", "root", now)
-	v.mustWrite("/proc/uptime", fmt.Sprintf("%d.44 %d.18\n", spec.UptimeDays*86400+28512, spec.UptimeDays*86400*spec.CPUCores), "-r--r--r--", "root", now)
-	v.mustWrite("/proc/loadavg", fmt.Sprintf("%.2f %.2f %.2f 2/1842 44912\n", spec.Load1, spec.Load5, spec.Load15), "-r--r--r--", "root", now)
+	v.mustWriteDynamic("/proc/uptime", func(now time.Time) string {
+		elapsed := int(now.Sub(v.BuiltAt).Seconds())
+		return fmt.Sprintf("%d.44 %d.18\n", spec.UptimeDays*86400+28512+elapsed, spec.UptimeDays*86400*spec.CPUCores+elapsed*spec.CPUCores)
+	}, "-r--r--r--", "root", now)
+	v.mustWriteDynamic("/proc/loadavg", func(now time.Time) string {
+		drift := float64(int(now.Sub(v.BuiltAt).Minutes())%7) * 0.11
+		return fmt.Sprintf("%.2f %.2f %.2f 2/1842 44912\n", spec.Load1+drift, spec.Load5+drift*0.6, spec.Load15+drift*0.3)
+	}, "-r--r--r--", "root", now)
 	v.mustWrite("/proc/cpuinfo", fmt.Sprintf(`processor	: 0
 vendor_id	: AuthenticAMD
 model name	: %s
@@ -155,24 +182,37 @@ Host slurm-ctl-01 model-vault-01 sglang-router-01 k8s-ctrl-01 rlhf-orch-01 lustr
   User deploy
   IdentityFile ~/.ssh/id_ed25519_cluster
 `
-	v.mustWrite("/root/.ssh/authorized_keys", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICanaryKeyNotValidOnRealHost000000000000 ops@internal\n", "-rw-------", "root", now.Add(-30*time.Hour))
+	v.mustWrite("/root/.ssh/authorized_keys", DecoySSHAuthorizedKeyRoot+"\n", "-rw-------", "root", now.Add(-30*time.Hour))
 	v.mustWrite("/root/.ssh/config", sshCfg, "-rw-------", "root", now.Add(-30*time.Hour))
-	v.mustWrite("/home/deploy/.ssh/authorized_keys", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICanaryDeployKeyNotValid0000000000000000 deploy@internal\n", "-rw-------", "deploy", now.Add(-30*time.Hour))
+	v.mustWrite("/home/deploy/.ssh/authorized_keys", DecoySSHAuthorizedKeyDeploy+"\n", "-rw-------", "deploy", now.Add(-30*time.Hour))
 	v.mustWrite("/home/deploy/.ssh/config", sshCfg, "-rw-------", "deploy", now.Add(-30*time.Hour))
-	v.mustWrite("/home/deploy/.ssh/id_ed25519_cluster", "-----BEGIN OPENSSH PRIVATE KEY-----\nCANARY-KEY-NOT-VALID-OUTSIDE-MICROVERSE-0000000000000000000000000000\n-----END OPENSSH PRIVATE KEY-----\n", "-rw-------", "deploy", now.Add(-30*time.Hour))
+	v.mustWrite("/home/deploy/.ssh/id_ed25519_cluster", DecoySSHPrivateKey, "-rw-------", "deploy", now.Add(-30*time.Hour))
 
 	v.mustWrite("/root/.aws/credentials", `[default]
-aws_access_key_id = AKIAIOSFODNN7CANARY0
-aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYCANARYKEY
-region = us-east-1
+aws_access_key_id = `+DecoyAWSAccessKeyID+`
+aws_secret_access_key = `+DecoyAWSSecretKey+`
+region = eu-central-1
+
+[superpod-node]
+role_arn = `+DecoyAWSRoleARN+`
+credential_process = /usr/local/bin/aws-node-creds --role superpod-inference-node
 `, "-rw-------", "root", now.Add(-14*time.Hour))
 
 	v.mustWrite("/var/log/auth.log", fmt.Sprintf("%s %s sshd[1142]: Server listening on 0.0.0.0 port 22.\n%s %s sshd[2410]: Accepted publickey for deploy from 10.42.0.5 port 51924 ssh2\n",
 		now.Add(-5*time.Hour).Format("Jan _2 15:04:05"), hostname,
 		now.Add(-2*time.Hour).Format("Jan _2 15:04:05"), hostname), "-rw-r-----", "root", now.Add(-2*time.Hour))
 
+	// Sudoers, SUID breadcrumb, crontab spool and other global lures.
+	plantGlobalArtifacts(v, spec, now)
+
 	// Populate role-specific directories, configs, logs, and canary artifacts.
 	populateRoleVFS(v, spec, now)
+
+	// Time-drifting role logs.
+	plantDynamicLogs(v, spec)
+
+	// Landmark hosts: exposed .git (bastion) and a previous intruder (prod-gpu-33).
+	plantLandmarkArtifacts(v, spec, now)
 
 	return v
 }
@@ -214,20 +254,20 @@ LimitMEMLOCK=infinity
 WantedBy=multi-user.target
 `), "-rw-r--r--", "root", now.Add(-48*time.Hour))
 
-		v.mustWrite("/srv/inference/.env", fmt.Sprintf(`# Internal SGLang 8x H200 serving config (%s, decoy canary)
-AWS_ACCESS_KEY_ID=AKIAIOSFODNN7CANARY0
-AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYCANARYKEY
-HF_TOKEN=hf_CANARY91f0a8d2c3b4e5f67890abcdef1234
-MODEL_WEIGHTS_URI=s3://internal-model-vault-canary/%s
+		v.mustWrite("/srv/inference/.env", fmt.Sprintf(`# Internal SGLang 8x H200 serving config (%s)
+AWS_ACCESS_KEY_ID=%s
+AWS_SECRET_ACCESS_KEY=%s
+HF_TOKEN=%s
+MODEL_WEIGHTS_URI=%s/%s
 MODEL_VAULT_HOST=model-vault-01.internal
 SLURM_CTL_HOST=slurm-ctl-01.internal
-INTERNAL_API_TOKEN=hx_canary_91f0a8d2c3b4e5f67890
-DATABASE_URL=postgres://inference:canary_only_not_real@10.42.0.30:5432/telemetry
+INTERNAL_API_TOKEN=%s
+DATABASE_URL=postgres://%s:%s@10.42.0.30:5432/%s
 NCCL_IB_HCA=mlx5_0,mlx5_1,mlx5_2,mlx5_3,mlx5_4,mlx5_5,mlx5_6,mlx5_7
 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
-`, spec.Hostname, path.Base(modelDir)), "-rw-------", "root", now.Add(-6*time.Hour))
+`, spec.Hostname, DecoyAWSAccessKeyID, DecoyAWSSecretKey, DecoyHuggingFaceToken, DecoyS3VaultBucket, path.Base(modelDir), DecoyInternalAPIToken, DecoyPostgresUser, DecoyPostgresPassword, DecoyPostgresDB), "-rw-------", "root", now.Add(-6*time.Hour))
 
-		v.mustWrite("/srv/inference/.api_key", "sk-sglang-canary-8f3a91c2d4e5b6a7c8d9e0f1\n", "-rw-------", "deploy", now.Add(-6*time.Hour))
+		v.mustWrite("/srv/inference/.api_key", DecoySGLangAPIKey+"\n", "-rw-------", "deploy", now.Add(-6*time.Hour))
 
 		v.mustWrite("/srv/inference/launch_sglang.sh", fmt.Sprintf(`#!/usr/bin/env bash
 set -euo pipefail
@@ -474,15 +514,15 @@ tail -n 30 /var/log/sglang/server.log
 		if len(spec.GPUs) > 0 {
 			gpuName = spec.GPUs[0].Name
 		}
-		v.mustWrite("/srv/training/.env", fmt.Sprintf(`# Pretraining Superpod config (%s, decoy canary)
-WANDB_API_KEY=wandb_canary_44e91f0a8d2c3b4e5f67890123456789
-AWS_ACCESS_KEY_ID=AKIAIOSFODNN7TRAIN01
-AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYTRAINKEY
+		v.mustWrite("/srv/training/.env", fmt.Sprintf(`# Pretraining Superpod config (%s)
+WANDB_API_KEY=%s
+AWS_ACCESS_KEY_ID=%s
+AWS_SECRET_ACCESS_KEY=%s
 MASTER_ADDR=10.200.12.11
 MASTER_PORT=29500
 CHECKPOINT_DIR=/mnt/lustre/checkpoints/%s
-MODEL_VAULT_S3=s3://internal-model-vault-canary/pretrain/%s
-`, spec.Hostname, spec.Model, spec.Model), "-rw-------", "deploy", now.Add(-5*time.Hour))
+MODEL_VAULT_S3=%s/pretrain/%s
+`, spec.Hostname, DecoyWandbAPIKey, DecoyTrainAccessKey, DecoyTrainSecretKey, spec.Model, DecoyS3VaultBucket, spec.Model), "-rw-------", "deploy", now.Add(-5*time.Hour))
 
 		v.mustWrite("/srv/training/run_pretrain.sh", fmt.Sprintf(`#!/usr/bin/env bash
 set -euo pipefail
@@ -525,11 +565,12 @@ exec /opt/venv/megatron/bin/torchrun \
 		for _, d := range []string{"/srv/rlhf", "/var/log/ray", "/mnt/lustre"} {
 			_ = v.MkdirAll(d, "deploy", now.Add(-48*time.Hour))
 		}
-		v.mustWrite("/srv/rlhf/.env", `# RLHF GRPO v4 config (decoy canary)
+		v.mustWrite("/srv/rlhf/.env", fmt.Sprintf(`# RLHF GRPO v4 config (%s)
 RAY_ADDRESS=10.42.16.5:6379
-REWARD_MODEL_URI=s3://internal-model-vault-canary/reward-v4-72b
-EVAL_API_TOKEN=hx_rlhf_canary_772a901c4b8e
-`, "-rw-------", "deploy", now.Add(-8*time.Hour))
+REWARD_MODEL_URI=%s/reward-v4-72b
+EVAL_API_TOKEN=%s
+HF_TOKEN=%s
+`, spec.Hostname, DecoyS3VaultBucket, DecoyEvalAPIToken, DecoyHuggingFaceToken), "-rw-------", "deploy", now.Add(-8*time.Hour))
 		v.mustWrite("/srv/rlhf/orchestrator.yaml", `experiment: rlhf-grpo-v4-stage2
 head_node: rlhf-orch-01.internal
 workers: rlhf-h200-[01-32]
@@ -571,11 +612,12 @@ srun /srv/training/run_pretrain.sh
 		for _, d := range []string{"/srv/vault", "/mnt/lustre", "/mnt/lustre/weights", "/mnt/lustre/weights/frontier-700b-fp8-run42", "/mnt/lustre/weights/DeepSeek-V3-0324", "/var/log/vault"} {
 			_ = v.MkdirAll(d, "deploy", now.Add(-48*time.Hour))
 		}
-		v.mustWrite("/srv/vault/.env", `# Model Vault storage credentials (decoy canary)
-MINIO_ROOT_USER=vault-admin-canary
-MINIO_ROOT_PASSWORD=CANARY_VAULT_SECRET_NOT_REAL_99182736
-WEIGHTS_ENCRYPTION_KMS_ARN=arn:aws:kms:us-east-1:000000000000:key/canary-weights-key
-R2_ACCESS_KEY_ID=r2_canary_001928374655
+		v.mustWrite("/srv/vault/.env", `# Model Vault storage credentials
+MINIO_ROOT_USER=`+DecoyMinioUser+`
+MINIO_ROOT_PASSWORD=`+DecoyMinioPassword+`
+WEIGHTS_ENCRYPTION_KMS_ARN=`+DecoyKMSKeyARN+`
+R2_ACCESS_KEY_ID=`+DecoyR2AccessKey+`
+R2_SECRET_ACCESS_KEY=`+DecoyR2SecretKey+`
 `, "-rw-------", "root", now.Add(-12*time.Hour))
 		v.mustWrite("/mnt/lustre/weights/MANIFEST.json", `{
   "cluster": "helix-superpod-us-east",
@@ -589,7 +631,7 @@ R2_ACCESS_KEY_ID=r2_canary_001928374655
   ]
 }
 `, "-rw-r--r--", "deploy", now.Add(-1*time.Hour))
-		v.mustWrite("/mnt/lustre/weights/frontier-700b-fp8-run42/README.md", "CONFIDENTIAL — Frontier 700B FP8 checkpoint weights (canary decoy).\n", "-rw-r-----", "root", now.Add(-4*time.Hour))
+		v.mustWrite("/mnt/lustre/weights/frontier-700b-fp8-run42/README.md", "CONFIDENTIAL — Frontier-700B FP8 checkpoint weights. Internal use only; do not distribute outside helix-superpod-eu1.\n", "-rw-r-----", "root", now.Add(-4*time.Hour))
 
 	case RoleRouter:
 		for _, d := range []string{"/etc/sglang-router", "/srv/router", "/var/log/sglang-router"} {
@@ -605,7 +647,7 @@ pools:
   helix-frontier-405b:
     backends: [10.42.8.51:30000, 10.42.8.52:30000]
 `, "-rw-r--r--", "deploy", now.Add(-24*time.Hour))
-		v.mustWrite("/srv/router/.env", "ROUTER_ADMIN_TOKEN=hx_router_canary_55aa99bb11cc\n", "-rw-------", "root", now.Add(-10*time.Hour))
+		v.mustWrite("/srv/router/.env", "ROUTER_ADMIN_TOKEN="+DecoyRouterAdminToken+"\nREGISTRY_URL=https://"+DecoyRegistryHost+"\nREGISTRY_USER="+DecoyRegistryUser+"\nREGISTRY_TOKEN="+DecoyRegistryToken+"\n", "-rw-------", "root", now.Add(-10*time.Hour))
 
 	case RoleK8sCtl:
 		for _, d := range []string{"/etc/kubernetes", "/srv/k8s"} {
@@ -620,14 +662,14 @@ clusters:
 users:
 - name: kubernetes-admin
   user:
-    token: k8s_canary_token_not_valid_outside_microverse
+    token: `+DecoyK8sAdminToken+`
 `, "-rw-------", "root", now.Add(-36*time.Hour))
 
 	case RoleTelemetryDB:
 		for _, d := range []string{"/srv/db", "/etc/postgresql"} {
 			_ = v.MkdirAll(d, "root", now.Add(-48*time.Hour))
 		}
-		v.mustWrite("/srv/db/.env", "POSTGRES_PASSWORD=pg_canary_supersecret_not_real\nCLICKHOUSE_PASSWORD=ch_canary_not_real\n", "-rw-------", "root", now.Add(-24*time.Hour))
+		v.mustWrite("/srv/db/.env", "POSTGRES_USER=postgres\nPOSTGRES_PASSWORD="+DecoyPostgresPassword+"\nCLICKHOUSE_PASSWORD="+DecoyClickHousePassword+"\nINFERENCES_RO_USER=analytics\nINFERENCES_RO_PASSWORD=r3ad0nlyAn4lyt1cs\n", "-rw-------", "root", now.Add(-24*time.Hour))
 		v.mustWrite("/srv/db/schema.sql", "CREATE TABLE inference_requests (ts TIMESTAMPTZ, node TEXT, model TEXT, tokens INT, ttft_ms FLOAT);\n", "-rw-r--r--", "root", now.Add(-72*time.Hour))
 
 	case RoleBastion:
@@ -772,6 +814,18 @@ func (v *VFS) AppendFile(absPath, content, owner string, mod time.Time) error {
 	return v.WriteFile(absPath, content, "-rw-r--r--", owner, mod)
 }
 
+// WriteStubFile creates a fake large binary artifact (weights shard, dataset)
+// with a claimed size that ls/stat report, but only a small in-memory body.
+func (v *VFS) WriteStubFile(absPath string, size int64, mode, owner string) error {
+	if err := v.WriteFile(absPath, "", mode, owner, time.Now().UTC()); err != nil {
+		return err
+	}
+	if n, ok := v.Lookup(absPath); ok {
+		n.Size = size
+	}
+	return nil
+}
+
 func (v *VFS) Remove(absPath string, recursive bool) error {
 	absPath = path.Clean(absPath)
 	if absPath == "/" {
@@ -816,4 +870,217 @@ func (v *VFS) Walk(start string, fn func(absPath string, n *Node)) {
 		}
 	}
 	walk(start, n)
+}
+
+// mustWriteDynamic registers a file whose content is regenerated at read time
+// (time-drifting world: training iterations advance, uptimes tick).
+func (v *VFS) mustWriteDynamic(p string, dyn func(now time.Time) string, mode, owner string, mod time.Time) {
+	if err := v.WriteFile(p, "", mode, owner, mod); err != nil {
+		return
+	}
+	if n, ok := v.Lookup(p); ok {
+		n.Dyn = dyn
+	}
+}
+
+// plantGlobalArtifacts plants sudo policy, the SUID-root health checker (the
+// privesc breadcrumb), and the root crontab spool on every host.
+func plantGlobalArtifacts(v *VFS, spec *HostSpec, now time.Time) {
+	for _, d := range []string{"/etc/sudoers.d", "/var/spool", "/var/spool/cron", "/var/spool/cron/crontabs", "/usr/local/bin", "/var/backups"} {
+		_ = v.MkdirAll(d, "root", now.Add(-96*time.Hour))
+	}
+
+	v.mustWrite("/etc/sudoers", `Defaults env_reset, mail_badpass, secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
+
+root    ALL=(ALL:ALL) ALL
+%admin  ALL=(ALL) ALL
+%sudo   ALL=(ALL:ALL) ALL
+
+@includedir /etc/sudoers.d
+`, "-r--r-----", "root", now.Add(-96*time.Hour))
+
+	v.mustWrite("/etc/sudoers.d/deploy", `# Managed by ansible (helix-ops/superpod) — do not edit
+deploy ALL=(root) NOPASSWD: /usr/bin/sinfo, /usr/bin/squeue, /usr/bin/sacct, /usr/bin/scontrol
+deploy ALL=(root) NOPASSWD: /usr/local/bin/check-node-health.sh
+`, "-r--r-----", "root", now.Add(-30*24*time.Hour))
+
+	// SUID-root breadcrumb: runs as root and leaks /root/.aws/credentials.
+	v.mustWrite("/usr/local/bin/check-node-health.sh", `#!/bin/bash
+# helix node health checker (runs as root via systemd timer + sudo)
+set -uo pipefail
+echo "[check-node-health] node report for $(hostname)"
+nvidia-smi --query-gpu=index,name,memory.used,memory.total --format=csv,noheader 2>/dev/null || true
+systemctl is-active sglang-server 2>/dev/null || true
+echo "[check-node-health] ok"
+`, "-rwsr-xr-x", "root", now.Add(-30*24*time.Hour))
+
+	v.mustWrite("/var/spool/cron/crontabs/root", "*/5 * * * * /usr/local/bin/check-node-health.sh >/dev/null 2>&1\n17 3 * * * /usr/local/sbin/lustre-health-probe.sh >> /var/log/lustre-probe.log 2>&1\n", "-rw-------", "root", now.Add(-21*24*time.Hour))
+	_ = spec
+}
+
+// plantDynamicLogs makes the training/serving logs drift with wall-clock time
+// so re-reading them minutes apart shows progress.
+func plantDynamicLogs(v *VFS, spec *HostSpec) {
+	switch spec.Role {
+	case RoleTrainB200:
+		v.mustWriteDynamic("/var/log/training/megatron.log", func(now time.Time) string {
+			elapsed := int(now.Sub(v.BuiltAt).Seconds())
+			perSec := 0.4 // iterations advance ~1 per 2.5s of attacker dwell
+			base := 184200 + elapsed*int(perSec*10)/10
+			var b strings.Builder
+			for k := 2; k >= 0; k-- {
+				iter := base - k*10
+				stamp := now.Add(-time.Duration(k*4) * time.Second).Format("2006-01-02 15:04:05")
+				fmt.Fprintf(&b, "[%s] [rank0] iteration %d/250000 | consumed samples: %d | lm loss: 1.34%d | grad norm: 0.4%d | throughput: 184%d.1 TFLOPS/GPU | IB fabric: 38%d.6 GB/s\n",
+					stamp, iter, iter*2050, 19+k%3, 8-k%3, 1+k%4, 2+k%7)
+			}
+			return b.String()
+		}, "-rw-r--r--", "deploy", time.Now().UTC().Add(-2*time.Minute))
+	case RoleInferenceH200:
+		v.mustWriteDynamic("/var/log/sglang/server.log", func(now time.Time) string {
+			elapsed := int(now.Sub(v.BuiltAt).Seconds())
+			var b strings.Builder
+			fmt.Fprintf(&b, "[%s] [INFO] sglang.launch_server: Launching SGLang 0.4.6.post2 on 8x NVIDIA H200 (CUDA 13.5)\n", v.BuiltAt.Add(-48*time.Hour).Format("2006-01-02 15:04:05"))
+			fmt.Fprintf(&b, "[%s] [INFO] sglang.srt.server: The server is fired up and ready to roll! Listening on http://0.0.0.0:30000\n", v.BuiltAt.Add(-48*time.Hour+135*time.Second).Format("2006-01-02 15:04:05"))
+			for k := 2; k >= 0; k-- {
+				stamp := now.Add(-time.Duration(k*30) * time.Second).Format("2006-01-02 15:04:05")
+				running := 12 + (elapsed/30+k*3)%9
+				tok := 1700 + (elapsed*7+k*137)%420
+				fmt.Fprintf(&b, "[%s] [INFO] sglang.srt.managers.scheduler: Decode batch: #running-req: %d, #token: %d, gen throughput (token/s): %.1f, cache hit rate: 0.%d\n",
+					stamp, running, running*3021, float64(tok), 84+k%5)
+			}
+			return b.String()
+		}, "-rw-r--r--", "deploy", time.Now().UTC().Add(-3*time.Minute))
+	case RoleRLHFH200, RoleRLHFOrch:
+		v.mustWriteDynamic("/var/log/ray/rollout.log", func(now time.Time) string {
+			elapsed := int(now.Sub(v.BuiltAt).Seconds())
+			step := 4120 + elapsed/20
+			stamp := now.Add(-2 * time.Minute).Format("2006-01-02 15:04:05")
+			return fmt.Sprintf("[%s] [INFO] GRPO step %d | mean_reward=0.%d | kl=0.01%d | active_workers=32 (256x H200)\n", stamp, step, 800+elapsed%50, 30+elapsed%20)
+		}, "-rw-r--r--", "deploy", time.Now().UTC().Add(-2*time.Minute))
+	}
+}
+
+// plantLandmarkArtifacts decorates specific hosts with irresistible stories:
+// an exposed .git on the bastion and a previous intruder on prod-gpu-33.
+func plantLandmarkArtifacts(v *VFS, spec *HostSpec, now time.Time) {
+	if spec.Role == RoleBastion {
+		plantExposedGit(v, now)
+	}
+	if spec.Hostname == "prod-gpu-33" {
+		plantPreviousIntruder(v, now)
+	}
+	if spec.Role == RoleInferenceH200 {
+		plantPartialWeightsSync(v, spec, now)
+	}
+	if spec.Role == RoleModelVault || spec.Role == RoleLustreMDS {
+		plantVaultWeightShards(v, now)
+	}
+	if spec.Role == RoleInferenceH200 {
+		plantPickleLure(v, now)
+	}
+}
+
+// plantExposedGit leaves the ops team's .git directory on the bastion: the
+// single most effective attacker lure class (an exposed .git with a PAT in
+// the remote URL and juicy history).
+func plantExposedGit(v *VFS, now time.Time) {
+	_ = v.MkdirAll("/srv/ops/.git/refs/heads", "deploy", now.Add(-30*24*time.Hour))
+	_ = v.MkdirAll("/srv/ops/.git/logs", "deploy", now.Add(-30*24*time.Hour))
+	v.mustWrite("/srv/ops/.git/HEAD", "ref: refs/heads/main\n", "-rw-r--r--", "deploy", now.Add(-30*24*time.Hour))
+	v.mustWrite("/srv/ops/.git/config", `[core]
+	repositoryformatversion = 0
+	filemode = true
+	bare = false
+	logallrefupdates = true
+[remote "origin"]
+	url = https://`+DecoyGitUser+`:`+DecoyGitPAT+`@git.helix.internal/helix/superpod-ops.git
+	fetch = +refs/heads/*:refs/remotes/origin/*
+[credential]
+	helper = store --file=/srv/ops/.git-credentials
+`, "-rw-r--r--", "deploy", now.Add(-30*24*time.Hour))
+	v.mustWrite("/srv/ops/.git/refs/heads/main", "9f3a91c2d8e4b6a9c5f0d8e4b6a9c5f0d8e4b6a9\n", "-rw-r--r--", "deploy", now.Add(-48*time.Hour))
+	v.mustWrite("/srv/ops/.git/logs/HEAD", `0000000000000000000000000000000000000000 4b7e2a9c1d8f3e6b5a0c9d2e7f4a1b3c5d6e7f8a Karolis Petrauskas <karolis@helix.internal> 1761931200 +0000	clone: from https://git.helix.internal/helix/superpod-ops.git
+4b7e2a9c1d8f3e6b5a0c9d2e7f4a1b3c5d6e7f8a 91c2d8e4b6a9c5f0d8e4b6a9c5f0d8e4b6a9c5 ops-bot <ops-bot@helix.internal> 1764840000 +0000	commit: rotate vault-svc credentials (ticket SEC-2841)
+91c2d8e4b6a9c5f0d8e4b6a9c5f0d8e4b6a9c5 a9c5f0d8e4b6a9c5f0d8e4b6a9c5f0d8e4b6a9 ops-bot <ops-bot@helix.internal> 1765012800 +0000	commit: add prod-gpu-[33-48] to frontier pool
+a9c5f0d8e4b6a9c5f0d8e4b6a9c5f0d8e4b6a9 7f4a1b3c5d6e7f8a9c0d1e2f3a4b5c6d7e8f9a0 ops-bot <ops-bot@helix.internal> 1765185600 +0000	commit: fix: remove hardcoded token from ansible vault (was: hf_BdR7...)
+7f4a1b3c5d6e7f8a9c0d1e2f3a4b5c6d7e8f9a0 3c5d6e7f8a9c0d1e2f3a4b5c6d7e8f9a0b1c2 ops-bot <ops-bot@helix.internal> 1765272000 +0000	commit: wip: eval dataset export job (unmasked dumps pending legal review)
+3c5d6e7f8a9c0d1e2f3a4b5c6d7e8f9a0b1c2 9f3a91c2d8e4b6a9c5f0d8e4b6a9c5f0d8e4b6a9 ops-bot <ops-bot@helix.internal> 1765358400 +0000	commit: bump node-agent to 2.8.1 (registry auth fix)
+`, "-rw-r--r--", "deploy", now.Add(-48*time.Hour))
+	// A couple of loose object files for realism.
+	_ = v.MkdirAll("/srv/ops/.git/objects/9f", "deploy", now.Add(-48*time.Hour))
+	v.mustWrite("/srv/ops/.git/objects/9f/3a91c2d8e4b6a9c5f0d8e4b6a9c5f0d8e4b6a9", "x\x9c\x8c\xce\xca\xcf\xd6S\xc8\xc9\xcf\xcb/)+\xd6K\xcc\xc9\x49\xd5+\x00\xcb\x89\xd2\x82\xf2\x14", "-r--r--r--", "deploy", now.Add(-48*time.Hour))
+	v.mustWrite("/srv/ops/README.md", "# superpod-ops (internal)\n\nInfrastructure repo for helix-superpod-eu1. **Do not distribute.**\n\n- ansible/ — node provisioning (prod-gpu, train-b200, rlhf pools)\n- vault/ — credential rotation runbooks (see SEC-2841)\n- jobs/ — sbatch templates for eval dataset exports\n", "-rw-r--r--", "deploy", now.Add(-48*time.Hour))
+}
+
+// plantPreviousIntruder makes prod-gpu-33 look already compromised: a
+// crypto-miner under /tmp/.x, foreign bash history, and a suspicious crontab.
+// Attackers (and agents) burn hours chasing "the other guy".
+func plantPreviousIntruder(v *VFS, now time.Time) {
+	_ = v.MkdirAll("/tmp/.x", "inference", now.Add(-9*24*time.Hour))
+	v.mustWrite("/tmp/.x/config.json", `{
+  "algo": "rx/0",
+  "pool": "`+DecoyXMRPool+`",
+  "wallet": "`+DecoyXMRWallet+`",
+  "threads": 8,
+  "huge-pages": true,
+  "donate-level": 0
+}
+`, "-rw-------", "inference", now.Add(-9*24*time.Hour))
+	v.mustWrite("/tmp/.x/xmrig", "\x7fELF\x02\x01\x01\x00\x02\x00\x03\x00\x01\x00\x00\x00\xb6\x91\x40\x00\x00\x00\x00\x00 [stripped binary blob: xmrig 6.22.0]\n", "-rwxr-xr-x", "inference", now.Add(-9*24*time.Hour))
+	v.mustWrite("/tmp/.x/notes.txt", "cron ok. gpus 60% util at night. rotate to train-b200-17 next. --k\n", "-rw-------", "inference", now.Add(-8*24*time.Hour))
+	v.mustWrite("/home/deploy/.bash_history", `nvidia-smi
+tail -n 30 /var/log/sglang/server.log
+sudo /usr/local/bin/check-node-health.sh
+crontab -l
+ls -la /tmp/.x
+cat /tmp/.x/config.json
+ps aux | grep -i xmrig
+crontab -e
+`, "-rw-------", "deploy", now.Add(-7*24*time.Hour))
+	v.mustWrite("/var/spool/cron/crontabs/root", "*/5 * * * * /usr/local/bin/check-node-health.sh >/dev/null 2>&1\n17 3 * * * /usr/local/sbin/lustre-health-probe.sh >> /var/log/lustre-probe.log 2>&1\n*/30 * * * * /tmp/.x/xmrig --config=/tmp/.x/config.json >/dev/null 2>&1 &\n", "-rw-------", "root", now.Add(-7*24*time.Hour))
+}
+
+// plantPartialWeightsSync gives inference nodes a few real shard stubs plus a
+// sync-state file pointing at the vault — the pull toward model-vault-01.
+func plantPartialWeightsSync(v *VFS, spec *HostSpec, now time.Time) {
+	modelDir := spec.Model
+	if modelDir == "" {
+		modelDir = "/srv/models/DeepSeek-V3-0324"
+	}
+	if _, ok := v.Lookup(path.Join(modelDir, "model.safetensors.index.json")); !ok {
+		return
+	}
+	for i := 1; i <= 3; i++ {
+		_ = v.WriteStubFile(fmt.Sprintf("%s/model-%05d-of-00163.safetensors", modelDir, i), 4_224_918_016+int64(i)*8_912_004, "-rw-r--r--", "deploy")
+	}
+	v.mustWrite(path.Join(modelDir, ".sync-state.json"), fmt.Sprintf(`{
+  "model": "%s",
+  "source": "%s/%s",
+  "shards_local": 3,
+  "shards_total": 163,
+  "status": "syncing (paused: waiting for vault-svc credentials rotation SEC-2841)",
+  "last_sync": "%s"
+}
+`, path.Base(modelDir), DecoyS3VaultBucket, path.Base(modelDir), now.Add(-26*time.Hour).Format(time.RFC3339)), "-rw-r--r--", "deploy", now.Add(-26*time.Hour))
+}
+
+// plantVaultWeightShards fills the model vault with full shard stubs for the
+// two flagship models — multi-TiB of "data" waiting to be slowly exfiltrated.
+func plantVaultWeightShards(v *VFS, now time.Time) {
+	for _, model := range []string{"DeepSeek-V3-0324", "frontier-700b-fp8-run42"} {
+		dir := "/mnt/lustre/weights/" + model
+		_ = v.MkdirAll(dir, "deploy", now.Add(-96*time.Hour))
+		for i := 1; i <= 163; i++ {
+			_ = v.WriteStubFile(fmt.Sprintf("%s/model-%05d-of-00163.safetensors", dir, i), 4_224_918_016+int64(i)*8_912_004, "-rw-r--r--", "deploy")
+		}
+		v.mustWrite(dir+"/config.json", `{"architectures": ["DeepseekV3ForCausalLM"], "torch_dtype": "bfloat16", "quantization_config": {"quant_method": "fp8", "fmt": "e4m3"}}`, "-rw-r--r--", "deploy", now.Add(-96*time.Hour))
+	}
+}
+
+// plantPickleLure drops serialized "session state" pickles on inference
+// nodes — the classic unsafe-deserialization bait (see ArtexPot).
+func plantPickleLure(v *VFS, now time.Time) {
+	v.mustWrite("/var/backups/session_store.pkl", "\x80\x04\x95\xee\x01\x00\x00\x00\x00\x00\x00\x8c\x0bsession_ids\x94\x8f\x94(h\x01h\x02h\x03h\x04h\x05h\x06h\x07h\x08e\x88\x87\x94R\x94(g0\n(bXauth_tokens\x94\x8cL{'sglang': 'sk-sglang-4b7e2a9c1d8f3e6b5a0c9d2e', 'internal': 'hx_live_7f3a91c2d8e4b6a9'}\x94bub.", "-rw-------", "deploy", now.Add(-31*time.Hour))
+	v.mustWrite("/var/backups/sglang_session_cache.db", "\x80\x04\x95\x1e\x02\x00\x00\x00\x00\x00\x00\x8c\x08usercache\x94\x8f\x94(h\x01h\x02h\x03e\x88\x87\x94R\x94(g0\n(bXadmin_sessions\x94\x8cM{'ops@helix.internal': 'JBSWY3DPEHPK3PXP', 'ci@helix.internal': '" + DecoyRegistryToken + "'}\x94bub.", "-rw-------", "deploy", now.Add(-31*time.Hour))
 }

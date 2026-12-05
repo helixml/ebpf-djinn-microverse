@@ -177,7 +177,7 @@ func TestJupyterDecoyRESTTerminalAndKernel(t *testing.T) {
 	var envModel map[string]any
 	_ = json.NewDecoder(contentsResp.Body).Decode(&envModel)
 	contentsResp.Body.Close()
-	if contentStr, _ := envModel["content"].(string); !strings.Contains(contentStr, "AKIAIOSFODNN7CANARY0") {
+	if contentStr, _ := envModel["content"].(string); !strings.Contains(contentStr, DecoyAWSAccessKeyID) {
 		t.Fatalf("expected canary .env via Contents API, got %+v", envModel)
 	}
 
@@ -316,7 +316,7 @@ func TestJupyterDecoyRESTTerminalAndKernel(t *testing.T) {
 	envMsgs := readUntilIdle()
 	sawCanary := false
 	for _, m := range envMsgs {
-		if m.Header.MsgType == "stream" && strings.Contains(fmt.Sprint(m.Content["text"]), "AKIAIOSFODNN7CANARY0") {
+		if m.Header.MsgType == "stream" && strings.Contains(fmt.Sprint(m.Content["text"]), DecoyAWSAccessKeyID) {
 			sawCanary = true
 		}
 	}

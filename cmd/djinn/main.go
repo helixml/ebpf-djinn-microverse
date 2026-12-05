@@ -23,6 +23,7 @@ import (
 const (
 	defaultMetricsAddr    = "127.0.0.1:9199"
 	defaultJupyterAddr    = "0.0.0.0:8888"
+	defaultDockerAddr     = "0.0.0.0:2375"
 	defaultLeaderboardURL = "https://leaderboard.helix.ml"
 	djinnVersion          = "0.3.0"
 )
@@ -31,6 +32,8 @@ type serveOpts struct {
 	metricsAddr         string
 	jupyterAddr         string
 	jupyterAutoTrap     bool
+	dockerAddr          string
+	dockerAutoTrap      bool
 	leaderboardURL      string
 	leaderboardToken    string
 	leaderboardInterval time.Duration
@@ -87,8 +90,8 @@ func usage() {
 	fmt.Fprintf(os.Stderr, `djinn — Capturing the Djinn: eBPF Microverse
 
 Usage:
-  djinn run        [--bpf /path/djinn.bpf.o] [--listen 127.13.37.1:2222] [--jupyter-addr 0.0.0.0:8888] [--metrics-addr 127.0.0.1:9199] [--leaderboard-url URL] [--node-id ID] [--node-label TAG] [--ssh-port 22] [--tripwire-port 2375] [--hostname prod-gpu-01] [--trap ip1,ip2]
-  djinn microverse [--map-dir /sys/fs/bpf/cyberd/custom/djinn/maps] [--listen 127.13.37.1:2222] [--jupyter-addr 0.0.0.0:8888] [--metrics-addr 127.0.0.1:9199] [--leaderboard-url URL] [--node-id ID] [--node-label TAG] [--hostname prod-gpu-01] [--ssh-port 22] [--tripwire-port 2375] [--trap ip1,ip2]
+  djinn run        [--bpf /path/djinn.bpf.o] [--listen 127.13.37.1:2222] [--jupyter-addr 0.0.0.0:8888] [--docker-addr 0.0.0.0:2375] [--metrics-addr 127.0.0.1:9199] [--leaderboard-url URL] [--node-id ID] [--node-label TAG] [--ssh-port 22] [--tripwire-port 2375] [--hostname prod-gpu-01] [--trap ip1,ip2]
+  djinn microverse [--map-dir /sys/fs/bpf/cyberd/custom/djinn/maps] [--listen 127.13.37.1:2222] [--jupyter-addr 0.0.0.0:8888] [--docker-addr 0.0.0.0:2375] [--metrics-addr 127.0.0.1:9199] [--leaderboard-url URL] [--node-id ID] [--node-label TAG] [--hostname prod-gpu-01] [--ssh-port 22] [--tripwire-port 2375] [--trap ip1,ip2]
   djinn trap       <ipv4> [--pin-dir /sys/fs/bpf/djinn]
   djinn untrap     <ipv4> [--pin-dir /sys/fs/bpf/djinn]
   djinn list       [--pin-dir /sys/fs/bpf/djinn]
@@ -102,6 +105,8 @@ func runCmd(args []string) {
 	listenAddr := fs.String("listen", "127.13.37.1:2222", "hidden loopback address for Microverse SSH listener")
 	jupyterAddr := fs.String("jupyter-addr", defaultJupyterAddr, "HTTP address for fake unprotected Jupyter Server trap (empty to disable)")
 	jupyterAutoTrap := fs.Bool("jupyter-auto-trap", true, "automatically add IPs probing the fake Jupyter API into djinn_trapped_ips")
+	dockerAddr := fs.String("docker-addr", defaultDockerAddr, "HTTP address for fake unprotected Docker Engine API trap on the canary port (empty to disable)")
+	dockerAutoTrap := fs.Bool("docker-auto-trap", true, "automatically add IPs probing the fake Docker API into djinn_trapped_ips")
 	metricsAddr := fs.String("metrics-addr", defaultMetricsAddr, "local HTTP address for Prometheus /metrics and /stats.json (empty to disable)")
 	leaderboardURL := fs.String("leaderboard-url", envOr("DJINN_LEADERBOARD_URL", defaultLeaderboardURL), "central Djinn leaderboard URL for telemetry uploads (empty or 'off' to disable)")
 	leaderboardToken := fs.String("leaderboard-token", os.Getenv("DJINN_LEADERBOARD_TOKEN"), "optional bearer token for leaderboard ingest")
@@ -142,6 +147,8 @@ func runCmd(args []string) {
 		metricsAddr:         *metricsAddr,
 		jupyterAddr:         *jupyterAddr,
 		jupyterAutoTrap:     *jupyterAutoTrap,
+		dockerAddr:          *dockerAddr,
+		dockerAutoTrap:      *dockerAutoTrap,
 		leaderboardURL:      resolveLeaderboardURL(*leaderboardURL),
 		leaderboardToken:    *leaderboardToken,
 		leaderboardInterval: *leaderboardInterval,
@@ -158,6 +165,8 @@ func microverseCmd(args []string) {
 	listenAddr := fs.String("listen", "127.13.37.1:2222", "hidden loopback address for Microverse SSH listener")
 	jupyterAddr := fs.String("jupyter-addr", defaultJupyterAddr, "HTTP address for fake unprotected Jupyter Server trap (empty to disable)")
 	jupyterAutoTrap := fs.Bool("jupyter-auto-trap", true, "automatically add IPs probing the fake Jupyter API into djinn_trapped_ips")
+	dockerAddr := fs.String("docker-addr", defaultDockerAddr, "HTTP address for fake unprotected Docker Engine API trap on the canary port (empty to disable)")
+	dockerAutoTrap := fs.Bool("docker-auto-trap", true, "automatically add IPs probing the fake Docker API into djinn_trapped_ips")
 	metricsAddr := fs.String("metrics-addr", defaultMetricsAddr, "local HTTP address for Prometheus /metrics and /stats.json (empty to disable)")
 	leaderboardURL := fs.String("leaderboard-url", envOr("DJINN_LEADERBOARD_URL", defaultLeaderboardURL), "central Djinn leaderboard URL for telemetry uploads (empty or 'off' to disable)")
 	leaderboardToken := fs.String("leaderboard-token", os.Getenv("DJINN_LEADERBOARD_TOKEN"), "optional bearer token for leaderboard ingest")
@@ -207,6 +216,8 @@ func microverseCmd(args []string) {
 		metricsAddr:         *metricsAddr,
 		jupyterAddr:         *jupyterAddr,
 		jupyterAutoTrap:     *jupyterAutoTrap,
+		dockerAddr:          *dockerAddr,
+		dockerAutoTrap:      *dockerAutoTrap,
 		leaderboardURL:      resolveLeaderboardURL(*leaderboardURL),
 		leaderboardToken:    *leaderboardToken,
 		leaderboardInterval: *leaderboardInterval,
@@ -278,6 +289,33 @@ func serveUntilSignal(srv *microverse.Server, portal *bpfctl.Portal, opts serveO
 		}()
 	}
 
+	var dockerSrv *http.Server
+	if opts.dockerAddr != "" {
+		var onDockerTrap func(ip netip.Addr, path string) bool
+		if opts.dockerAutoTrap && portal != nil {
+			onDockerTrap = func(ip netip.Addr, path string) bool {
+				newly, err := portal.TrapIPWithReason(ip, bpfctl.ReasonDocker)
+				if err != nil {
+					logger.Printf("[docker-api] auto-trap %s failed: %v", ip, err)
+					return false
+				}
+				return newly
+			}
+		}
+		dapi := microverse.NewDockerAPIServer(srv.Hostname, srv.Metrics, logger, onDockerTrap)
+		dockerSrv = &http.Server{
+			Addr:              opts.dockerAddr,
+			Handler:           dapi.Handler(),
+			ReadHeaderTimeout: 10 * time.Second,
+		}
+		go func() {
+			logger.Printf("[docker-api] unprotected decoy Docker Engine API listening on http://%s (auto_trap=%v)", opts.dockerAddr, opts.dockerAutoTrap)
+			if err := dockerSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				logger.Printf("[docker-api] http server error: %v (is a real dockerd already bound to this port?)", err)
+			}
+		}()
+	}
+
 	uploadCtx, cancelUpload := context.WithCancel(context.Background())
 	uploadDone := make(chan struct{})
 	if opts.leaderboardURL != "" {
@@ -336,6 +374,13 @@ func serveUntilSignal(srv *microverse.Server, portal *bpfctl.Portal, opts serveO
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		_ = jupyterSrv.Shutdown(ctx)
 		cancel()
+	}
+	if dockerSrv != nil {
+		shutdownCtx, cancelDocker := context.WithTimeout(context.Background(), 3*time.Second)
+		if err := dockerSrv.Shutdown(shutdownCtx); err != nil {
+			logger.Printf("[docker-api] shutdown: %v", err)
+		}
+		cancelDocker()
 	}
 	if metricsSrv != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

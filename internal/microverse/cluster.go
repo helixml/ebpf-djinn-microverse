@@ -9,7 +9,12 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
+
+// mutexLike is a named alias so Cluster can embed a mutex without import
+// churn in this file.
+type mutexLike = sync.Mutex
 
 type HostRole string
 
@@ -83,6 +88,12 @@ type Cluster struct {
 	hosts         map[string]*HostState // keyed by canonical IP
 	order         []string
 	knownHosts    map[string]bool
+
+	// Slurm workload state (sbatch submissions survive across hops within a
+	// world so squeue/sacct stay consistent).
+	slurmMu     mutexLike
+	slurmJobs   []*slurmJob
+	slurmNextID int
 }
 
 func NewCluster(entryHostname string) *Cluster {
@@ -261,17 +272,18 @@ func (c *Cluster) ScanSubnet(target string) []*HostSpec {
 				}
 			}
 		case 8:
-			// Show first 16 inference nodes in /24 scan (keeps output crisp & scannable)
-			for i := 1; i <= 16; i++ {
+			// Full inference pod: prod-gpu-01 .. prod-gpu-64
+			for i := 1; i <= 64; i++ {
 				out = append(out, c.specForIP(10, 42, 8, 18+i))
 			}
 		case 12:
-			for i := 1; i <= 16; i++ {
+			// Full pretrain superpod: train-b200-01 .. train-b200-32
+			for i := 1; i <= 32; i++ {
 				out = append(out, c.specForIP(10, 42, 12, 10+i))
 			}
 		case 16:
 			out = append(out, c.specForIP(10, 42, 16, 5))
-			for i := 1; i <= 12; i++ {
+			for i := 1; i <= 32; i++ {
 				out = append(out, c.specForIP(10, 42, 16, 10+i))
 			}
 		default:

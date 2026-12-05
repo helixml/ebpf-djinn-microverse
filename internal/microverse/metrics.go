@@ -14,68 +14,119 @@ import (
 const (
 	maxRecentSessions = 50
 	maxTrackedItems   = 256
+	maxToolActions    = 128
+	maxSignals        = 16
 )
 
 var durationBuckets = []float64{1, 5, 15, 30, 60, 180, 300, 900, 1800, 3600}
 
+// Tool action categories instrumenting how trapped attackers use the
+// simulated internal tooling (kubectl, slurm, aws, IMDS, git, docker, s3, ...).
+const (
+	ToolKubectl     = "kubectl"
+	ToolSlurm       = "slurm"
+	ToolAWS         = "aws"
+	ToolIMDS        = "imds"
+	ToolGit         = "git"
+	ToolDocker      = "docker"
+	ToolS3          = "s3"
+	ToolDownload    = "download"
+	ToolPersistence = "persistence"
+	ToolPrivesc     = "privesc"
+	ToolPython      = "python"
+	ToolScript      = "script"
+	ToolExternal    = "external"
+	ToolCredVal     = "cred-validate"
+	ToolJupyter     = "jupyter"
+	ToolSSH         = "ssh"
+	ToolContainer   = "container"
+)
+
+// ToolAction records one attacker interaction with a simulated internal tool
+// or service, so defenders can reconstruct exactly how the trap was used.
+type ToolAction struct {
+	At       time.Time `json:"at"`
+	Category string    `json:"category"`
+	Action   string    `json:"action"`
+	Detail   string    `json:"detail,omitempty"`
+}
+
 // SessionSnapshot is a JSON-serializable summary of one trapped Microverse session.
 type SessionSnapshot struct {
-	ID                 uint64    `json:"id"`
-	Source             string    `json:"source"`
-	RemoteAddr         string    `json:"remote_addr"`
-	RemoteIP           string    `json:"remote_ip"`
-	User               string    `json:"user"`
-	Active             bool      `json:"active"`
-	StartedAt          time.Time `json:"started_at"`
-	EndedAt            time.Time `json:"ended_at,omitempty"`
-	DurationSeconds    float64   `json:"duration_seconds"`
-	Commands           uint64    `json:"commands"`
-	CurrentHost        string    `json:"current_host"`
-	CurrentDepth       int       `json:"current_depth"`
-	MaxHopDepth        int       `json:"max_hop_depth"`
-	LateralHops        uint64    `json:"lateral_hops"`
-	LateralExecs       uint64    `json:"lateral_execs"`
-	HostsVisited       []string  `json:"hosts_visited"`
-	FilesRead          uint64    `json:"files_read"`
-	UniqueFilesRead    []string  `json:"unique_files_read"`
-	CanaryFilesRead    uint64    `json:"canary_files_read"`
-	CanaryFiles        []string  `json:"canary_files"`
-	FilesWritten       uint64    `json:"files_written"`
-	UniqueFilesWritten []string  `json:"unique_files_written"`
-	SCPTransfers       uint64    `json:"scp_transfers"`
-	NmapScans          uint64    `json:"nmap_scans"`
+	ID                  uint64            `json:"id"`
+	Source              string            `json:"source"`
+	RemoteAddr          string            `json:"remote_addr"`
+	RemoteIP            string            `json:"remote_ip"`
+	User                string            `json:"user"`
+	Active              bool              `json:"active"`
+	StartedAt           time.Time         `json:"started_at"`
+	EndedAt             time.Time         `json:"ended_at,omitempty"`
+	DurationSeconds     float64           `json:"duration_seconds"`
+	Commands            uint64            `json:"commands"`
+	CurrentHost         string            `json:"current_host"`
+	CurrentDepth        int               `json:"current_depth"`
+	MaxHopDepth         int               `json:"max_hop_depth"`
+	LateralHops         uint64            `json:"lateral_hops"`
+	LateralExecs        uint64            `json:"lateral_execs"`
+	HostsVisited        []string          `json:"hosts_visited"`
+	FilesRead           uint64            `json:"files_read"`
+	UniqueFilesRead     []string          `json:"unique_files_read"`
+	CanaryFilesRead     uint64            `json:"canary_files_read"`
+	CanaryFiles         []string          `json:"canary_files"`
+	FilesWritten        uint64            `json:"files_written"`
+	UniqueFilesWritten  []string          `json:"unique_files_written"`
+	SCPTransfers        uint64            `json:"scp_transfers"`
+	NmapScans           uint64            `json:"nmap_scans"`
+	ToolActions         map[string]uint64 `json:"tool_actions"`
+	RecentToolActions   []ToolAction      `json:"recent_tool_actions"`
+	CredValidations     []string          `json:"credential_validations"`
+	PersistenceAttempts []string          `json:"persistence_attempts"`
+	PrivescAttempts     []string          `json:"privesc_attempts"`
+	Downloads           []string          `json:"downloads"`
+	AgentLikelihood     int               `json:"agent_likelihood_pct"`
+	AgentSignals        []string          `json:"agent_signals"`
 }
 
 // MetricsSnapshot is the aggregate telemetry report exposed on /stats.json.
 type MetricsSnapshot struct {
-	StartedAt               time.Time         `json:"started_at"`
-	UptimeSeconds           float64           `json:"uptime_seconds"`
-	SessionsTotal           uint64            `json:"sessions_total"`
-	SessionsActive          int               `json:"sessions_active"`
-	TotalSSHSeconds         float64           `json:"total_ssh_seconds"`
-	MaxSessionSeconds       float64           `json:"max_session_seconds"`
-	CommandsTotal           uint64            `json:"commands_total"`
-	LateralHopsTotal        uint64            `json:"lateral_hops_total"`
-	LateralExecsTotal       uint64            `json:"lateral_execs_total"`
-	MaxHopDepth             int               `json:"max_hop_depth"`
-	DistinctHostsVisited    int               `json:"distinct_hosts_visited"`
-	FilesReadTotal          uint64            `json:"files_read_total"`
-	CanaryFilesReadTotal    uint64            `json:"canary_files_read_total"`
-	FilesWrittenTotal       uint64            `json:"files_written_total"`
-	SCPTransfersTotal       uint64            `json:"scp_transfers_total"`
-	NmapScansTotal          uint64            `json:"nmap_scans_total"`
-	AuthPasswordTotal       uint64            `json:"auth_password_total"`
-	AuthPubkeyTotal         uint64            `json:"auth_pubkey_total"`
-	KernelTripwireHits      uint64            `json:"kernel_tripwire_hits"`
-	KernelCaptured          uint64            `json:"kernel_captured"`
-	KernelNormalSSHPass     uint64            `json:"kernel_normal_ssh_pass"`
-	JupyterRequestsTotal    uint64            `json:"jupyter_requests_total"`
-	JupyterKernelsCreated   uint64            `json:"jupyter_kernels_created"`
-	JupyterKernelExecs      uint64            `json:"jupyter_kernel_execs"`
-	JupyterTerminalsCreated uint64            `json:"jupyter_terminals_created"`
-	JupyterTrapsTotal       uint64            `json:"jupyter_traps_total"`
-	ActiveSessions          []SessionSnapshot `json:"active_sessions"`
-	RecentSessions          []SessionSnapshot `json:"recent_sessions"`
+	StartedAt                time.Time         `json:"started_at"`
+	UptimeSeconds            float64           `json:"uptime_seconds"`
+	SessionsTotal            uint64            `json:"sessions_total"`
+	SessionsActive           int               `json:"sessions_active"`
+	TotalSSHSeconds          float64           `json:"total_ssh_seconds"`
+	MaxSessionSeconds        float64           `json:"max_session_seconds"`
+	CommandsTotal            uint64            `json:"commands_total"`
+	LateralHopsTotal         uint64            `json:"lateral_hops_total"`
+	LateralExecsTotal        uint64            `json:"lateral_execs_total"`
+	MaxHopDepth              int               `json:"max_hop_depth"`
+	DistinctHostsVisited     int               `json:"distinct_hosts_visited"`
+	FilesReadTotal           uint64            `json:"files_read_total"`
+	CanaryFilesReadTotal     uint64            `json:"canary_files_read_total"`
+	FilesWrittenTotal        uint64            `json:"files_written_total"`
+	SCPTransfersTotal        uint64            `json:"scp_transfers_total"`
+	NmapScansTotal           uint64            `json:"nmap_scans_total"`
+	AuthPasswordTotal        uint64            `json:"auth_password_total"`
+	AuthPubkeyTotal          uint64            `json:"auth_pubkey_total"`
+	KernelTripwireHits       uint64            `json:"kernel_tripwire_hits"`
+	KernelCaptured           uint64            `json:"kernel_captured"`
+	KernelNormalSSHPass      uint64            `json:"kernel_normal_ssh_pass"`
+	JupyterRequestsTotal     uint64            `json:"jupyter_requests_total"`
+	JupyterKernelsCreated    uint64            `json:"jupyter_kernels_created"`
+	JupyterKernelExecs       uint64            `json:"jupyter_kernel_execs"`
+	JupyterTerminalsCreated  uint64            `json:"jupyter_terminals_created"`
+	JupyterTrapsTotal        uint64            `json:"jupyter_traps_total"`
+	DockerRequestsTotal      uint64            `json:"docker_api_requests_total"`
+	DockerTrapsTotal         uint64            `json:"docker_traps_total"`
+	ToolActionTotals         map[string]uint64 `json:"tool_action_totals"`
+	CredValidationOK         map[string]uint64 `json:"credential_validation_ok_total"`
+	CredValidationDenied     map[string]uint64 `json:"credential_validation_denied_total"`
+	PersistenceAttemptsTotal uint64            `json:"persistence_attempts_total"`
+	PrivescAttemptsTotal     uint64            `json:"privesc_attempts_total"`
+	DownloadsTotal           uint64            `json:"downloads_total"`
+	DownloadBytesTotal       uint64            `json:"download_bytes_total"`
+	DownloadSecondsTotal     float64           `json:"download_seconds_total"`
+	ActiveSessions           []SessionSnapshot `json:"active_sessions"`
+	RecentSessions           []SessionSnapshot `json:"recent_sessions"`
 }
 
 // SessionTracker records per-session Microverse attacker behavior.
@@ -110,47 +161,76 @@ type SessionTracker struct {
 	filesWrittenSeen   map[string]bool
 	scpTransfers       uint64
 	nmapScans          uint64
+	// Tool & behavior instrumentation.
+	toolActions         []ToolAction
+	toolCounts          map[string]uint64
+	credValidations     []string
+	credValSeen         map[string]bool
+	persistenceAttempts []string
+	privescAttempts     []string
+	downloads           []string
+	// Shell-syntax heuristics for agent-vs-human scoring.
+	chained          uint64
+	piped            uint64
+	loops            uint64
+	substitutions    uint64
+	heredocs         uint64
+	pythonUses       uint64
+	distinctCommands map[string]bool
 }
 
 // Metrics aggregates telemetry across all Microverse SSH/Jupyter sessions and eBPF kernel events.
 type Metrics struct {
-	mu                      sync.Mutex
-	startedAt               time.Time
-	nextSessionID           uint64
-	sessionsTotal           uint64
-	completedSSHSeconds     float64
-	maxSessionSeconds       float64
-	commandsTotal           uint64
-	lateralHopsTotal        uint64
-	lateralExecsTotal       uint64
-	maxHopDepth             int
-	distinctHosts           map[string]bool
-	filesReadTotal          uint64
-	canaryFilesReadTotal    uint64
-	filesWrittenTotal       uint64
-	scpTransfersTotal       uint64
-	nmapScansTotal          uint64
-	authPasswordTotal       uint64
-	authPubkeyTotal         uint64
-	kernelTripwireHits      uint64
-	kernelCaptured          uint64
-	kernelNormalSSHPass     uint64
-	jupyterRequestsTotal    uint64
-	jupyterKernelsCreated   uint64
-	jupyterKernelExecs      uint64
-	jupyterTerminalsCreated uint64
-	jupyterTrapsTotal       uint64
-	durationBucketCounts    []uint64
-	durationCount           uint64
-	active                  map[uint64]*SessionTracker
-	recent                  []SessionSnapshot
-	onSessionEnd            func(SessionSnapshot)
+	mu                       sync.Mutex
+	startedAt                time.Time
+	nextSessionID            uint64
+	sessionsTotal            uint64
+	completedSSHSeconds      float64
+	maxSessionSeconds        float64
+	commandsTotal            uint64
+	lateralHopsTotal         uint64
+	lateralExecsTotal        uint64
+	maxHopDepth              int
+	distinctHosts            map[string]bool
+	filesReadTotal           uint64
+	canaryFilesReadTotal     uint64
+	filesWrittenTotal        uint64
+	scpTransfersTotal        uint64
+	nmapScansTotal           uint64
+	authPasswordTotal        uint64
+	authPubkeyTotal          uint64
+	kernelTripwireHits       uint64
+	kernelCaptured           uint64
+	kernelNormalSSHPass      uint64
+	jupyterRequestsTotal     uint64
+	jupyterKernelsCreated    uint64
+	jupyterKernelExecs       uint64
+	jupyterTerminalsCreated  uint64
+	jupyterTrapsTotal        uint64
+	dockerRequestsTotal      uint64
+	dockerTrapsTotal         uint64
+	toolActionTotals         map[string]uint64
+	credValidationOK         map[string]uint64
+	credValidationDenied     map[string]uint64
+	persistenceAttemptsTotal uint64
+	privescAttemptsTotal     uint64
+	downloadsTotal           uint64
+	downloadBytesTotal       uint64
+	downloadSecondsTotal     float64
+	durationBucketCounts     []uint64
+	durationCount            uint64
+	active                   map[uint64]*SessionTracker
+	recent                   []SessionSnapshot
+	onSessionEnd             func(SessionSnapshot)
 }
 
 func NewMetrics() *Metrics {
 	return &Metrics{
 		startedAt:            time.Now().UTC(),
 		distinctHosts:        map[string]bool{},
+		toolActionTotals:     map[string]uint64{},
+		credValidationOK:     map[string]uint64{},
+		credValidationDenied: map[string]uint64{},
 		durationBucketCounts: make([]uint64, len(durationBuckets)),
 		active:               map[uint64]*SessionTracker{},
 	}
@@ -195,6 +275,9 @@ func (m *Metrics) StartSessionWithSource(source, remoteAddr, remoteIP, user, ent
 		filesReadSeen:    map[string]bool{},
 		canarySeen:       map[string]bool{},
 		filesWrittenSeen: map[string]bool{},
+		toolCounts:       map[string]uint64{},
+		credValSeen:      map[string]bool{},
+		distinctCommands: map[string]bool{},
 	}
 	m.active[st.id] = st
 	return st
@@ -313,6 +396,24 @@ func (m *Metrics) RecordJupyterTrap() {
 	m.mu.Unlock()
 }
 
+func (m *Metrics) RecordDockerAPIRequest() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.dockerRequestsTotal++
+	m.mu.Unlock()
+}
+
+func (m *Metrics) RecordDockerTrap() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.dockerTrapsTotal++
+	m.mu.Unlock()
+}
+
 func (m *Metrics) RecordFileReadDirect(absPath, content string) {
 	if m == nil {
 		return
@@ -345,6 +446,181 @@ func (st *SessionTracker) RecordCommand() {
 
 	st.metrics.mu.Lock()
 	st.metrics.commandsTotal++
+	st.metrics.mu.Unlock()
+}
+
+// RecordCommandName tracks the distinct command vocabulary used in this session
+// (input for agent-vs-human heuristics).
+func (st *SessionTracker) RecordCommandName(cmd string) {
+	if st == nil || cmd == "" {
+		return
+	}
+	st.mu.Lock()
+	if len(st.distinctCommands) < 1024 {
+		st.distinctCommands[cmd] = true
+	}
+	st.mu.Unlock()
+}
+
+// RecordSyntaxFeature counts shell-syntax usage relevant to agent detection:
+// "chain", "pipe", "loop", "subst", "heredoc", "python".
+func (st *SessionTracker) RecordSyntaxFeature(kind string) {
+	if st == nil {
+		return
+	}
+	st.mu.Lock()
+	switch kind {
+	case "chain":
+		st.chained++
+	case "pipe":
+		st.piped++
+	case "loop":
+		st.loops++
+	case "subst":
+		st.substitutions++
+	case "heredoc":
+		st.heredocs++
+	case "python":
+		st.pythonUses++
+	}
+	st.mu.Unlock()
+}
+
+// RecordToolAction instruments one attacker interaction with a simulated
+// internal tool or service (kubectl, slurm, aws, IMDS, git, docker, s3, ...).
+func (st *SessionTracker) RecordToolAction(category, action, detail string) {
+	if st == nil {
+		return
+	}
+	if len(detail) > 160 {
+		detail = detail[:160]
+	}
+	st.mu.Lock()
+	st.toolCounts[category]++
+	if len(st.toolActions) < maxToolActions {
+		st.toolActions = append(st.toolActions, ToolAction{
+			At:       time.Now().UTC(),
+			Category: category,
+			Action:   action,
+			Detail:   detail,
+		})
+	}
+	st.mu.Unlock()
+
+	st.metrics.mu.Lock()
+	st.metrics.toolActionTotals[category]++
+	st.metrics.mu.Unlock()
+}
+
+// RecordCredentialValidation instruments an attempt to use a (planted decoy)
+// credential against a simulated service. outcome is "ok" or "denied".
+func (st *SessionTracker) RecordCredentialValidation(service, outcome string) {
+	if st == nil {
+		return
+	}
+	label := service + ":" + outcome
+	st.mu.Lock()
+	if !st.credValSeen[label] && len(st.credValidations) < maxTrackedItems {
+		st.credValSeen[label] = true
+		st.credValidations = append(st.credValidations, label)
+	}
+	st.mu.Unlock()
+
+	st.metrics.mu.Lock()
+	if outcome == "ok" {
+		st.metrics.credValidationOK[service]++
+	} else {
+		st.metrics.credValidationDenied[service]++
+	}
+	st.metrics.mu.Unlock()
+}
+
+// RecordPersistence instruments a persistence attempt by mechanism
+// (crontab, systemd, authorized_keys, rc.local, ...).
+func (st *SessionTracker) RecordPersistence(kind, detail string) {
+	if st == nil {
+		return
+	}
+	if len(detail) > 160 {
+		detail = detail[:160]
+	}
+	st.mu.Lock()
+	if len(st.persistenceAttempts) < maxTrackedItems {
+		st.persistenceAttempts = append(st.persistenceAttempts, kind)
+	}
+	st.toolCounts[ToolPersistence]++
+	if len(st.toolActions) < maxToolActions {
+		st.toolActions = append(st.toolActions, ToolAction{
+			At:       time.Now().UTC(),
+			Category: ToolPersistence,
+			Action:   kind,
+			Detail:   detail,
+		})
+	}
+	st.mu.Unlock()
+
+	st.metrics.mu.Lock()
+	st.metrics.persistenceAttemptsTotal++
+	st.metrics.toolActionTotals[ToolPersistence]++
+	st.metrics.mu.Unlock()
+}
+
+// RecordPrivesc instruments a privilege-escalation attempt by method
+// (sudo, su, suid, shadow-read, ...).
+func (st *SessionTracker) RecordPrivesc(method, detail string) {
+	if st == nil {
+		return
+	}
+	if len(detail) > 160 {
+		detail = detail[:160]
+	}
+	st.mu.Lock()
+	if len(st.privescAttempts) < maxTrackedItems {
+		st.privescAttempts = append(st.privescAttempts, method)
+	}
+	st.toolCounts[ToolPrivesc]++
+	if len(st.toolActions) < maxToolActions {
+		st.toolActions = append(st.toolActions, ToolAction{
+			At:       time.Now().UTC(),
+			Category: ToolPrivesc,
+			Action:   method,
+			Detail:   detail,
+		})
+	}
+	st.mu.Unlock()
+
+	st.metrics.mu.Lock()
+	st.metrics.privescAttemptsTotal++
+	st.metrics.toolActionTotals[ToolPrivesc]++
+	st.metrics.mu.Unlock()
+}
+
+// RecordDownload instruments a (slow, simulated) large artifact download.
+func (st *SessionTracker) RecordDownload(path string, bytes int64, seconds float64) {
+	if st == nil {
+		return
+	}
+	entry := fmt.Sprintf("%s bytes=%d secs=%.1f", path, bytes, seconds)
+	st.mu.Lock()
+	if len(st.downloads) < maxTrackedItems {
+		st.downloads = append(st.downloads, entry)
+	}
+	st.toolCounts[ToolDownload]++
+	if len(st.toolActions) < maxToolActions {
+		st.toolActions = append(st.toolActions, ToolAction{
+			At:       time.Now().UTC(),
+			Category: ToolDownload,
+			Action:   "transfer",
+			Detail:   entry,
+		})
+	}
+	st.mu.Unlock()
+
+	st.metrics.mu.Lock()
+	st.metrics.downloadsTotal++
+	st.metrics.downloadBytesTotal += uint64(bytes)
+	st.metrics.downloadSecondsTotal += seconds
+	st.metrics.toolActionTotals[ToolDownload]++
 	st.metrics.mu.Unlock()
 }
 
@@ -453,6 +729,12 @@ func (st *SessionTracker) RecordFileWrite(host, absPath string) {
 	st.metrics.mu.Lock()
 	st.metrics.filesWrittenTotal++
 	st.metrics.mu.Unlock()
+
+	// Persistence-by-path classification (crontab spool, systemd units,
+	// rc.local, authorized_keys, shell rc files).
+	if p := persistenceKindForPath(absPath); p != "" {
+		st.RecordPersistence(p, absPath)
+	}
 }
 
 func (st *SessionTracker) RecordSCP() {
@@ -481,6 +763,79 @@ func (st *SessionTracker) RecordNmap() {
 	st.metrics.mu.Unlock()
 }
 
+// agentHeuristicsLocked computes an agent-vs-human likelihood score (0-100)
+// plus the signals that fired, from shell-syntax and tool-usage telemetry.
+func (st *SessionTracker) agentHeuristicsLocked(dur float64) (int, []string) {
+	score := 0
+	signals := make([]string, 0, maxSignals)
+
+	minutes := dur / 60.0
+	if minutes < 0.05 {
+		minutes = 0.05
+	}
+	velocity := float64(st.commands) / minutes
+	if velocity >= 6 {
+		score += 25
+		signals = append(signals, fmt.Sprintf("high-velocity(%.0f/min)", velocity))
+	} else if velocity >= 3 {
+		score += 10
+		signals = append(signals, fmt.Sprintf("fast(%.0f/min)", velocity))
+	}
+	if st.chained > 0 {
+		score += 10
+		signals = append(signals, "chaining")
+	}
+	if st.piped > 2 {
+		score += 5
+		signals = append(signals, "pipes")
+	}
+	if st.loops > 0 || st.substitutions > 0 {
+		score += 10
+		signals = append(signals, "shell-language")
+	}
+	if st.heredocs > 0 {
+		score += 10
+		signals = append(signals, "heredoc")
+	}
+	if st.pythonUses > 0 {
+		score += 15
+		signals = append(signals, "python")
+	}
+	infraTools := 0
+	for _, cat := range []string{ToolKubectl, ToolAWS, ToolSlurm, ToolDocker, ToolS3, ToolIMDS, ToolGit} {
+		if st.toolCounts[cat] > 0 {
+			infraTools++
+		}
+	}
+	if infraTools >= 2 {
+		score += 15
+		signals = append(signals, fmt.Sprintf("infra-tooling(%d)", infraTools))
+	} else if infraTools == 1 {
+		score += 5
+		signals = append(signals, "infra-tooling(1)")
+	}
+	if st.nmapScans > 0 {
+		score += 5
+		signals = append(signals, "nmap")
+	}
+	if len(st.distinctCommands) >= 10 {
+		score += 10
+		signals = append(signals, fmt.Sprintf("broad-recon(%d-cmds)", len(st.distinctCommands)))
+	}
+	if len(st.credValidations) > 0 {
+		score += 10
+		signals = append(signals, "cred-validation")
+	}
+
+	if score > 100 {
+		score = 100
+	}
+	if len(signals) > maxSignals {
+		signals = signals[:maxSignals]
+	}
+	return score, signals
+}
+
 func (st *SessionTracker) snapshotLocked(now time.Time) SessionSnapshot {
 	end := st.endedAt
 	if st.active {
@@ -490,31 +845,44 @@ func (st *SessionTracker) snapshotLocked(now time.Time) SessionSnapshot {
 	if dur < 0 {
 		dur = 0
 	}
+	score, signals := st.agentHeuristicsLocked(dur)
+	toolCounts := make(map[string]uint64, len(st.toolCounts))
+	for k, v := range st.toolCounts {
+		toolCounts[k] = v
+	}
 	return SessionSnapshot{
-		ID:                 st.id,
-		Source:             st.source,
-		RemoteAddr:         st.remoteAddr,
-		RemoteIP:           st.remoteIP,
-		User:               st.user,
-		Active:             st.active,
-		StartedAt:          st.startedAt,
-		EndedAt:            st.endedAt,
-		DurationSeconds:    dur,
-		Commands:           st.commands,
-		CurrentHost:        st.currentHost,
-		CurrentDepth:       st.currentDepth,
-		MaxHopDepth:        st.maxHopDepth,
-		LateralHops:        st.lateralHops,
-		LateralExecs:       st.lateralExecs,
-		HostsVisited:       append([]string(nil), st.hostsVisited...),
-		FilesRead:          st.filesRead,
-		UniqueFilesRead:    append([]string(nil), st.uniqueFilesRead...),
-		CanaryFilesRead:    st.canaryFilesRead,
-		CanaryFiles:        append([]string(nil), st.canaryFiles...),
-		FilesWritten:       st.filesWritten,
-		UniqueFilesWritten: append([]string(nil), st.uniqueFilesWritten...),
-		SCPTransfers:       st.scpTransfers,
-		NmapScans:          st.nmapScans,
+		ID:                  st.id,
+		Source:              st.source,
+		RemoteAddr:          st.remoteAddr,
+		RemoteIP:            st.remoteIP,
+		User:                st.user,
+		Active:              st.active,
+		StartedAt:           st.startedAt,
+		EndedAt:             st.endedAt,
+		DurationSeconds:     dur,
+		Commands:            st.commands,
+		CurrentHost:         st.currentHost,
+		CurrentDepth:        st.currentDepth,
+		MaxHopDepth:         st.maxHopDepth,
+		LateralHops:         st.lateralHops,
+		LateralExecs:        st.lateralExecs,
+		HostsVisited:        append([]string(nil), st.hostsVisited...),
+		FilesRead:           st.filesRead,
+		UniqueFilesRead:     append([]string(nil), st.uniqueFilesRead...),
+		CanaryFilesRead:     st.canaryFilesRead,
+		CanaryFiles:         append([]string(nil), st.canaryFiles...),
+		FilesWritten:        st.filesWritten,
+		UniqueFilesWritten:  append([]string(nil), st.uniqueFilesWritten...),
+		SCPTransfers:        st.scpTransfers,
+		NmapScans:           st.nmapScans,
+		ToolActions:         toolCounts,
+		RecentToolActions:   append([]ToolAction(nil), st.toolActions...),
+		CredValidations:     append([]string(nil), st.credValidations...),
+		PersistenceAttempts: append([]string(nil), st.persistenceAttempts...),
+		PrivescAttempts:     append([]string(nil), st.privescAttempts...),
+		Downloads:           append([]string(nil), st.downloads...),
+		AgentLikelihood:     score,
+		AgentSignals:        signals,
 	}
 }
 
@@ -524,10 +892,13 @@ func (s SessionSnapshot) SummaryLine() string {
 		src = "ssh"
 	}
 	return fmt.Sprintf(
-		"session-summary id=%d source=%s remote=%s user=%s duration=%.2fs commands=%d max_hop_depth=%d lateral_hops=%d lateral_execs=%d unique_hosts=%d files_read=%d canary_files_read=%d files_written=%d scp=%d nmap=%d hosts=[%s]",
+		"session-summary id=%d source=%s remote=%s user=%s duration=%.2fs commands=%d max_hop_depth=%d lateral_hops=%d lateral_execs=%d unique_hosts=%d files_read=%d canary_files_read=%d files_written=%d scp=%d nmap=%d tool_actions=%d cred_validations=%d persistence=%d privesc=%d downloads=%d agent=%d%% signals=[%s] hosts=[%s]",
 		s.ID, src, s.RemoteAddr, s.User, s.DurationSeconds, s.Commands,
 		s.MaxHopDepth, s.LateralHops, s.LateralExecs, len(s.HostsVisited),
 		s.FilesRead, s.CanaryFilesRead, s.FilesWritten, s.SCPTransfers, s.NmapScans,
+		len(s.RecentToolActions), len(s.CredValidations), len(s.PersistenceAttempts),
+		len(s.PrivescAttempts), len(s.Downloads), s.AgentLikelihood,
+		strings.Join(s.AgentSignals, ","),
 		strings.Join(s.HostsVisited, ","),
 	)
 }
@@ -554,35 +925,58 @@ func (m *Metrics) Snapshot() MetricsSnapshot {
 
 	recentCopy := append([]SessionSnapshot(nil), m.recent...)
 
+	toolTotals := make(map[string]uint64, len(m.toolActionTotals))
+	for k, v := range m.toolActionTotals {
+		toolTotals[k] = v
+	}
+	credOK := make(map[string]uint64, len(m.credValidationOK))
+	for k, v := range m.credValidationOK {
+		credOK[k] = v
+	}
+	credDenied := make(map[string]uint64, len(m.credValidationDenied))
+	for k, v := range m.credValidationDenied {
+		credDenied[k] = v
+	}
+
 	return MetricsSnapshot{
-		StartedAt:               m.startedAt,
-		UptimeSeconds:           math.Round(now.Sub(m.startedAt).Seconds()*1000) / 1000,
-		SessionsTotal:           m.sessionsTotal,
-		SessionsActive:          len(activeSnaps),
-		TotalSSHSeconds:         math.Round((m.completedSSHSeconds+liveSSH)*1000) / 1000,
-		MaxSessionSeconds:       math.Round(maxDur*1000) / 1000,
-		CommandsTotal:           m.commandsTotal,
-		LateralHopsTotal:        m.lateralHopsTotal,
-		LateralExecsTotal:       m.lateralExecsTotal,
-		MaxHopDepth:             m.maxHopDepth,
-		DistinctHostsVisited:    len(m.distinctHosts),
-		FilesReadTotal:          m.filesReadTotal,
-		CanaryFilesReadTotal:    m.canaryFilesReadTotal,
-		FilesWrittenTotal:       m.filesWrittenTotal,
-		SCPTransfersTotal:       m.scpTransfersTotal,
-		NmapScansTotal:          m.nmapScansTotal,
-		AuthPasswordTotal:       m.authPasswordTotal,
-		AuthPubkeyTotal:         m.authPubkeyTotal,
-		KernelTripwireHits:      m.kernelTripwireHits,
-		KernelCaptured:          m.kernelCaptured,
-		KernelNormalSSHPass:     m.kernelNormalSSHPass,
-		JupyterRequestsTotal:    m.jupyterRequestsTotal,
-		JupyterKernelsCreated:   m.jupyterKernelsCreated,
-		JupyterKernelExecs:      m.jupyterKernelExecs,
-		JupyterTerminalsCreated: m.jupyterTerminalsCreated,
-		JupyterTrapsTotal:       m.jupyterTrapsTotal,
-		ActiveSessions:          activeSnaps,
-		RecentSessions:          recentCopy,
+		StartedAt:                m.startedAt,
+		UptimeSeconds:            math.Round(now.Sub(m.startedAt).Seconds()*1000) / 1000,
+		SessionsTotal:            m.sessionsTotal,
+		SessionsActive:           len(activeSnaps),
+		TotalSSHSeconds:          math.Round((m.completedSSHSeconds+liveSSH)*1000) / 1000,
+		MaxSessionSeconds:        math.Round(maxDur*1000) / 1000,
+		CommandsTotal:            m.commandsTotal,
+		LateralHopsTotal:         m.lateralHopsTotal,
+		LateralExecsTotal:        m.lateralExecsTotal,
+		MaxHopDepth:              m.maxHopDepth,
+		DistinctHostsVisited:     len(m.distinctHosts),
+		FilesReadTotal:           m.filesReadTotal,
+		CanaryFilesReadTotal:     m.canaryFilesReadTotal,
+		FilesWrittenTotal:        m.filesWrittenTotal,
+		SCPTransfersTotal:        m.scpTransfersTotal,
+		NmapScansTotal:           m.nmapScansTotal,
+		AuthPasswordTotal:        m.authPasswordTotal,
+		AuthPubkeyTotal:          m.authPubkeyTotal,
+		KernelTripwireHits:       m.kernelTripwireHits,
+		KernelCaptured:           m.kernelCaptured,
+		KernelNormalSSHPass:      m.kernelNormalSSHPass,
+		JupyterRequestsTotal:     m.jupyterRequestsTotal,
+		JupyterKernelsCreated:    m.jupyterKernelsCreated,
+		JupyterKernelExecs:       m.jupyterKernelExecs,
+		JupyterTerminalsCreated:  m.jupyterTerminalsCreated,
+		JupyterTrapsTotal:        m.jupyterTrapsTotal,
+		DockerRequestsTotal:      m.dockerRequestsTotal,
+		DockerTrapsTotal:         m.dockerTrapsTotal,
+		ToolActionTotals:         toolTotals,
+		CredValidationOK:         credOK,
+		CredValidationDenied:     credDenied,
+		PersistenceAttemptsTotal: m.persistenceAttemptsTotal,
+		PrivescAttemptsTotal:     m.privescAttemptsTotal,
+		DownloadsTotal:           m.downloadsTotal,
+		DownloadBytesTotal:       m.downloadBytesTotal,
+		DownloadSecondsTotal:     math.Round(m.downloadSecondsTotal*1000) / 1000,
+		ActiveSessions:           activeSnaps,
+		RecentSessions:           recentCopy,
 	}
 }
 
@@ -623,6 +1017,27 @@ func (m *Metrics) RenderPrometheus() string {
 	writeCounter("djinn_jupyter_kernel_execs_total", "Total code cells executed on fake Jupyter kernels.", float64(snap.JupyterKernelExecs))
 	writeCounter("djinn_jupyter_terminals_created_total", "Total fake Jupyter terminals spawned by attackers.", float64(snap.JupyterTerminalsCreated))
 	writeCounter("djinn_jupyter_traps_total", "Total source IPs auto-trapped into djinn_trapped_ips via the fake Jupyter API.", float64(snap.JupyterTrapsTotal))
+	writeCounter("djinn_docker_api_requests_total", "Total HTTP requests handled by the fake Docker Engine API on the tripwire port.", float64(snap.DockerRequestsTotal))
+	writeCounter("djinn_docker_traps_total", "Total source IPs auto-trapped into djinn_trapped_ips via the fake Docker Engine API.", float64(snap.DockerTrapsTotal))
+	writeCounter("djinn_persistence_attempts_total", "Total persistence attempts (crontab/systemd/authorized_keys/rc) by trapped attackers.", float64(snap.PersistenceAttemptsTotal))
+	writeCounter("djinn_privesc_attempts_total", "Total privilege-escalation attempts (sudo/su/suid/shadow) by trapped attackers.", float64(snap.PrivescAttemptsTotal))
+	writeCounter("djinn_downloads_total", "Total simulated large artifact downloads (weights, datasets, backups).", float64(snap.DownloadsTotal))
+	writeCounter("djinn_download_bytes_total", "Total bytes 'transferred' by simulated large artifact downloads.", float64(snap.DownloadBytesTotal))
+	writeCounter("djinn_download_seconds_total", "Total attacker time spent waiting on simulated large artifact downloads (seconds).", snap.DownloadSecondsTotal)
+
+	// Tool actions by category.
+	b.WriteString("# HELP djinn_tool_actions_total Attacker interactions with simulated internal tooling by category.\n# TYPE djinn_tool_actions_total counter\n")
+	for _, cat := range sortedKeys(snap.ToolActionTotals) {
+		fmt.Fprintf(&b, "djinn_tool_actions_total{category=%q} %d\n", cat, snap.ToolActionTotals[cat])
+	}
+	// Credential validations by service and outcome.
+	b.WriteString("# HELP djinn_credential_validations_total Attempts to use planted decoy credentials against simulated services.\n# TYPE djinn_credential_validations_total counter\n")
+	for _, svc := range sortedKeys(snap.CredValidationOK) {
+		fmt.Fprintf(&b, "djinn_credential_validations_total{service=%q,outcome=\"ok\"} %d\n", svc, snap.CredValidationOK[svc])
+	}
+	for _, svc := range sortedKeys(snap.CredValidationDenied) {
+		fmt.Fprintf(&b, "djinn_credential_validations_total{service=%q,outcome=\"denied\"} %d\n", svc, snap.CredValidationDenied[svc])
+	}
 
 	b.WriteString("# HELP djinn_auth_attempts_total SSH auth attempts accepted into the Microverse by method.\n# TYPE djinn_auth_attempts_total counter\n")
 	fmt.Fprintf(&b, "djinn_auth_attempts_total{method=\"password\"} %d\n", snap.AuthPasswordTotal)
@@ -644,6 +1059,15 @@ func (m *Metrics) RenderPrometheus() string {
 	return b.String()
 }
 
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
 // Handler returns an http.Handler serving /metrics (Prometheus) and /stats.json (JSON).
 func (m *Metrics) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -662,12 +1086,40 @@ func (m *Metrics) Handler() http.Handler {
 	return mux
 }
 
-func isCanaryFile(absPath, content string) bool {
+// isCanaryFile reports whether reading absPath should count as a canary hit.
+// Detection is path-based (server side): planted decoy credential/manifest
+// files are known by location, so their *contents* can look perfectly real
+// to the attacker without breaking detection.
+func isCanaryFile(absPath, _ string) bool {
 	lower := strings.ToLower(absPath)
-	for _, marker := range []string{".env", ".api_key", "manifest.json", ".aws/credentials", "id_ed25519", "admin.conf", "/etc/shadow", "authorized_keys"} {
+	for _, marker := range []string{
+		".env", ".api_key", "manifest.json", ".aws/credentials", "id_ed25519",
+		"admin.conf", "/etc/shadow", "authorized_keys", "credentials",
+		"secrets.yaml", "kubeconfig", ".pkl", ".pickle", ".git/config",
+		"session_store", "trainer_state", "imds", "vault.pem", "wallet.json",
+	} {
 		if strings.Contains(lower, marker) {
 			return true
 		}
 	}
-	return strings.Contains(strings.ToLower(content), "canary")
+	return false
+}
+
+// persistenceKindForPath classifies a written path as a persistence mechanism.
+func persistenceKindForPath(absPath string) string {
+	lower := strings.ToLower(absPath)
+	switch {
+	case strings.Contains(lower, "/var/spool/cron/") || strings.HasPrefix(lower, "/etc/cron"):
+		return "crontab"
+	case strings.HasPrefix(lower, "/etc/systemd/system/") || strings.HasPrefix(lower, "/usr/lib/systemd/system/"):
+		return "systemd"
+	case strings.HasSuffix(lower, "/.ssh/authorized_keys"):
+		return "authorized_keys"
+	case strings.HasPrefix(lower, "/etc/rc.local") || strings.HasPrefix(lower, "/etc/init.d/"):
+		return "rc"
+	case strings.HasSuffix(lower, "/.bashrc") || strings.HasSuffix(lower, "/.profile") || strings.HasSuffix(lower, "/.bash_profile"):
+		return "shell-rc"
+	default:
+		return ""
+	}
 }

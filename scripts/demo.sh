@@ -37,8 +37,8 @@ docker compose exec -T alice sshpass -p demo-real-pass ssh -o StrictHostKeyCheck
   root@172.30.77.10 'hostname; cat /etc/real-host-marker'
 
 echo ""
-echo "=== 4. Attacker (172.30.77.66) probes canary port 2375 (Docker API scan) ==="
-docker compose exec -T attacker bash -lc 'nc -z -w 1 172.30.77.10 2375 || echo "(port 2375 closed: normal TCP RST)"'
+echo "=== 4. Attacker (172.30.77.66) probes canary port 2375 — the fake Docker Engine API answers ==="
+docker compose exec -T attacker bash -c 'exec 3<>/dev/tcp/172.30.77.10/2375 && printf "GET /version HTTP/1.0\r\nHost: 172.30.77.10:2375\r\n\r\n" >&3 && head -c 220 <&3; exec 3<&-' || echo "(port 2375 unreachable)"
 
 echo ""
 echo "=== Trapped IPs inside BPF map (/sys/fs/bpf/djinn/trapped_ips) ==="

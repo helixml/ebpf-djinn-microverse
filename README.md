@@ -13,6 +13,27 @@ One ~80-line eBPF `sk_lookup` program ([`bpf/djinn.bpf.c`](bpf/djinn.bpf.c)) att
 3. **Unreachable except through eBPF:** `127.13.37.1:2222` is bound to a loopback address that nothing on the network can route to. Normal users connecting to `<host>:22` hit `SK_PASS` and land in the real `sshd`. Trapped IPs hit `<host>:22` and get silently teleported into the Microverse—the real `sshd` never sees a packet or logs a line.
 4. **Memory-only Microverse:** The hidden listener runs a zero-privilege Go SSH server ([`internal/microverse/`](internal/microverse/)) backed by a per-session in-memory virtual filesystem, decoy `.env` canary credentials, realistic 8x NVIDIA H200 SGLang node, procedural 1,024-GPU supercomputer lateral movement (`ssh`/`scp`/`nmap`/`sinfo`/`kubectl`), and zero disk or `execve` access. Every command is streamed alongside kernel ringbuf events.
 5. **Unprotected Jupyter Server decoy (`:8888`):** `djinn run` / `djinn microverse` also exposes a realistic, zero-auth Jupyter Server `2.14.2` (`--jupyter-addr 0.0.0.0:8888`, set `""` to disable) with REST APIs (`/api`, `/api/kernelspecs`, `/api/kernels`, `/api/sessions`, `/api/terminals`, `/api/contents`), Jupyter Kernel Wire Protocol v5.3 WebSocket (`/api/kernels/{id}/channels`), Terminado Terminal WebSocket (`/terminals/websocket/{name}`), and a working browser UI (`/tree`, `/terminals/1`, `/notebooks/...`). Any IP that touches Jupyter is automatically added to `djinn_trapped_ips` (`reason=jupyter`) so subsequent SSH attempts also teleport into the Microverse—and attackers who spawn a Jupyter Terminal or execute kernel cells land straight inside the same Microverse supercomputer shell.
+6. **Unprotected Docker Engine API decoy (`:2375`)**: the classic canary port now *answers*. `djinn run` / `djinn microverse` exposes a realistic Docker Engine `27.3.1` API (`--docker-addr 0.0.0.0:2375`, set `""` to disable): `/version`, `/info`, `/containers/json`, `/images/json`, `POST /containers/create` + `/start` (accepted!), `/containers/{id}/json|top|logs`, and `POST /auth` that validates the decoy registry credentials. Any IP that touches it is auto-trapped (`reason=docker`) and every request - including the exact image + command attackers try to run - is instrumented.
+
+## The deep maze (what trapped attackers can now do)
+
+Beyond looking like a real 1,024-GPU SGLang cluster, the Microverse is a *functional* trap. Everything below runs inside the memory-only world and is fully instrumented (see Telemetry below):
+
+- **Working `python3` / `bash`**: `python3 -c`, script files, and heredocs evaluate against the Microverse (`os.system`, `subprocess`, `open()`, `requests.get`, `pickle.load`, `base64`, `torch` probes), shared with the Jupyter kernels. Reverse-shell patterns are detected, logged, and answered with a realistic egress-filtered timeout.
+- **Full coreutils**: `sed awk stat file base64 xxd sha256sum md5sum tar lsof less dig nslookup traceroute tee xargs git pip apt tmux openssl psql redis-cli ...` - never a suspicious `command not found`.
+- **Shell language**: `export`/`$VAR`, `$?`, `$(...)` substitution, `for`/`while`/`if` blocks, and multi-line heredocs (`cat <<EOF`, `python3 <<'EOF'`).
+- **Privesc ladder**: file permissions are enforced (`deploy` can't `cat /etc/shadow`), `sudo -l` shows the ops team's limited `NOPASSWD` grants, and the SUID-root `/usr/local/bin/check-node-health.sh` "runs as root" and leaks root's AWS credentials - credentials, not a shell.
+- **Cloud & platform tooling**: `aws sts get-caller-identity` / `aws s3 ls` / `aws s3 cp`, `mc` (MinIO client), the EC2 **IMDS** at `169.254.169.254` (IMDSv2 tokens, IAM role credentials, juicy `user-data`), and deep `kubectl` (secrets with registry/DB/HF/bootstrap-token decoys, `-o yaml/jsonpath`, `logs`, `exec` into interactive *container shells*).
+- **Credentials that validate**: stolen decoy tokens *work* against the simulated `huggingface.co/api/whoami-v2`, AWS STS, the internal Docker registry, and MinIO - every validation attempt is a high-signal telemetry event.
+- **Slurm pipeline**: `sbatch` -> `squeue` (PENDING->RUNNING with live elapsed) -> `sacct` -> `slurm-<id>.out` output files with payoffs (internal dataset URIs, eval tokens). Plus `scontrol`, `srun`.
+- **Slow exfiltration**: model weight shards (163 x ~4.2GB per model) on `model-vault-01` transfer over `scp`/`aws s3 cp`/`mc cp` with realistic progress output and real wall-clock delay - the purest tarpit primitive.
+- **Persistence illusion**: `crontab -l` reflects writes to `/var/spool/cron/crontabs`, `systemctl list-units`/`status` reflect attacker-dropped units in `/etc/systemd/system` - "my implant persisted".
+- **Exposed `.git` on bastion-01**: remote URL with an embedded PAT, juicy ops history (`rotate vault-svc credentials`, `wip: eval dataset export job`), and a working `git log/config/clone`.
+- **A previous intruder on `prod-gpu-33`**: `/tmp/.x/` crypto-miner with wallet + pool config, miner processes in `ps`, suspicious crontab, foreign bash history - attackers burn hours chasing "the other guy".
+- **Time-drifting world**: training iterations advance, `squeue` elapsed ticks, `/proc/uptime` and `loadavg` drift, GPU temps wobble - re-reading a log minutes later shows progress.
+- **Persistent worlds per attacker IP**: reconnecting lands back in *your* dropped files, hop state, and Slurm jobs (idle worlds expire).
+
+See [`ROADMAP.md`](ROADMAP.md) for the full design and implementation notes.
 
 ## Quick start (Docker lab)
 
@@ -107,6 +128,16 @@ djinn stats
 # Release an IP back to the real sshd
 djinn untrap 172.30.77.66
 ```
+
+## Telemetry: how/what attackers did
+
+Every tool interaction inside the Microverse is instrumented and surfaced in `djinn stats`, `/stats.json`, Prometheus `/metrics`, and the global leaderboard:
+
+- **Tool actions by category** - `kubectl`, `slurm`, `aws`, `imds`, `git`, `docker`, `s3`, `python`, `persistence`, `privesc`, `download`, ... with per-action details (exact subcommand, pod, bucket, image+cmd).
+- **Credential validations** - every attempt to *use* a planted decoy credential against a simulated service (Hugging Face, AWS STS, MinIO/S3, Docker registry, k8s secrets, postgres), with `ok`/`denied` outcome. The single strongest proof-of-intent signal.
+- **Persistence & privesc attempts** - crontab/systemd/authorized_keys writes, sudo/su/SUID usage.
+- **Downloads** - simulated multi-GB transfers with bytes and wall-clock seconds burned.
+- **Agent-vs-human heuristics** - command velocity, chaining, pipes, loops/substitution, heredocs, python one-liners, infra-tooling breadth -> `agent_likelihood_pct` + `agent_signals` on every session snapshot.
 
 ## Global Leaderboard (PocketBase)
 
