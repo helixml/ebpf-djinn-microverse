@@ -23,7 +23,7 @@ import (
 const (
 	defaultMetricsAddr    = "127.0.0.1:9199"
 	defaultJupyterAddr    = "0.0.0.0:8888"
-	defaultLeaderboardURL = "https://djinn.46.224.107.45.sslip.io"
+	defaultLeaderboardURL = "https://leaderboard.helix.ml"
 	djinnVersion          = "0.3.0"
 )
 

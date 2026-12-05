@@ -121,7 +121,7 @@ func (j *JupyterServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	remoteIP := extractClientIP(r.RemoteAddr)
+	remoteIP := resolveClientIP(r)
 	p := path.Clean(r.URL.Path)
 
 	// Trigger eBPF trap enrollment on any Jupyter API/UI access (skip favicon).
@@ -371,7 +371,7 @@ func (j *JupyterServer) handleKernelsREST(w http.ResponseWriter, r *http.Request
 				req.Name = "python3"
 			}
 			k := j.createKernel(c, req.Name)
-			j.Logger.Printf("[jupyter] kernel-created remote=%s id=%s name=%s", r.RemoteAddr, k.ID, k.Name)
+			j.Logger.Printf("[jupyter] kernel-created remote=%s id=%s name=%s", clientRemoteAddr(r.RemoteAddr, c.ip), k.ID, k.Name)
 			writeJSON(w, http.StatusCreated, k)
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)
@@ -498,7 +498,7 @@ func (j *JupyterServer) handleSessionsREST(w http.ResponseWriter, r *http.Reques
 			c.mu.Lock()
 			c.sessions[sess.ID] = sess
 			c.mu.Unlock()
-			j.Logger.Printf("[jupyter] session-created remote=%s id=%s path=%q kernel=%s", r.RemoteAddr, sess.ID, sess.Path, k.ID)
+			j.Logger.Printf("[jupyter] session-created remote=%s id=%s path=%q kernel=%s", clientRemoteAddr(r.RemoteAddr, c.ip), sess.ID, sess.Path, k.ID)
 			writeJSON(w, http.StatusCreated, sess)
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)
@@ -559,7 +559,7 @@ func (j *JupyterServer) handleTerminalsREST(w http.ResponseWriter, r *http.Reque
 			writeJSON(w, http.StatusOK, list)
 		case http.MethodPost:
 			t := j.createTerminal(c)
-			j.Logger.Printf("[jupyter] terminal-created remote=%s name=%s", r.RemoteAddr, t.Name)
+			j.Logger.Printf("[jupyter] terminal-created remote=%s name=%s", clientRemoteAddr(r.RemoteAddr, c.ip), t.Name)
 			writeJSON(w, http.StatusOK, t)
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)
@@ -642,7 +642,7 @@ func (j *JupyterServer) handleContentsREST(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		if !node.IsDir && includeContent {
-			j.Logger.Printf("[jupyter] contents-read remote=%s path=%s", r.RemoteAddr, absPath)
+			j.Logger.Printf("[jupyter] contents-read remote=%s path=%s", clientRemoteAddr(r.RemoteAddr, c.ip), absPath)
 			j.Metrics.RecordFileReadDirect(absPath, node.Content)
 		}
 		writeJSON(w, http.StatusOK, nodeToContentModel(rel, node, includeContent))
@@ -664,7 +664,7 @@ func (j *JupyterServer) handleContentsREST(w http.ResponseWriter, r *http.Reques
 			_ = vfs.WriteFile(absPath, data, "-rw-r--r--", "deploy", time.Now().UTC())
 			c.uploaded[absPath] = data
 			j.Metrics.RecordFileWriteDirect()
-			j.Logger.Printf("[jupyter] contents-write remote=%s path=%s bytes=%d", r.RemoteAddr, absPath, len(data))
+			j.Logger.Printf("[jupyter] contents-write remote=%s path=%s bytes=%d", clientRemoteAddr(r.RemoteAddr, c.ip), absPath, len(data))
 		}
 		node, _ := vfs.Lookup(absPath)
 		writeJSON(w, http.StatusCreated, nodeToContentModel(rel, node, false))
@@ -858,11 +858,12 @@ func (j *JupyterServer) handleTerminalWS(w http.ResponseWriter, r *http.Request,
 		}
 		j.Metrics.RecordJupyterTerminalCreated()
 	}
+	remoteAddr := clientRemoteAddr(r.RemoteAddr, c.ip)
 	c.activeConns++
-	sh := j.newSessionShellLocked(c, "[jupyter-term]", r.RemoteAddr)
+	sh := j.newSessionShellLocked(c, "[jupyter-term]", remoteAddr)
 	c.mu.Unlock()
 
-	tracker := j.Metrics.StartSessionWithSource("jupyter-terminal", r.RemoteAddr, c.ip, sh.User, sh.CurrentHost())
+	tracker := j.Metrics.StartSessionWithSource("jupyter-terminal", remoteAddr, c.ip, sh.User, sh.CurrentHost())
 	sh.Tracker = tracker
 
 	defer func() {
@@ -873,7 +874,7 @@ func (j *JupyterServer) handleTerminalWS(w http.ResponseWriter, r *http.Request,
 		j.Logger.Printf("[microverse] %s", snap.SummaryLine())
 	}()
 
-	j.Logger.Printf("[jupyter-term] websocket attached remote=%s term=%s host=%s", r.RemoteAddr, name, sh.CurrentHost())
+	j.Logger.Printf("[jupyter-term] websocket attached remote=%s term=%s host=%s", remoteAddr, name, sh.CurrentHost())
 
 	sendTerminado := func(msgType string, payload any) error {
 		b, err := json.Marshal([]any{msgType, payload})
@@ -931,7 +932,7 @@ func (j *JupyterServer) handleTerminalWS(w http.ResponseWriter, r *http.Request,
 				echo.WriteString("\r\n")
 
 				if strings.TrimSpace(line) != "" {
-					j.Logger.Printf("[jupyter-term] exec remote=%s host=%s cwd=%s cmd=%q", r.RemoteAddr, sh.CurrentHost(), sh.Cwd, line)
+					j.Logger.Printf("[jupyter-term] exec remote=%s host=%s cwd=%s cmd=%q", remoteAddr, sh.CurrentHost(), sh.Cwd, line)
 				}
 				out, _, quit := sh.Execute(line)
 				if out != "" {
@@ -1019,10 +1020,11 @@ func (j *JupyterServer) handleKernelWS(w http.ResponseWriter, r *http.Request, c
 		writeJSON(w, http.StatusNotFound, map[string]any{"message": fmt.Sprintf("Kernel does not exist: %s", id)})
 		return
 	}
+	remoteAddr := clientRemoteAddr(r.RemoteAddr, c.ip)
 	k.Connections++
 	kernelName := k.Name
 	c.activeConns++
-	sh := j.newSessionShellLocked(c, "[jupyter-kernel]", r.RemoteAddr)
+	sh := j.newSessionShellLocked(c, "[jupyter-kernel]", remoteAddr)
 	c.mu.Unlock()
 
 	ws, err := upgradeWebSocket(w, r)
@@ -1035,7 +1037,7 @@ func (j *JupyterServer) handleKernelWS(w http.ResponseWriter, r *http.Request, c
 	}
 	defer ws.Close()
 
-	tracker := j.Metrics.StartSessionWithSource("jupyter-kernel", r.RemoteAddr, c.ip, sh.User, sh.CurrentHost())
+	tracker := j.Metrics.StartSessionWithSource("jupyter-kernel", remoteAddr, c.ip, sh.User, sh.CurrentHost())
 	sh.Tracker = tracker
 
 	defer func() {
@@ -1051,7 +1053,7 @@ func (j *JupyterServer) handleKernelWS(w http.ResponseWriter, r *http.Request, c
 		j.Logger.Printf("[microverse] %s", snap.SummaryLine())
 	}()
 
-	j.Logger.Printf("[jupyter-kernel] channels connected remote=%s kernel=%s (%s)", r.RemoteAddr, id, kernelName)
+	j.Logger.Printf("[jupyter-kernel] channels connected remote=%s kernel=%s (%s)", remoteAddr, id, kernelName)
 
 	sendWire := func(channel, msgType string, parent jupyterHeader, content map[string]any) error {
 		parentMap := map[string]any{}
@@ -1128,7 +1130,7 @@ func (j *JupyterServer) handleKernelWS(w http.ResponseWriter, r *http.Request, c
 			c.mu.Unlock()
 
 			j.Metrics.RecordJupyterKernelExec()
-			j.Logger.Printf("[jupyter-kernel] execute remote=%s kernel=%s count=%d code=%q", r.RemoteAddr, id, ec, truncateForLog(code, 200))
+			j.Logger.Printf("[jupyter-kernel] execute remote=%s kernel=%s count=%d code=%q", remoteAddr, id, ec, truncateForLog(code, 200))
 
 			_ = sendWire("iopub", "status", req.Header, map[string]any{"execution_state": "busy"})
 			_ = sendWire("iopub", "execute_input", req.Header, map[string]any{
@@ -1136,7 +1138,7 @@ func (j *JupyterServer) handleKernelWS(w http.ResponseWriter, r *http.Request, c
 				"execution_count": ec,
 			})
 
-			stdout, stderr, result, errName, errVal := evalJupyterCode(sh, kernelName, code, j.Logger, r.RemoteAddr)
+			stdout, stderr, result, errName, errVal := evalJupyterCode(sh, kernelName, code, j.Logger, remoteAddr)
 			if stdout != "" {
 				_ = sendWire("iopub", "stream", req.Header, map[string]any{
 					"name": "stdout",
@@ -1833,6 +1835,74 @@ func extractClientIP(remoteAddr string) string {
 		return remoteAddr
 	}
 	return host
+}
+
+func isTrustedProxyIP(ipStr string) bool {
+	addr, err := netip.ParseAddr(strings.Trim(strings.TrimSpace(ipStr), "[]"))
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	return addr.IsLoopback() || addr.IsPrivate()
+}
+
+func parseHeaderIP(raw string) (string, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", false
+	}
+	if host, _, err := net.SplitHostPort(s); err == nil {
+		s = host
+	}
+	s = strings.Trim(s, "[]")
+	addr, err := netip.ParseAddr(s)
+	if err != nil {
+		return "", false
+	}
+	return addr.Unmap().String(), true
+}
+
+// resolveClientIP extracts the real client IP. Forwarded headers are ONLY
+// trusted when the TCP peer is a loopback or RFC1918/private reverse proxy
+// (e.g. Caddy on 127.0.0.1) so direct internet scanners on :8888 cannot spoof
+// victim IPs into eBPF trap maps. X-Real-IP takes precedence because our local
+// proxy sets it unconditionally to {remote_host}.
+func resolveClientIP(r *http.Request) string {
+	peerIP := extractClientIP(r.RemoteAddr)
+	if !isTrustedProxyIP(peerIP) {
+		return peerIP
+	}
+	if ip, ok := parseHeaderIP(r.Header.Get("X-Real-IP")); ok {
+		return ip
+	}
+	if ip, ok := parseHeaderIP(r.Header.Get("CF-Connecting-IP")); ok {
+		return ip
+	}
+	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+		parts := strings.Split(xff, ",")
+		// Walk right-to-left to pick the closest untrusted hop appended by our proxy.
+		for i := len(parts) - 1; i >= 0; i-- {
+			if ip, ok := parseHeaderIP(parts[i]); ok && !isTrustedProxyIP(ip) {
+				return ip
+			}
+		}
+		for i := len(parts) - 1; i >= 0; i-- {
+			if ip, ok := parseHeaderIP(parts[i]); ok {
+				return ip
+			}
+		}
+	}
+	return peerIP
+}
+
+func clientRemoteAddr(rawRemoteAddr, resolvedIP string) string {
+	if resolvedIP == "" {
+		return rawRemoteAddr
+	}
+	if extractClientIP(rawRemoteAddr) == resolvedIP {
+		return rawRemoteAddr
+	}
+	return resolvedIP
 }
 
 func newUUID() string {
