@@ -144,6 +144,7 @@ type Metrics struct {
 	durationCount           uint64
 	active                  map[uint64]*SessionTracker
 	recent                  []SessionSnapshot
+	onSessionEnd            func(SessionSnapshot)
 }
 
 func NewMetrics() *Metrics {
@@ -153,6 +154,12 @@ func NewMetrics() *Metrics {
 		durationBucketCounts: make([]uint64, len(durationBuckets)),
 		active:               map[uint64]*SessionTracker{},
 	}
+}
+
+func (m *Metrics) SetOnSessionEnd(fn func(SessionSnapshot)) {
+	m.mu.Lock()
+	m.onSessionEnd = fn
+	m.mu.Unlock()
 }
 
 func (m *Metrics) StartSession(remoteAddr, remoteIP, user, entryHost string) *SessionTracker {
@@ -210,8 +217,6 @@ func (m *Metrics) EndSession(st *SessionTracker) SessionSnapshot {
 	st.mu.Unlock()
 
 	m.mu.Lock()
-	defer m.mu.Unlock()
-
 	delete(m.active, st.id)
 	dur := snap.DurationSeconds
 	m.completedSSHSeconds += dur
@@ -229,6 +234,12 @@ func (m *Metrics) EndSession(st *SessionTracker) SessionSnapshot {
 	m.recent = append([]SessionSnapshot{snap}, m.recent...)
 	if len(m.recent) > maxRecentSessions {
 		m.recent = m.recent[:maxRecentSessions]
+	}
+	cb := m.onSessionEnd
+	m.mu.Unlock()
+
+	if cb != nil {
+		cb(snap)
 	}
 	return snap
 }

@@ -1,0 +1,21 @@
+services:
+  djinn-leaderboard:
+    build: .
+    container_name: djinn-leaderboard
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8795:8090"
+    environment:
+      - DJINN_INGEST_TOKEN=${DJINN_INGEST_TOKEN:-}
+      - DJINN_AGENT_SALT=${DJINN_AGENT_SALT:-}
+    volumes:
+      - djinn_leaderboard_pb_data:/data/pb_data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8090/api/djinn/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+volumes:
+  djinn_leaderboard_pb_data:
