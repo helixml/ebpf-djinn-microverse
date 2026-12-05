@@ -1,20 +1,27 @@
 #!/usr/bin/env bash
-# Compile bpf/djinn.bpf.c and emit a Helix Cyber `shirudo.shield` JSON policy
-# ready for signed fleet deployment via cyberd (requires cyberd with sk_lookup
-# and custom map pinning support).
+# Compile bpf/djinn.bpf.c and emit a Helix Cyber `shirudo.shield` policy JSON
+# ready to POST to /api/ptaas/defence/policies (or pass --spec-only for just
+# the inner spec object).
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+POLICY_NAME="${POLICY_NAME:-djinn-microverse}"
 SHIELD_ID="${SHIELD_ID:-djinn}"
 SSH_PORT="${SSH_PORT:-22}"
 TRIPWIRE_PORT="${TRIPWIRE_PORT:-2375}"
 MODE="${MODE:-enforce}"
+SELECTOR_JSON="{}"
+SPEC_ONLY=0
 OUT_FILE=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -o|--output)
       OUT_FILE="$2"
+      shift 2
+      ;;
+    --name)
+      POLICY_NAME="$2"
       shift 2
       ;;
     --shield-id)
@@ -33,19 +40,38 @@ while [[ $# -gt 0 ]]; do
       MODE="$2"
       shift 2
       ;;
+    --selector)
+      # Format: key=value (e.g. --selector role=bastion)
+      k="${2%%=*}"
+      v="${2#*=}"
+      if [[ -z "$k" || "$k" == "$2" ]]; then
+        echo "error: --selector expects key=value" >&2
+        exit 2
+      fi
+      SELECTOR_JSON="{\"${k}\": [\"${v}\"]}"
+      shift 2
+      ;;
+    --spec-only)
+      SPEC_ONLY=1
+      shift
+      ;;
     -h|--help)
       cat <<'USAGE'
 Usage: ./scripts/export-helix-cyber-policy.sh [options]
 
 Compiles bpf/djinn.bpf.c to a CO-RE ELF object and emits a Helix Cyber
-`shirudo.shield` JSON spec with SHA-256 integrity digest and `.rodata` defaults.
+`POST /api/ptaas/defence/policies` JSON payload with SHA-256 digest and
+`.rodata` port defaults.
 
 Options:
   -o, --output <file>       Write JSON to <file> instead of stdout
+  --name <name>             Policy name in Helix Cyber (default: djinn-microverse)
   --shield-id <id>          Shield ID (default: djinn; maps pin under /sys/fs/bpf/cyberd/custom/<id>/maps)
   --ssh-port <port>         Default SSH port in .rodata (default: 22)
   --tripwire-port <port>    Default canary port in .rodata, 0 disables (default: 2375)
   --mode <enforce|observe>  Policy mode (default: enforce)
+  --selector <key=value>    Asset label selector (default: {} matches all enrolled hosts)
+  --spec-only               Emit only the inner `spec` object instead of the full API payload
 USAGE
       exit 0
       ;;
@@ -94,7 +120,7 @@ fi
 SHA256="$(sha256sum "$OBJ_PATH" | awk '{print $1}')"
 B64="$(base64 -w 0 "$OBJ_PATH" 2>/dev/null || base64 "$OBJ_PATH" | tr -d '\n')"
 
-JSON="$(cat <<EOF
+SPEC_JSON="$(cat <<EOF
 {
   "shield_id": "${SHIELD_ID}",
   "package": "openssh-server",
@@ -112,10 +138,27 @@ JSON="$(cat <<EOF
 EOF
 )"
 
+if [[ "$SPEC_ONLY" -eq 1 ]]; then
+  JSON="$SPEC_JSON"
+else
+  JSON="$(cat <<EOF
+{
+  "name": "${POLICY_NAME}",
+  "kind": "shirudo.shield",
+  "description": "eBPF sk_lookup SSH Microverse portal and port-${TRIPWIRE_PORT} tripwire",
+  "selector": ${SELECTOR_JSON},
+  "enabled": true,
+  "spec": ${SPEC_JSON}
+}
+EOF
+)"
+fi
+
 if [[ -n "$OUT_FILE" ]]; then
   printf '%s\n' "$JSON" > "$OUT_FILE"
-  echo "[export] wrote Helix Cyber shirudo.shield policy -> $OUT_FILE (sha256=$SHA256)" >&2
-  echo "[export] once deployed by cyberd, run: djinn microverse --map-dir /sys/fs/bpf/cyberd/custom/${SHIELD_ID}/maps" >&2
+  echo "[export] wrote Helix Cyber policy -> $OUT_FILE (sha256=$SHA256)" >&2
+  echo "[export] create & roll out via POST /api/ptaas/defence/policies, then run:" >&2
+  echo "[export]   djinn microverse --map-dir /sys/fs/bpf/cyberd/custom/${SHIELD_ID}/maps" >&2
 else
   printf '%s\n' "$JSON"
 fi

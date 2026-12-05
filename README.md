@@ -49,13 +49,25 @@ djinn untrap 172.30.77.66
 
 Instead of running `djinn run` with `CAP_BPF` on every server, you can let **[Helix Cyber](https://cyber.helix.ml)** (`cyberd`) own the signed kernel lifecycle—cryptographic bundle verification, atomic `sk_lookup` attach/upgrade, self-protection, and 90-second dead-man rollback—while running only the memory-only SSH Microverse listener as a lightweight companion process:
 
-1. **Export a signed-ready `shirudo.shield` policy** containing the compiled CO-RE `djinn.bpf.o` object, SHA-256 digest, and `.rodata` port defaults:
+1. **Export and roll out the `shirudo.shield` policy** containing the compiled CO-RE `djinn.bpf.o` object, SHA-256 digest, and `.rodata` port defaults:
 
    ```bash
-   ./scripts/export-helix-cyber-policy.sh -o djinn-shield.json
+   ./scripts/export-helix-cyber-policy.sh --selector role=bastion -o djinn-shield.json
+
+   # Create the shirudo.shield policy in Helix Cyber
+   POLICY_ID=$(curl -fsSL -X POST https://cyber.helix.ml/api/ptaas/defence/policies \
+     -H "Authorization: Bearer $CYBER_TOKEN" \
+     -H "Content-Type: application/json" \
+     -d @djinn-shield.json | jq -r '.policy.id')
+
+   # Roll it out to matching cyberd-enrolled hosts
+   curl -fsSL -X POST "https://cyber.helix.ml/api/ptaas/defence/policies/${POLICY_ID}/rollout" \
+     -H "Authorization: Bearer $CYBER_TOKEN" \
+     -H "Content-Type: application/json" \
+     -d '{"approve_now": true}'
    ```
 
-   Deploy `djinn-shield.json` as a custom CO-RE `shirudo.shield` (`hook: "sk_lookup"`, `target: "stock_ebpf"`, `min_kernel: "5.9"`). `cyberd` verifies the bundle signature and SHA-256 digest, rewrites `.rodata` (`default_ssh_port`, `default_tripwire_port`), attaches `djinn_portal` to the host netns via `BPF_NETNS_SK_LOOKUP`, and pins its maps under:
+   `cyberd` fetches the signed bundle, verifies the signature and SHA-256 digest, rewrites `.rodata` (`default_ssh_port`, `default_tripwire_port`), verifies SSH health via its 90-second dead-man transaction, attaches `djinn_portal` to the host netns via `BPF_NETNS_SK_LOOKUP`, and pins its maps under:
 
    ```text
    /sys/fs/bpf/cyberd/custom/djinn/maps/
