@@ -69,6 +69,8 @@ func main() {
 		runCmd(os.Args[2:])
 	case "microverse":
 		microverseCmd(os.Args[2:])
+	case "jupyter":
+		jupyterCmd(os.Args[2:])
 	case "trap":
 		trapCmd(os.Args[2:])
 	case "untrap":
@@ -91,6 +93,7 @@ func usage() {
 
 Usage:
   djinn run        [--bpf /path/djinn.bpf.o] [--listen 127.13.37.1:2222] [--jupyter-addr 0.0.0.0:8888] [--docker-addr 0.0.0.0:2375] [--metrics-addr 127.0.0.1:9199] [--leaderboard-url URL] [--node-id ID] [--node-label TAG] [--ssh-port 22] [--tripwire-port 2375] [--hostname prod-gpu-01] [--trap ip1,ip2]
+  djinn jupyter     [--jupyter-addr 0.0.0.0:8888] [--docker-addr 0.0.0.0:2375] [--metrics-addr 127.0.0.1:9199] [--leaderboard-url URL] [--node-id ID] [--hostname prod-gpu-01]
   djinn microverse [--map-dir /sys/fs/bpf/cyberd/custom/djinn/maps] [--listen 127.13.37.1:2222] [--jupyter-addr 0.0.0.0:8888] [--docker-addr 0.0.0.0:2375] [--metrics-addr 127.0.0.1:9199] [--leaderboard-url URL] [--node-id ID] [--node-label TAG] [--hostname prod-gpu-01] [--ssh-port 22] [--tripwire-port 2375] [--trap ip1,ip2]
   djinn trap       <ipv4> [--pin-dir /sys/fs/bpf/djinn]
   djinn untrap     <ipv4> [--pin-dir /sys/fs/bpf/djinn]
@@ -155,6 +158,50 @@ func runCmd(args []string) {
 		nodeID:              *nodeID,
 		nodeLabel:           *nodeLabel,
 	}, logger, "detaching sk_lookup portal")
+}
+
+// jupyterCmd runs ONLY the HTTP decoys (real Notebook frontend + Docker API)
+// without any eBPF/SSH machinery — useful for quick canary deployments behind
+// a reverse proxy, or for testing the web trap locally.
+func jupyterCmd(args []string) {
+	fs := flag.NewFlagSet("jupyter", flag.ExitOnError)
+	jupyterAddr := fs.String("jupyter-addr", defaultJupyterAddr, "HTTP address for the fake unprotected Jupyter Server (empty to disable)")
+	dockerAddr := fs.String("docker-addr", defaultDockerAddr, "HTTP address for the fake unprotected Docker Engine API (empty to disable)")
+	metricsAddr := fs.String("metrics-addr", defaultMetricsAddr, "local HTTP address for Prometheus /metrics and /stats.json (empty to disable)")
+	leaderboardURL := fs.String("leaderboard-url", envOr("DJINN_LEADERBOARD_URL", defaultLeaderboardURL), "central Djinn leaderboard URL for telemetry uploads (empty or 'off' to disable)")
+	leaderboardToken := fs.String("leaderboard-token", os.Getenv("DJINN_LEADERBOARD_TOKEN"), "optional bearer token for leaderboard ingest")
+	leaderboardInterval := fs.Duration("leaderboard-interval", 30*time.Second, "telemetry upload heartbeat interval")
+	nodeID := fs.String("node-id", os.Getenv("DJINN_NODE_ID"), "stable identifier for this trap deployment on the leaderboard")
+	nodeLabel := fs.String("node-label", os.Getenv("DJINN_NODE_LABEL"), "optional human-readable label/region for the leaderboard")
+	hostname := fs.String("hostname", "prod-gpu-01", "fake hostname inside the Microverse")
+	listenAddr := fs.String("listen", "127.0.0.1:0", "internal loopback address for the shared Microverse machinery (not network-reachable)")
+	_ = fs.Parse(args)
+
+	logger := log.New(os.Stdout, "", log.LstdFlags)
+	// Hidden loopback SSH listener: not network-reachable in this mode, but it
+	// owns the shared Metrics + world registry the HTTP decoys ride on.
+	srv, err := microverse.NewServer(*listenAddr, *hostname, logger)
+	if err != nil {
+		logger.Fatalf("create microverse server: %v", err)
+	}
+	go func() {
+		if err := srv.Serve(); err != nil {
+			logger.Printf("[microverse] server stopped: %v", err)
+		}
+	}()
+
+	serveUntilSignal(srv, nil, serveOpts{
+		metricsAddr:         *metricsAddr,
+		jupyterAddr:         *jupyterAddr,
+		jupyterAutoTrap:     false, // no eBPF map to trap into in this mode
+		dockerAddr:          *dockerAddr,
+		dockerAutoTrap:      false,
+		leaderboardURL:      resolveLeaderboardURL(*leaderboardURL),
+		leaderboardToken:    *leaderboardToken,
+		leaderboardInterval: *leaderboardInterval,
+		nodeID:              *nodeID,
+		nodeLabel:           *nodeLabel,
+	}, logger, "stopping HTTP decoys")
 }
 
 // microverseCmd runs only the hidden Microverse SSH listener and attaches to
@@ -347,22 +394,25 @@ func serveUntilSignal(srv *microverse.Server, portal *bpfctl.Portal, opts serveO
 		}
 	}()
 
-	go func() {
-		for {
-			ev, err := portal.ReadEvent()
-			if err != nil {
-				if errors.Is(err, ringbuf.ErrClosed) {
+	// Kernel ringbuf event reader (only when an eBPF portal is attached).
+	if portal != nil {
+		go func() {
+			for {
+				ev, err := portal.ReadEvent()
+				if err != nil {
+					if errors.Is(err, ringbuf.ErrClosed) {
+						return
+					}
+					logger.Printf("[kernel] ringbuf read error: %v", err)
 					return
 				}
-				logger.Printf("[kernel] ringbuf read error: %v", err)
-				return
+				kind := ev.KindString()
+				srv.Metrics.RecordKernelEvent(kind)
+				logger.Printf("[kernel] %-15s src=%s:%d dst_port=%d reason=%s hits=%d",
+					kind, ev.SrcAddr(), ev.SrcPort, ev.DstPort, bpfctl.ReasonString(ev.Reason), ev.Hits)
 			}
-			kind := ev.KindString()
-			srv.Metrics.RecordKernelEvent(kind)
-			logger.Printf("[kernel] %-15s src=%s:%d dst_port=%d reason=%s hits=%d",
-				kind, ev.SrcAddr(), ev.SrcPort, ev.DstPort, bpfctl.ReasonString(ev.Reason), ev.Hits)
-		}
-	}()
+		}()
+	}
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
