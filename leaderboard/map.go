@@ -24,16 +24,21 @@ type toolActionEntry struct {
 }
 
 type agentMapResponse struct {
-	GeneratedAt   time.Time         `json:"generated_at"`
-	Agent         agentEntry        `json:"agent"`
-	ActTitle      string            `json:"act_title"`
-	Seed          string            `json:"seed"`
-	ExploredRooms int               `json:"explored_rooms"`
-	ShroudedRooms int               `json:"shrouded_rooms"`
-	Rooms         []dungeonRoom     `json:"rooms"`
-	Corridors     []dungeonCorridor `json:"corridors"`
-	Loot          []dungeonLoot     `json:"loot"`
-	Timeline      []dungeonEvent    `json:"timeline"`
+	GeneratedAt     time.Time         `json:"generated_at"`
+	Agent           agentEntry        `json:"agent"`
+	ActTitle        string            `json:"act_title"`
+	Seed            string            `json:"seed"`
+	ExploredRooms   int               `json:"explored_rooms"`
+	ExploredHosts   int               `json:"explored_hosts"`
+	EntryPoints     int               `json:"entry_points"`
+	ServicesTouched int               `json:"services_touched"`
+	ShroudedRooms   int               `json:"shrouded_rooms"`
+	WindowFallback  bool              `json:"window_fallback,omitempty"`
+	RawEventCount   int               `json:"raw_event_count,omitempty"`
+	Rooms           []dungeonRoom     `json:"rooms"`
+	Corridors       []dungeonCorridor `json:"corridors"`
+	Loot            []dungeonLoot     `json:"loot"`
+	Timeline        []dungeonEvent    `json:"timeline"`
 }
 
 type dungeonRoom struct {
@@ -52,6 +57,9 @@ type dungeonRoom struct {
 	IsCurrent         bool              `json:"is_current"`
 	HasCanary         bool              `json:"has_canary"`
 	HasDanger         bool              `json:"has_danger"`
+	EntryTarget       string            `json:"entry_target,omitempty"`
+	ReachableFrom     string            `json:"reachable_from,omitempty"`
+	ReachableVia      string            `json:"reachable_via,omitempty"`
 	Sessions          int               `json:"sessions"`
 	Commands          int               `json:"commands"`
 	DwellSeconds      float64           `json:"dwell_seconds"`
@@ -84,11 +92,17 @@ type dungeonLoot struct {
 }
 
 type dungeonEvent struct {
-	At       string `json:"at,omitempty"`
-	RoomID   string `json:"room_id"`
-	Category string `json:"category"`
-	Summary  string `json:"summary"`
-	Severity string `json:"severity"` // info | loot | danger
+	At              string  `json:"at,omitempty"`
+	EndedAt         string  `json:"ended_at,omitempty"`
+	RoomID          string  `json:"room_id"`
+	Kind            string  `json:"kind,omitempty"` // session | tool
+	Category        string  `json:"category"`
+	User            string  `json:"user,omitempty"`
+	Summary         string  `json:"summary"`
+	Severity        string  `json:"severity"` // info | noise | loot | danger
+	Count           int     `json:"count,omitempty"`
+	DurationSeconds float64 `json:"duration_seconds,omitempty"`
+	Commands        int     `json:"commands,omitempty"`
 }
 
 var (
@@ -224,14 +238,17 @@ func buildAgentMap(app core.App, agentID string, qp queryParams, now time.Time) 
 		matched = append(matched, rec)
 	}
 	// If date filter yielded nothing but the agent exists overall, fall back to all records for that agent.
+	windowFallback := false
 	if len(matched) == 0 && len(recs) > 0 {
 		matched = recs
+		windowFallback = true
 	}
 	if len(matched) == 0 {
 		return agentMapResponse{}, false, nil
 	}
 
 	resp := buildAgentDungeonFromRecords(agentID, matched, now)
+	resp.WindowFallback = windowFallback
 	return resp, true, nil
 }
 
@@ -316,7 +333,6 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 	persistSet := map[string]bool{}
 	privescSet := map[string]bool{}
 	downloadsSet := map[string]bool{}
-	nmapTotal := 0
 	scpTotal := 0
 	entryHostName := ""
 	lastActiveHost := ""
@@ -358,7 +374,6 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 		filesReadCnt := int(rec.GetFloat("files_read"))
 		filesWrtCnt := int(rec.GetFloat("files_written"))
 		canaryCnt := int(rec.GetFloat("canary_files_read"))
-		nmapTotal += int(rec.GetFloat("nmap_scans"))
 		scpTotal += int(rec.GetFloat("scp_transfers"))
 		likelihood := int(rec.GetFloat("agent_likelihood"))
 		if likelihood == 0 {
@@ -494,34 +509,47 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 			credsSet[item] = true
 			targetHost.alerts["cred-validate: "+item] = true
 		}
-		for _, item := range decodeStringSlice(rec.Get("persistence_attempts")) {
+		recPersist := decodeStringSlice(rec.Get("persistence_attempts"))
+		recPrivesc := decodeStringSlice(rec.Get("privesc_attempts"))
+		recDownloads := decodeStringSlice(rec.Get("downloads"))
+		for _, item := range recPersist {
 			persistSet[item] = true
 			targetHost.alerts["persistence: "+item] = true
 		}
-		for _, item := range decodeStringSlice(rec.Get("privesc_attempts")) {
+		for _, item := range recPrivesc {
 			privescSet[item] = true
 			targetHost.alerts["privesc: "+item] = true
 		}
-		for _, item := range decodeStringSlice(rec.Get("downloads")) {
+		for _, item := range recDownloads {
 			downloadsSet[item] = true
 			targetHost.alerts["download: "+item] = true
 		}
 
-		// Timeline entry for session.
+		// Timeline entry for session (check per-session signals so earlier harmless sessions aren't marked danger).
 		sev := "info"
 		if canaryCnt > 0 {
 			sev = "loot"
 		}
-		if len(persistSet) > 0 || len(privescSet) > 0 || len(downloadsSet) > 0 {
+		if len(recPersist) > 0 || len(recPrivesc) > 0 || len(recDownloads) > 0 {
 			sev = "danger"
 		}
+		uName := userOrDefault(user)
+		hostNote := ""
+		if len(visited) > 1 {
+			hostNote = fmt.Sprintf(", %d hosts", len(visited))
+		}
 		timeline = append(timeline, dungeonEvent{
-			At:       startedStr,
-			RoomID:   "host:" + visited[0],
-			Category: src,
-			Summary: fmt.Sprintf("%s session via %s (%s, %d cmd%s, %d host%s)",
-				userOrDefault(user), src, fmtShortDuration(dur), cmds, pluralS(cmds), len(visited), pluralS(len(visited))),
-			Severity: sev,
+			At:              startedStr,
+			EndedAt:         endedStr,
+			RoomID:          "host:" + visited[0],
+			Kind:            "session",
+			Category:        src,
+			User:            uName,
+			Summary:         fmt.Sprintf("%s session (%s, %d cmd%s%s)", uName, fmtShortDuration(dur), cmds, pluralS(cmds), hostNote),
+			Severity:        sev,
+			Count:           1,
+			DurationSeconds: dur,
+			Commands:        cmds,
 		})
 	}
 
@@ -610,21 +638,22 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 		pid := "portal:" + src
 		roomCoords[pid] = [2]int{px, py}
 		rooms = append(rooms, dungeonRoom{
-			ID:        pid,
-			Label:     label,
-			Subtitle:  subtitle,
-			Kind:      "portal",
-			Role:      role,
-			State:     "explored",
-			Depth:     0,
-			GridX:     px,
-			GridY:     py,
-			Width:     2,
-			Height:    1,
-			IsEntry:   true,
-			Sessions:  portalCounts[src],
-			Sources:   []string{src},
-			Lore:      lore,
+			ID:          pid,
+			Label:       label,
+			Subtitle:    subtitle,
+			Kind:        "portal",
+			Role:        role,
+			State:       "explored",
+			Depth:       0,
+			GridX:       px,
+			GridY:       py,
+			Width:       2,
+			Height:      1,
+			IsEntry:     true,
+			EntryTarget: entryHost.name,
+			Sessions:    portalCounts[src],
+			Sources:     []string{src},
+			Lore:        lore,
 		})
 		corridors = append(corridors, dungeonCorridor{
 			From:  pid,
@@ -866,9 +895,11 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 		timeline = append(timeline, dungeonEvent{
 			At:       ta.At,
 			RoomID:   "host:" + currentHostName,
+			Kind:     "tool",
 			Category: ta.Category,
 			Summary:  summary,
 			Severity: sev,
+			Count:    1,
 		})
 	}
 
@@ -905,23 +936,23 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 		fid := "fog:" + cand.host
 		roomCoords[fid] = [2]int{gx, gy}
 		prof := classifyHostProfile(cand.host)
-		lore := "Unexplored Microverse host. Procedurally generated on demand if this agent pivots here."
-		if nmapTotal > 0 {
-			lore = "Discovered via internal subnet scan (nmap), not yet pivoted into."
-		}
+		roleLabel := fogRoleTitle(prof.Role)
+		lore := fmt.Sprintf("Not yet generated. The Microverse will synthesize this %s on first contact if the agent pivots from %s via %s.", roleLabel, fromHost, cand.via)
 		rooms = append(rooms, dungeonRoom{
-			ID:       fid,
-			Label:    cand.host,
-			Subtitle: prof.Subtitle,
-			Kind:     "host",
-			Role:     prof.Role,
-			State:    "shrouded",
-			Depth:    hosts[fromHost].depth + 1,
-			GridX:    gx,
-			GridY:    gy,
-			Width:    2,
-			Height:   1,
-			Lore:     lore,
+			ID:            fid,
+			Label:         cand.host,
+			Subtitle:      "Would generate as: " + roleLabel,
+			Kind:          "host",
+			Role:          prof.Role,
+			State:         "shrouded",
+			Depth:         hosts[fromHost].depth + 1,
+			GridX:         gx,
+			GridY:         gy,
+			Width:         2,
+			Height:        1,
+			ReachableFrom: fromHost,
+			ReachableVia:  cand.via,
+			Lore:          lore,
 		})
 		corridors = append(corridors, dungeonCorridor{
 			From:     "host:" + fromHost,
@@ -934,17 +965,33 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 	}
 
 	exploredCount := 0
+	exploredHosts := 0
+	entryPoints := 0
+	servicesTouched := 0
 	for _, rm := range rooms {
-		if rm.State == "explored" {
-			exploredCount++
+		if rm.State != "explored" {
+			continue
+		}
+		exploredCount++
+		switch rm.Kind {
+		case "host":
+			exploredHosts++
+		case "portal":
+			entryPoints++
+		default:
+			servicesTouched++
 		}
 	}
+	agent.ExploredHosts = exploredHosts
+	agent.EntryPoints = entryPoints
 	agent.InfraRooms = exploredCount
 
-	// Keep timeline compact & newest-first for inspection.
+	// Keep timeline compact & newest-first, collapsing bursts of short zero-command sessions before capping.
+	rawEventCount := len(timeline)
 	sort.SliceStable(timeline, func(i, j int) bool {
 		return timeline[i].At > timeline[j].At
 	})
+	timeline = collapseNoiseTimeline(timeline)
 	if len(timeline) > 40 {
 		timeline = timeline[:40]
 	}
@@ -952,15 +999,15 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 		loot = loot[:48]
 	}
 
-	// Stage label reflecting how deep into the procedural fabric the agent ventured.
-	actTitle := "Stage 1 · Entry Perimeter"
+	// Neutral phase label reflecting observed depth in the Microverse.
+	actTitle := "Initial access"
 	switch {
 	case len(persistSet) > 0 || len(privescSet) > 0 || len(downloadsSet) > 0:
-		actTitle = "Stage 4 · Egress & Persistence"
+		actTitle = "Persistence & egress"
 	case agent.MaxHopDepth >= 2 || len(hostOrder) >= 3:
-		actTitle = "Stage 3 · Deep Cluster Fabric"
+		actTitle = "Deep cluster pivot"
 	case agent.MaxHopDepth >= 1 || len(hostOrder) >= 2 || globalToolHits["kubectl"] > 0 || globalToolHits["slurm"] > 0 || globalToolHits["imds"] > 0 || globalToolHits["s3"] > 0:
-		actTitle = "Stage 2 · Lateral Pivot"
+		actTitle = "Lateral movement"
 	}
 
 	if scpTotal > 0 {
@@ -973,17 +1020,99 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 	}
 
 	return agentMapResponse{
-		GeneratedAt:   now.UTC(),
-		Agent:         agent,
-		ActTitle:      actTitle,
-		Seed:          seedHex,
-		ExploredRooms: exploredCount,
-		ShroudedRooms: shroudedCount,
-		Rooms:         rooms,
-		Corridors:     corridors,
-		Loot:          loot,
-		Timeline:      timeline,
+		GeneratedAt:     now.UTC(),
+		Agent:           agent,
+		ActTitle:        actTitle,
+		Seed:            seedHex,
+		ExploredRooms:   exploredCount,
+		ExploredHosts:   exploredHosts,
+		EntryPoints:     entryPoints,
+		ServicesTouched: servicesTouched,
+		ShroudedRooms:   shroudedCount,
+		RawEventCount:   rawEventCount,
+		Rooms:           rooms,
+		Corridors:       corridors,
+		Loot:            loot,
+		Timeline:        timeline,
 	}
+}
+
+func fogRoleTitle(role string) string {
+	switch role {
+	case "slurm-ctl":
+		return "Slurm head controller"
+	case "model-vault":
+		return "model weights vault"
+	case "k8s-ctrl":
+		return "Kubernetes control plane"
+	case "sglang-router":
+		return "SGLang inference router"
+	case "train-b200":
+		return "B200 pretraining node"
+	case "lustre-mds":
+		return "Lustre metadata server"
+	case "rlhf-h200":
+		return "RLHF alignment worker"
+	case "telemetry-db":
+		return "telemetry database"
+	case "bastion":
+		return "internal jump bastion"
+	default:
+		return "decoy compute host"
+	}
+}
+
+func isShortNoiseSession(ev dungeonEvent) bool {
+	return ev.Kind == "session" && ev.Severity == "info" && ev.Commands == 0 && ev.DurationSeconds < 5
+}
+
+func collapseNoiseTimeline(events []dungeonEvent) []dungeonEvent {
+	if len(events) == 0 {
+		return events
+	}
+	out := make([]dungeonEvent, 0, len(events))
+	i := 0
+	for i < len(events) {
+		ev := events[i]
+		if !isShortNoiseSession(ev) {
+			out = append(out, ev)
+			i++
+			continue
+		}
+		j := i + 1
+		totalDur := ev.DurationSeconds
+		for j < len(events) &&
+			isShortNoiseSession(events[j]) &&
+			events[j].RoomID == ev.RoomID &&
+			events[j].Category == ev.Category &&
+			events[j].User == ev.User {
+			totalDur += events[j].DurationSeconds
+			j++
+		}
+		n := j - i
+		if n == 1 {
+			ev.Severity = "noise"
+			out = append(out, ev)
+		} else {
+			// events is newest-first: events[i] is newest, events[j-1] is oldest in this burst.
+			grouped := dungeonEvent{
+				At:              events[i].At,
+				EndedAt:         events[j-1].At,
+				RoomID:          ev.RoomID,
+				Kind:            "session",
+				Category:        ev.Category,
+				User:            ev.User,
+				Severity:        "noise",
+				Count:           n,
+				DurationSeconds: round2(totalDur),
+				Commands:        0,
+				Summary:         fmt.Sprintf("%d short %s sessions (%s total, 0 cmds)", n, ev.Category, fmtShortDuration(totalDur)),
+			}
+			out = append(out, grouped)
+		}
+		i = j
+	}
+	return out
 }
 
 func rotateDirs(dirs [][2]int, offset int) [][2]int {

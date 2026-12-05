@@ -786,13 +786,45 @@
     tr.clickable-row { cursor: pointer; }
     tr.clickable-row:hover td { background: rgba(56, 189, 248, 0.05); }
 
+    .agent-cell-head {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .inline-map-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: 6px;
+      border: 1px solid rgba(56, 189, 248, 0.28);
+      background: rgba(56, 189, 248, 0.09);
+      color: var(--accent);
+      font-family: var(--mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: border-color .14s, background .14s, color .14s;
+    }
+    .inline-map-btn:hover {
+      border-color: rgba(56, 189, 248, 0.6);
+      background: rgba(56, 189, 248, 0.2);
+      color: #e0f2fe;
+    }
+    .inline-map-btn:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px rgba(56, 189, 248, 0.7);
+    }
+
     .automap-btn {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      padding: 4px 10px;
+      padding: 5px 10px;
       border-radius: 7px;
-      border: 1px solid rgba(56, 189, 248, 0.28);
+      border: 1px solid rgba(56, 189, 248, 0.3);
       background: var(--accent-soft);
       color: var(--accent);
       font-family: var(--mono);
@@ -808,6 +840,10 @@
       color: #e0f2fe;
       transform: translateY(-1px);
     }
+    .automap-btn:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px rgba(56, 189, 248, 0.7);
+    }
     .automap-btn .d2-diamond {
       display: inline-block;
       width: 6px;
@@ -817,42 +853,68 @@
       box-shadow: 0 0 6px rgba(56, 189, 248, 0.7);
     }
 
-    /* Microverse Infra Map Overlay Modal — Native Leaderboard Style */
-    .d2-modal {
+    body.modal-open { overflow: hidden; }
+
+    /* Microverse Infra Map Native Dialog — Leaderboard Design System */
+    dialog.d2-modal {
       position: fixed;
       inset: 0;
-      z-index: 1000;
-      background: rgba(5, 5, 8, 0.78);
-      backdrop-filter: blur(10px);
+      width: 100vw;
+      height: 100dvh;
+      max-width: none;
+      max-height: none;
+      margin: 0;
+      padding: 18px;
+      border: none;
+      background: transparent;
+      color: var(--text);
+      overflow: hidden;
+    }
+    dialog.d2-modal:not([open]) { display: none; }
+    dialog.d2-modal[open] {
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 18px;
+    }
+    dialog.d2-modal::backdrop {
+      background: rgba(5, 5, 8, 0.8);
+      backdrop-filter: blur(10px);
+    }
+
+    @keyframes d2DialogIn {
+      from { opacity: 0; transform: translateY(6px) scale(0.992); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
     }
 
     .d2-shell {
-      width: min(1380px, 100%);
-      height: min(860px, 94vh);
+      width: min(1400px, 100%);
+      height: min(880px, calc(100dvh - 36px));
       background: var(--surface);
       border: 1px solid var(--border-strong);
       border-radius: 14px;
       box-shadow:
-        0 28px 80px rgba(0, 0, 0, 0.75),
-        0 0 0 1px rgba(255, 255, 255, 0.03) inset;
+        0 28px 80px rgba(0, 0, 0, 0.78),
+        0 0 0 1px rgba(255, 255, 255, 0.035) inset;
       display: flex;
       flex-direction: column;
       overflow: hidden;
+      animation: d2DialogIn 160ms ease-out;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .d2-shell { animation: none; }
+      .d2-corridor-flow, .d2-wp-pulse { animation: none !important; }
     }
 
     .d2-topbar {
-      display: flex;
-      flex-wrap: wrap;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto auto;
       align-items: center;
-      justify-content: space-between;
-      gap: 10px;
+      gap: 12px;
       padding: 12px 16px;
       background: var(--surface-2);
       border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
     }
 
     .d2-title-group {
@@ -863,10 +925,10 @@
     }
 
     .d2-emblem {
-      width: 32px;
-      height: 32px;
-      border-radius: 8px;
-      border: 1px solid rgba(56, 189, 248, 0.28);
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      border: 1px solid rgba(56, 189, 248, 0.3);
       background: var(--accent-soft);
       display: grid;
       place-items: center;
@@ -875,13 +937,25 @@
       flex-shrink: 0;
     }
 
+    .d2-title-text { min-width: 0; }
+
+    .d2-title-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
     .d2-title {
-      font-family: var(--sans);
-      font-size: 15px;
+      font-family: var(--mono);
+      font-size: 14.5px;
       font-weight: 600;
       letter-spacing: -0.01em;
       color: var(--text);
       line-height: 1.25;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
     .d2-subtitle {
@@ -889,76 +963,237 @@
       font-size: 11.5px;
       color: var(--text-2);
       margin-top: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
     .d2-controls {
       display: flex;
-      flex-wrap: wrap;
       align-items: center;
-      gap: 6px;
+      gap: 8px;
+      flex-wrap: nowrap;
+    }
+
+    .d2-stepper {
+      display: inline-flex;
+      align-items: center;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 2px;
+      gap: 2px;
     }
 
     .d2-select {
-      background: var(--surface);
+      background: transparent;
       color: var(--text);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 5px 10px;
+      border: none;
+      border-radius: 6px;
+      padding: 5px 8px;
       font-family: var(--mono);
       font-size: 11.5px;
-      max-width: 240px;
-      outline: none;
+      max-width: 230px;
+      cursor: pointer;
     }
-    .d2-select:focus {
-      border-color: rgba(56, 189, 248, 0.5);
+    .d2-select option {
+      background: var(--surface);
+      color: var(--text);
+    }
+    .d2-select:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.65);
     }
 
     .d2-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
       background: var(--surface);
       color: var(--text-2);
       border: 1px solid var(--border);
       border-radius: 8px;
+      min-height: 32px;
       padding: 5px 10px;
-      font-family: var(--mono);
-      font-size: 11.5px;
+      font-family: var(--sans);
+      font-size: 12.5px;
+      font-weight: 500;
       cursor: pointer;
-      transition: all .14s;
+      white-space: nowrap;
+      transition: background .14s, border-color .14s, color .14s;
+    }
+    .d2-stepper .d2-btn {
+      border: none;
+      background: transparent;
+      min-width: 28px;
+      min-height: 28px;
+      padding: 4px 7px;
+      border-radius: 6px;
+      font-family: var(--mono);
     }
     .d2-btn:hover {
       background: var(--surface-hover);
       border-color: var(--border-strong);
       color: var(--text);
     }
+    .d2-btn:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px rgba(56, 189, 248, 0.7);
+    }
     .d2-btn.active {
       background: var(--accent-soft);
-      border-color: rgba(56, 189, 248, 0.4);
-      color: var(--accent);
+      border-color: rgba(56, 189, 248, 0.42);
+      color: #e0f2fe;
+    }
+
+    .d2-fog-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 11px;
+      min-height: 32px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-2);
+      font-family: var(--sans);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      user-select: none;
+      transition: background .14s, border-color .14s, color .14s;
+    }
+    .d2-fog-label:hover {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+      color: var(--text);
+    }
+    .d2-fog-label:has(input:focus-visible) {
+      box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px rgba(56, 189, 248, 0.7);
+    }
+    .d2-fog-label input {
+      accent-color: var(--accent);
+      width: 14px;
+      height: 14px;
+      margin: 0;
+      cursor: pointer;
+    }
+
+    /* Isolated, unmistakable top-right Close control */
+    .d2-close-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding-left: 12px;
+      border-left: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+
+    .d2-kbd {
+      display: none;
+      align-items: center;
+      padding: 3px 6px;
+      border-radius: 6px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-family: var(--mono);
+      font-size: 10.5px;
+      color: var(--text-2);
+      line-height: 1;
+      user-select: none;
+    }
+    @media (hover: hover) and (min-width: 720px) {
+      .d2-kbd { display: inline-flex; }
+    }
+
+    .d2-close-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-width: 44px;
+      min-height: 38px;
+      padding: 0 13px;
+      border-radius: 9px;
+      background: #1f1f26;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background .14s, border-color .14s, color .14s, transform .08s;
+    }
+    .d2-close-btn:hover {
+      background: #2b2b34;
+      border-color: rgba(255, 255, 255, 0.36);
+      color: #ffffff;
+    }
+    .d2-close-btn:active { transform: scale(0.97); }
+    .d2-close-btn:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px rgba(56, 189, 248, 0.8);
+    }
+    .d2-close-btn svg {
+      width: 14px;
+      height: 14px;
+      flex-shrink: 0;
+    }
+
+    @media (pointer: coarse) {
+      .d2-close-btn { min-height: 44px; min-width: 44px; }
+    }
+
+    /* Mobile Map / Details switcher */
+    .d2-mobile-tabs {
+      display: none;
+      padding: 8px 12px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .d2-mobile-tab {
+      flex: 1;
+      min-height: 36px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface-2);
+      color: var(--text-2);
+      font-family: var(--sans);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .d2-mobile-tab.active {
+      background: var(--accent-soft);
+      border-color: rgba(56, 189, 248, 0.45);
+      color: var(--text);
+      font-weight: 600;
     }
 
     .d2-body {
       flex: 1;
       min-height: 0;
       display: grid;
-      grid-template-columns: 1fr 360px;
-    }
-    @media (max-width: 960px) {
-      .d2-body {
-        grid-template-columns: 1fr;
-        grid-template-rows: minmax(320px, 1fr) 290px;
-      }
+      grid-template-columns: minmax(0, 1fr) 380px;
     }
 
     .d2-stage {
       position: relative;
       overflow: hidden;
       background:
-        radial-gradient(640px 360px at 28% 22%, rgba(56, 189, 248, 0.065), transparent 68%),
-        radial-gradient(560px 340px at 78% 76%, rgba(167, 139, 250, 0.05), transparent 68%),
+        radial-gradient(640px 360px at 28% 22%, rgba(56, 189, 248, 0.06), transparent 68%),
+        radial-gradient(560px 340px at 78% 76%, rgba(167, 139, 250, 0.045), transparent 68%),
         var(--bg);
       cursor: grab;
       user-select: none;
+      transition: opacity .15s;
     }
     .d2-stage.dragging { cursor: grabbing; }
+    .d2-stage.is-loading { opacity: 0.45; }
 
     .d2-svg {
       width: 100%;
@@ -966,77 +1201,156 @@
       display: block;
     }
 
-    .d2-hud-top {
+    .d2-stage-overlay {
       position: absolute;
-      top: 14px;
-      right: 16px;
-      text-align: right;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
       pointer-events: none;
-      background: rgba(17, 17, 20, 0.78);
-      border: 1px solid var(--border);
-      border-radius: 9px;
-      padding: 7px 11px;
-      backdrop-filter: blur(6px);
+      z-index: 6;
     }
-    .d2-hud-act {
-      font-family: var(--sans);
-      font-size: 12px;
+    .d2-stage-card {
+      pointer-events: auto;
+      padding: 14px 18px;
+      border-radius: 10px;
+      background: rgba(17, 17, 20, 0.94);
+      border: 1px solid var(--border-strong);
+      font-size: 13px;
+      color: var(--text-2);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+    }
+
+    /* Top-left self-explanatory map summary */
+    .d2-explainer {
+      position: absolute;
+      top: 12px;
+      left: 14px;
+      max-width: min(560px, calc(100% - 28px));
+      pointer-events: none;
+      background: rgba(17, 17, 20, 0.86);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 9px 12px;
+      backdrop-filter: blur(8px);
+    }
+    .d2-explainer-counts {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--mono);
+      font-size: 11.5px;
       font-weight: 600;
       color: var(--text);
     }
-    .d2-hud-meta {
-      font-family: var(--mono);
-      font-size: 10.5px;
-      color: var(--text-3);
-      margin-top: 2px;
+    .d2-phase-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--surface-hover);
+      border: 1px solid var(--border-strong);
+      font-family: var(--sans);
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--text-2);
+    }
+    .d2-explainer-desc {
+      margin-top: 4px;
+      font-family: var(--sans);
+      font-size: 12px;
+      line-height: 1.4;
+      color: var(--text-2);
     }
 
+    /* Bottom-left clean two-group legend */
     .d2-legend {
       position: absolute;
       left: 14px;
       bottom: 12px;
       display: flex;
       flex-wrap: wrap;
-      gap: 11px;
-      padding: 6px 12px;
-      border-radius: 8px;
-      background: rgba(17, 17, 20, 0.85);
+      align-items: center;
+      gap: 12px;
+      padding: 7px 12px;
+      border-radius: 9px;
+      background: rgba(17, 17, 20, 0.88);
       border: 1px solid var(--border);
-      font-family: var(--mono);
-      font-size: 10.5px;
+      font-family: var(--sans);
+      font-size: 11.5px;
       color: var(--text-2);
-      backdrop-filter: blur(6px);
+      backdrop-filter: blur(8px);
       pointer-events: none;
+      max-width: calc(100% - 175px);
+    }
+    .d2-leg-group {
+      display: inline-flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 9px;
+    }
+    .d2-leg-group + .d2-leg-group {
+      padding-left: 12px;
+      border-left: 1px solid var(--border);
+    }
+    .d2-leg-heading {
+      font-family: var(--mono);
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-3);
     }
     .d2-leg-item {
       display: inline-flex;
       align-items: center;
       gap: 5px;
+      white-space: nowrap;
     }
     .d2-leg-swatch {
       display: inline-block;
-      width: 8px;
-      height: 8px;
+      width: 9px;
+      height: 9px;
       border-radius: 2px;
+      flex-shrink: 0;
     }
 
-    .d2-zoom-hint {
+    /* Bottom-right floating canvas zoom bar */
+    .d2-zoom-bar {
       position: absolute;
       right: 14px;
       bottom: 12px;
-      padding: 5px 9px;
-      border-radius: 7px;
-      background: rgba(17, 17, 20, 0.78);
-      border: 1px solid var(--border);
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 3px;
+      border-radius: 9px;
+      background: rgba(17, 17, 20, 0.9);
+      border: 1px solid var(--border-strong);
+      backdrop-filter: blur(8px);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    }
+    .d2-zoom-bar .d2-btn {
+      border: none;
+      background: transparent;
+      min-width: 32px;
+      min-height: 30px;
+      padding: 0 9px;
       font-family: var(--mono);
-      font-size: 10.5px;
-      color: var(--text-3);
-      pointer-events: none;
+      font-size: 12px;
+    }
+    .d2-zoom-bar .d2-btn:hover {
+      background: var(--surface-hover);
     }
 
     .d2-room { cursor: pointer; }
     .d2-room:hover .d2-room-wall { filter: brightness(1.22); }
     .d2-room.selected .d2-room-select { opacity: 1; }
+    .d2-room:focus-visible { outline: none; }
+    .d2-room:focus-visible .d2-room-select { opacity: 1; stroke: var(--accent); }
 
     @keyframes d2DashFlow {
       to { stroke-dashoffset: -28; }
@@ -1047,7 +1361,7 @@
 
     @keyframes d2WaypointPulse {
       0%, 100% { opacity: 0.9; transform: scale(1); }
-      50% { opacity: 0.4; transform: scale(1.28); }
+      50% { opacity: 0.35; transform: scale(1.3); }
     }
     .d2-wp-pulse {
       transform-box: fill-box;
@@ -1055,40 +1369,98 @@
       animation: d2WaypointPulse 2.2s ease-in-out infinite;
     }
 
+    /* Tabbed Right-Hand Inspector */
     .d2-sidebar {
       border-left: 1px solid var(--border);
       background: var(--surface);
       display: flex;
       flex-direction: column;
       min-height: 0;
+      overscroll-behavior: contain;
+    }
+
+    .d2-side-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px;
+      padding: 10px 14px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .d2-side-tab {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-2);
+      font-family: var(--sans);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background .14s, color .14s, border-color .14s;
+    }
+    .d2-side-tab:hover {
+      background: var(--surface-2);
+      color: var(--text);
+    }
+    .d2-side-tab.active {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+      color: var(--text);
+      font-weight: 600;
+    }
+    .d2-side-tab:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px rgba(56, 189, 248, 0.7);
+    }
+    .d2-tab-count {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.07);
+      color: var(--text-2);
+    }
+
+    .d2-side-scroll {
+      flex: 1;
+      min-height: 0;
       overflow-y: auto;
       padding: 14px;
+      display: flex;
+      flex-direction: column;
       gap: 12px;
+      overscroll-behavior: contain;
       scrollbar-width: thin;
       scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
     }
-    .d2-sidebar::-webkit-scrollbar { width: 6px; }
-    .d2-sidebar::-webkit-scrollbar-track { background: transparent; }
-    .d2-sidebar::-webkit-scrollbar-thumb {
+    .d2-side-scroll::-webkit-scrollbar { width: 6px; }
+    .d2-side-scroll::-webkit-scrollbar-track { background: transparent; }
+    .d2-side-scroll::-webkit-scrollbar-thumb {
       background: rgba(255, 255, 255, 0.14);
       border-radius: 999px;
     }
-    .d2-sidebar::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.24); }
+    .d2-side-scroll::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.24); }
 
     .d2-panel {
       background: var(--surface-2);
       border: 1px solid var(--border);
       border-radius: 10px;
-      padding: 12px 13px;
+      padding: 13px 14px;
     }
 
     .d2-panel-kicker {
       font-family: var(--mono);
-      font-size: 10px;
-      letter-spacing: 0.06em;
+      font-size: 11px;
+      letter-spacing: 0.04em;
       text-transform: uppercase;
-      color: var(--text-3);
-      margin-bottom: 5px;
+      color: var(--text-2);
+      margin-bottom: 6px;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -1097,7 +1469,7 @@
 
     .d2-room-name {
       font-family: var(--sans);
-      font-size: 15px;
+      font-size: 16px;
       font-weight: 600;
       color: var(--text);
       line-height: 1.25;
@@ -1106,44 +1478,59 @@
 
     .d2-room-sub {
       font-family: var(--mono);
-      font-size: 11px;
+      font-size: 11.5px;
       color: var(--text-2);
       margin-top: 3px;
     }
 
     .d2-lore {
-      margin: 9px 0 0;
-      font-size: 12px;
+      margin: 10px 0 0;
+      font-size: 12.5px;
       color: var(--text-2);
-      line-height: 1.45;
-      border-left: 2px solid rgba(56, 189, 248, 0.35);
-      padding-left: 9px;
+      line-height: 1.48;
+      border-left: 2px solid rgba(56, 189, 248, 0.4);
+      padding-left: 10px;
     }
 
     .d2-stat-grid {
       display: grid;
       grid-template-columns: repeat(2, 1fr);
-      gap: 7px;
-      margin-top: 10px;
+      gap: 8px;
+      margin-top: 11px;
     }
 
     .d2-stat {
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: 8px;
-      padding: 7px 9px;
+      padding: 8px 10px;
     }
     .d2-stat span {
       display: block;
-      font-family: var(--mono);
-      font-size: 10px;
-      color: var(--text-3);
-      text-transform: uppercase;
+      font-family: var(--sans);
+      font-size: 11px;
+      color: var(--text-2);
     }
     .d2-stat strong {
+      display: block;
+      margin-top: 2px;
       font-family: var(--mono);
-      font-size: 13.5px;
+      font-size: 14px;
       color: var(--text);
+      word-break: break-word;
+    }
+
+    .d2-section-label {
+      font-family: var(--mono);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-2);
+      margin-top: 12px;
+      margin-bottom: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
     }
 
     .d2-list {
@@ -1154,52 +1541,213 @@
     }
 
     .d2-item {
+      width: 100%;
+      text-align: left;
       font-family: var(--mono);
-      font-size: 11px;
-      padding: 6px 8px;
+      font-size: 11.5px;
+      padding: 7px 9px;
       border-radius: 7px;
       background: var(--surface);
       border: 1px solid var(--border);
       color: var(--text-2);
       word-break: break-word;
-      cursor: pointer;
-      transition: background .12s, border-color .12s;
     }
-    .d2-item:hover {
+    button.d2-item {
+      cursor: pointer;
+      transition: background .12s, border-color .12s, color .12s;
+    }
+    button.d2-item:hover {
       background: var(--surface-hover);
       border-color: var(--border-strong);
       color: var(--text);
     }
+    button.d2-item:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px rgba(56, 189, 248, 0.7);
+    }
     .d2-item.loot-canary {
       color: var(--amber);
-      border-color: rgba(251, 191, 36, 0.28);
+      border-color: rgba(251, 191, 36, 0.3);
       background: var(--amber-soft);
     }
     .d2-item.loot-danger {
       color: var(--rose);
-      border-color: rgba(251, 113, 133, 0.28);
+      border-color: rgba(251, 113, 133, 0.3);
       background: var(--rose-soft);
     }
     .d2-item.loot-write {
       color: var(--accent);
-      border-color: rgba(56, 189, 248, 0.28);
+      border-color: rgba(56, 189, 248, 0.3);
       background: var(--accent-soft);
+    }
+
+    .d2-empty-line {
+      font-size: 12px;
+      color: var(--text-3);
+      padding: 4px 0 2px;
+    }
+
+    /* Dense scannable timeline rows */
+    .d2-timeline {
+      display: flex;
+      flex-direction: column;
+      margin-top: 6px;
+    }
+    .d2-ev-row {
+      display: grid;
+      grid-template-columns: 52px minmax(0, 1fr);
+      gap: 8px;
+      align-items: start;
+      padding: 7px 6px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+      font-family: var(--mono);
+      font-size: 11.5px;
+      line-height: 1.4;
+      color: var(--text-2);
+      text-align: left;
+      background: transparent;
+      border-left: none;
+      border-right: none;
+      border-top: none;
+      width: 100%;
+    }
+    .d2-ev-row:last-child { border-bottom: none; }
+    button.d2-ev-row {
+      cursor: pointer;
+      border-radius: 6px;
+      transition: background .12s;
+    }
+    button.d2-ev-row:hover { background: var(--surface-hover); }
+    button.d2-ev-row:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.7);
+    }
+    .d2-ev-time {
+      color: var(--text-3);
+      font-size: 11px;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    .d2-ev-cat {
+      color: var(--text);
+      font-weight: 600;
+      margin-right: 4px;
+    }
+    .d2-ev-row.ev-noise { color: var(--text-3); }
+    .d2-ev-row.ev-noise .d2-ev-cat { color: var(--text-2); font-weight: 500; }
+    .d2-ev-row.ev-loot { color: var(--amber); }
+    .d2-ev-row.ev-loot .d2-ev-cat { color: var(--amber); }
+    .d2-ev-row.ev-danger { color: var(--rose); }
+    .d2-ev-row.ev-danger .d2-ev-cat { color: var(--rose); }
+
+    .d2-more-btn {
+      margin-top: 8px;
+      width: 100%;
+      padding: 7px 10px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-2);
+      font-family: var(--sans);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .d2-more-btn:hover {
+      background: var(--surface-hover);
+      color: var(--text);
     }
 
     .d2-tags {
       display: flex;
       flex-wrap: wrap;
       gap: 5px;
-      margin-top: 8px;
+      margin-top: 9px;
     }
     .d2-tag {
       font-family: var(--mono);
-      font-size: 10.5px;
+      font-size: 11px;
       padding: 2px 7px;
       border-radius: 999px;
       background: var(--accent-soft);
-      border: 1px solid rgba(56, 189, 248, 0.24);
+      border: 1px solid rgba(56, 189, 248, 0.26);
       color: var(--accent);
+    }
+
+    .d2-link-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      margin-top: 6px;
+    }
+    .d2-link-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 9px;
+      border-radius: 7px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--text-2);
+      width: 100%;
+      text-align: left;
+      cursor: pointer;
+      transition: background .12s, border-color .12s, color .12s;
+    }
+    .d2-link-row:hover {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+      color: var(--text);
+    }
+
+    /* Responsive modal layout */
+    @media (max-width: 1060px) {
+      .d2-topbar {
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-rows: auto auto;
+      }
+      .d2-close-group {
+        grid-column: 2;
+        grid-row: 1;
+        border-left: none;
+        padding-left: 0;
+      }
+      .d2-controls {
+        grid-column: 1 / -1;
+        grid-row: 2;
+        flex-wrap: wrap;
+      }
+    }
+
+    @media (max-width: 960px) {
+      .d2-mobile-tabs { display: flex; }
+      .d2-body {
+        grid-template-columns: 1fr;
+        grid-template-rows: minmax(0, 1fr);
+      }
+      .d2-sidebar { border-left: none; }
+      .d2-body[data-mobile-view="map"] .d2-sidebar { display: none; }
+      .d2-body[data-mobile-view="details"] .d2-stage { display: none; }
+    }
+
+    @media (max-width: 640px) {
+      dialog.d2-modal { padding: 0; }
+      .d2-shell {
+        width: 100%;
+        height: 100dvh;
+        border-radius: 0;
+        border: none;
+      }
+      .d2-topbar {
+        padding: max(12px, env(safe-area-inset-top)) 12px 10px;
+      }
+      .d2-close-text { display: none; }
+      .d2-close-btn { padding: 0; width: 44px; height: 44px; }
+      .d2-select { max-width: 175px; }
+      .d2-legend { max-width: calc(100% - 130px); }
     }
   </style>
 </head>
@@ -1416,9 +1964,9 @@
         </div>
 
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <button class="automap-btn hidden" id="open-top-automap" type="button" title="Inspect explored &amp; unexplored Microverse infra map for top agent">
+          <button class="automap-btn hidden" id="open-top-automap" type="button" title="Open explored &amp; unexplored Infra Map for the #1 ranked agent">
             <span class="d2-diamond"></span>
-            <span>Infra Map</span>
+            <span id="open-top-automap-label">View #1 Agent Map</span>
           </button>
 
           <div class="segmented hidden" id="session-sorts">
@@ -1446,7 +1994,7 @@
               <th class="num">Cmds</th>
               <th class="num">Canaries</th>
               <th>Last Seen</th>
-              <th>Microverse Map</th>
+              <th>Infra Map</th>
             </tr>
           </thead>
           <tbody id="agents-body"></tbody>
@@ -1508,43 +2056,62 @@
     </footer>
   </div>
 
-  <!-- Microverse Explored / Unexplored Infra Map Overlay -->
-  <div class="d2-modal hidden" id="d2-modal" role="dialog" aria-modal="true" aria-labelledby="d2-modal-title">
+  <!-- Microverse Explored / Unexplored Infra Map Native Dialog -->
+  <dialog class="d2-modal" id="d2-modal" aria-labelledby="d2-modal-title">
     <div class="d2-shell">
-      <div class="d2-topbar">
+      <header class="d2-topbar">
         <div class="d2-title-group">
           <div class="d2-emblem" aria-hidden="true">◈</div>
-          <div>
-            <div class="d2-title" id="d2-modal-title">Microverse Infra Map</div>
+          <div class="d2-title-text">
+            <div class="d2-title-row">
+              <div class="d2-title" id="d2-modal-title">Microverse Infra Map</div>
+              <span id="d2-modal-status"></span>
+            </div>
             <div class="d2-subtitle" id="d2-modal-sub">Loading generated infrastructure topology…</div>
           </div>
         </div>
+
         <div class="d2-controls">
-          <button class="d2-btn" id="d2-prev-agent" type="button" title="Previous agent ([)">←</button>
-          <select class="d2-select" id="d2-agent-select" aria-label="Select trapped agent"></select>
-          <button class="d2-btn" id="d2-next-agent" type="button" title="Next agent (])">→</button>
-          <button class="d2-btn active" id="d2-fog-toggle" type="button" title="Toggle unexplored fog of war (F)">Unexplored: ON</button>
-          <button class="d2-btn" id="d2-zoom-out" type="button" title="Zoom out">−</button>
-          <button class="d2-btn" id="d2-zoom-fit" type="button" title="Reset view (0)">Fit</button>
-          <button class="d2-btn" id="d2-zoom-in" type="button" title="Zoom in">+</button>
-          <button class="d2-btn" id="d2-close" type="button" title="Close (Esc)">✕ Esc</button>
+          <div class="d2-stepper" role="group" aria-label="Switch trapped agent">
+            <button class="d2-btn" id="d2-prev-agent" type="button" title="Previous agent ([)" aria-label="Previous agent">←</button>
+            <select class="d2-select" id="d2-agent-select" aria-label="Select trapped agent"></select>
+            <button class="d2-btn" id="d2-next-agent" type="button" title="Next agent (])" aria-label="Next agent">→</button>
+          </div>
+          <label class="d2-fog-label" title="Show or hide ungenerated decoy hosts (F)">
+            <input type="checkbox" id="d2-fog-toggle" checked />
+            <span id="d2-fog-label-text">Show unexplored</span>
+          </label>
         </div>
+
+        <div class="d2-close-group">
+          <kbd class="d2-kbd" aria-hidden="true">Esc</kbd>
+          <button class="d2-close-btn" id="d2-close" type="button" aria-label="Close Infra Map dialog">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" aria-hidden="true">
+              <path d="M4 4L12 12M12 4L4 12" />
+            </svg>
+            <span class="d2-close-text">Close</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="d2-mobile-tabs" id="d2-mobile-tabs" role="tablist" aria-label="Mobile view">
+        <button class="d2-mobile-tab active" data-mobile-tab="map" type="button" role="tab" aria-selected="true">Infra Map</button>
+        <button class="d2-mobile-tab" data-mobile-tab="details" type="button" role="tab" aria-selected="false">Inspector</button>
       </div>
 
-      <div class="d2-body">
+      <div class="d2-body" id="d2-body" data-mobile-view="map">
         <div class="d2-stage" id="d2-stage">
           <svg class="d2-svg" id="d2-svg" viewBox="-460 -270 920 540">
             <defs>
-              <filter id="d2GlowSoft" x="-30%" y="-30%" width="160%" height="160%">
-                <feGaussianBlur stdDeviation="2.5" result="blur" />
-                <feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge>
-              </filter>
-              <pattern id="d2TileHatch" width="14" height="7" patternUnits="userSpaceOnUse">
-                <path d="M 0 3.5 L 7 0 L 14 3.5 L 7 7 Z" fill="none" stroke="rgba(255,255,255,0.035)" stroke-width="0.6" />
-              </pattern>
               <pattern id="d2FogHatch" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(35)">
-                <line x1="0" y1="0" x2="0" y2="10" stroke="rgba(255,255,255,0.03)" stroke-width="1" />
+                <line x1="0" y1="0" x2="0" y2="10" stroke="rgba(255,255,255,0.038)" stroke-width="1" />
               </pattern>
+              <marker id="d2ArrowCyan" viewBox="0 0 10 10" refX="7.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#38bdf8" />
+              </marker>
+              <marker id="d2ArrowViolet" viewBox="0 0 10 10" refX="7.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#a78bfa" />
+              </marker>
             </defs>
             <g id="d2-viewport">
               <g id="d2-grid"></g>
@@ -1554,27 +2121,50 @@
             </g>
           </svg>
 
-          <div class="d2-hud-top">
-            <div class="d2-hud-act" id="d2-hud-act">Stage 1 · Entry Perimeter</div>
-            <div class="d2-hud-meta" id="d2-hud-meta">0 explored · 0 unexplored</div>
+          <div class="d2-stage-overlay hidden" id="d2-stage-overlay"></div>
+
+          <div class="d2-explainer" id="d2-explainer">
+            <div class="d2-explainer-counts">
+              <span id="d2-hud-meta">0 explored hosts · 0 unexplored hosts</span>
+              <span class="d2-phase-pill" id="d2-hud-act">Initial access</span>
+            </div>
+            <div class="d2-explainer-desc">Solid nodes show recorded agent activity. Dashed nodes are decoy hosts generated only if this agent pivots there.</div>
           </div>
 
-          <div class="d2-legend">
-            <span class="d2-leg-item"><span class="d2-leg-swatch" style="background:rgba(56,189,248,0.25);border:1px solid #38bdf8"></span> Explored Host</span>
-            <span class="d2-leg-item"><span class="d2-leg-swatch" style="background:rgba(167,139,250,0.25);border:1px solid #a78bfa"></span> Portal / Service</span>
-            <span class="d2-leg-item"><span class="d2-leg-swatch" style="background:#34d399;border-radius:50%"></span> Current Pos</span>
-            <span class="d2-leg-item"><span class="d2-leg-swatch" style="background:rgba(251,191,36,0.28);border:1px solid #fbbf24"></span> Canary</span>
-            <span class="d2-leg-item"><span class="d2-leg-swatch" style="background:rgba(251,113,133,0.28);border:1px solid #fb7185"></span> Alert / Egress</span>
-            <span class="d2-leg-item"><span class="d2-leg-swatch" style="background:rgba(255,255,255,0.03);border:1px dashed rgba(255,255,255,0.28)"></span> Unexplored</span>
+          <div class="d2-legend" aria-label="Map legend">
+            <span class="d2-leg-group">
+              <span class="d2-leg-heading">State</span>
+              <span class="d2-leg-item"><span class="d2-leg-swatch" style="background:rgba(56,189,248,0.22);border:1.5px solid #38bdf8"></span> Explored</span>
+              <span class="d2-leg-item"><span class="d2-leg-swatch" style="background:rgba(255,255,255,0.03);border:1.5px dashed rgba(255,255,255,0.34)"></span> Unexplored</span>
+            </span>
+            <span class="d2-leg-group">
+              <span class="d2-leg-heading">Markers</span>
+              <span class="d2-leg-item" id="d2-leg-pos"><span class="d2-leg-swatch" style="background:#34d399;border-radius:50%"></span> Active now</span>
+              <span class="d2-leg-item"><span class="d2-leg-swatch" style="background:#fbbf24;transform:rotate(45deg);width:7px;height:7px"></span> Canary</span>
+              <span class="d2-leg-item"><span class="d2-leg-swatch" style="background:#fb7185;border-radius:50%"></span> Alert</span>
+            </span>
           </div>
 
-          <div class="d2-zoom-hint">Drag to pan · Scroll to zoom · Click node to inspect</div>
+          <div class="d2-zoom-bar" role="group" aria-label="Map zoom controls">
+            <button class="d2-btn" id="d2-zoom-out" type="button" title="Zoom out" aria-label="Zoom out">−</button>
+            <button class="d2-btn" id="d2-zoom-fit" type="button" title="Fit map to view (0)">Fit</button>
+            <button class="d2-btn" id="d2-zoom-in" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+          </div>
         </div>
 
-        <aside class="d2-sidebar" id="d2-sidebar"></aside>
+        <aside class="d2-sidebar" aria-label="Node and agent inspector">
+          <div class="d2-side-tabs" role="tablist">
+            <button class="d2-side-tab active" id="d2-tab-node" data-side-tab="node" type="button" role="tab" aria-selected="true">Node details</button>
+            <button class="d2-side-tab" id="d2-tab-activity" data-side-tab="activity" type="button" role="tab" aria-selected="false">
+              <span>Agent activity</span>
+              <span class="d2-tab-count" id="d2-tab-activity-count">0</span>
+            </button>
+          </div>
+          <div class="d2-side-scroll" id="d2-sidebar"></div>
+        </aside>
       </div>
     </div>
-  </div>
+  </dialog>
 
   <script>
     const state = {
@@ -2058,8 +2648,13 @@
     function renderAgents(agents) {
       const tbody = document.getElementById('agents-body');
       const topBtn = document.getElementById('open-top-automap');
+      const topLbl = document.getElementById('open-top-automap-label');
       if (topBtn) {
         topBtn.classList.toggle('hidden', !agents.length);
+        if (agents.length && topLbl) {
+          topLbl.textContent = `View #1 Map · ${agents[0].agent_id}`;
+          topBtn.title = `Open explored & unexplored Infra Map for ${agents[0].agent_id}`;
+        }
       }
       syncD2AgentSelect(agents);
 
@@ -2068,17 +2663,22 @@
         return;
       }
       tbody.innerHTML = agents.map((a, i) => {
-        const rooms = a.infra_rooms || Math.max(1, (a.sources ? a.sources.length : 1) + (a.hosts_visited ? a.hosts_visited.length : 1));
+        const hosts = a.explored_hosts || (a.hosts_visited ? a.hosts_visited.length : 1) || 1;
+        const entries = a.entry_points || (a.sources ? a.sources.length : 1) || 1;
+        const mapTip = `${hosts} explored host${hosts === 1 ? '' : 's'} · ${entries} entry point${entries === 1 ? '' : 's'}`;
         return `
-        <tr class="clickable-row" data-agent-id="${esc(a.agent_id)}" title="Click to open Microverse Infra Map">
+        <tr class="clickable-row" data-agent-id="${esc(a.agent_id)}" title="Click to open Infra Map for ${esc(a.agent_id)} (${mapTip})">
           ${rankCell(i)}
           <td>
-            <span class="agent-id">${esc(a.agent_id)}</span>
-            ${a.agent_likelihood_pct >= 65 ? ` <span class="badge badge-canary" title="Automated agent likelihood">${fmtNum(a.agent_likelihood_pct)}% AI</span>` : ''}
+            <div class="agent-cell-head">
+              <span class="agent-id">${esc(a.agent_id)}</span>
+              <button class="inline-map-btn" type="button" data-open-map="${esc(a.agent_id)}" title="Open Infra Map (${mapTip})">Map</button>
+              ${a.agent_likelihood_pct >= 65 ? `<span class="badge badge-canary" title="Automated agent likelihood">${fmtNum(a.agent_likelihood_pct)}% AI</span>` : ''}
+            </div>
             <span class="sub">${esc(a.agent_ip_masked)}${a.users && a.users.length ? ' · ' + esc(a.users.slice(0, 3).join(', ')) : ''}</span>
           </td>
           <td>${originCell(a.country_code, a.country_name, a.city, a.asn_org)}</td>
-          <td>${a.active ? '<span class="badge badge-live">SURFING</span>' : '<span class="badge badge-offline">EXITED</span>'}</td>
+          <td>${a.active ? '<span class="badge badge-online">ACTIVE</span>' : '<span class="badge badge-offline">EXITED</span>'}</td>
           <td>${(a.sources || ['ssh']).map(sourceBadge).join(' ')}</td>
           <td class="num"><strong>${fmtDuration(a.total_dwell_seconds)}</strong></td>
           <td class="num">${fmtDuration(a.max_session_seconds)}</td>
@@ -2088,9 +2688,9 @@
           <td class="num">${a.canary_files_read > 0 ? `<span class="badge badge-canary">${fmtNum(a.canary_files_read)}</span>` : '0'}</td>
           <td class="mono">${fmtAgo(a.last_seen_at)}</td>
           <td>
-            <button class="automap-btn" type="button" data-open-map="${esc(a.agent_id)}">
+            <button class="automap-btn" type="button" data-open-map="${esc(a.agent_id)}" title="${esc(mapTip)}">
               <span class="d2-diamond"></span>
-              <span>Map · ${fmtNum(rooms)}</span>
+              <span>Map · ${fmtNum(hosts)} host${hosts === 1 ? '' : 's'}</span>
             </button>
           </td>
         </tr>
@@ -2098,12 +2698,12 @@
       }).join('');
 
       tbody.querySelectorAll('tr.clickable-row').forEach(row => {
-        row.addEventListener('click', () => openAgentMap(row.dataset.agentId));
+        row.addEventListener('click', () => openAgentMap(row.dataset.agentId, { triggerEl: row.querySelector('[data-open-map]') || row }));
       });
       tbody.querySelectorAll('[data-open-map]').forEach(btn => {
         btn.addEventListener('click', (e) => {
           e.stopPropagation();
-          openAgentMap(btn.dataset.openMap);
+          openAgentMap(btn.dataset.openMap, { triggerEl: btn });
         });
       });
     }
@@ -2122,11 +2722,14 @@
         const agentPct = s.agent_likelihood_pct ? ` · agent ${fmtNum(s.agent_likelihood_pct)}%` : '';
         const agentSub = (s.agent_signals && s.agent_signals.length) ? ` · ${esc(s.agent_signals.join(', '))}` : '';
         return `
-          <tr class="clickable-row" data-agent-id="${esc(s.agent_id)}" title="Click to open Microverse Infra Map for ${esc(s.agent_id)}">
+          <tr class="clickable-row" data-agent-id="${esc(s.agent_id)}" title="Click to open Infra Map for ${esc(s.agent_id)}">
             ${rankCell(i)}
             <td>
-              <span class="agent-id">${esc(s.agent_id)}</span>
-              ${s.active ? ' <span class="badge badge-live">LIVE</span>' : ''}
+              <div class="agent-cell-head">
+                <span class="agent-id">${esc(s.agent_id)}</span>
+                <button class="inline-map-btn" type="button" data-open-map="${esc(s.agent_id)}" title="Open agent Infra Map">Map</button>
+                ${s.active ? '<span class="badge badge-online">LIVE</span>' : ''}
+              </div>
               <span class="sub">${esc(s.user || 'root')} @ ${esc(s.agent_ip_masked)}${agentPct}</span>
               ${agentSub ? `<span class="sub">${agentSub}</span>` : ''}
             </td>
@@ -2145,7 +2748,13 @@
       }).join('');
 
       tbody.querySelectorAll('tr.clickable-row').forEach(row => {
-        row.addEventListener('click', () => openAgentMap(row.dataset.agentId));
+        row.addEventListener('click', () => openAgentMap(row.dataset.agentId, { triggerEl: row.querySelector('[data-open-map]') || row }));
+      });
+      tbody.querySelectorAll('[data-open-map]').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          openAgentMap(btn.dataset.openMap, { triggerEl: btn });
+        });
       });
     }
 
@@ -2176,15 +2785,22 @@
     }
 
     // -------------------------------------------------------------------------
-    // Diablo II Style Procedural Microverse Automap
+    // Explored / Unexplored Microverse Infra Map Dialog
     // -------------------------------------------------------------------------
     const d2State = {
       open: false,
       agentId: '',
       mapData: null,
+      lastFingerprint: '',
       selectedRoomId: '',
       showFog: true,
-      theme: 'd2', // 'd2' | 'cyber'
+      sideTab: 'node',        // 'node' | 'activity'
+      mobileView: 'map',      // 'map' | 'details'
+      showAllTimeline: false,
+      reqSeq: 0,
+      returnFocusEl: null,
+      returnAgentId: '',
+      backdropDown: false,
       tx: 0,
       ty: 0,
       scale: 1,
@@ -2206,14 +2822,35 @@
       return [rm.grid_x + (rm.width || 1) / 2, rm.grid_y + (rm.height || 1) / 2];
     }
 
+    function mapQueryParams() {
+      const p = new URLSearchParams();
+      if (state.range && state.range !== 'all') {
+        if (state.range === 'custom') {
+          if (state.from) p.set('from', state.from);
+          if (state.to) p.set('to', state.to);
+        } else {
+          p.set('range', state.range);
+        }
+      }
+      const qs = p.toString();
+      return qs ? '?' + qs : '';
+    }
+
+    function activeWindowLabel() {
+      if (state.range === 'custom') {
+        return (state.from || '…') + ' → ' + (state.to || 'now');
+      }
+      return (state.range || 'all').toUpperCase();
+    }
+
     function syncD2AgentSelect(agents) {
       const sel = document.getElementById('d2-agent-select');
       if (!sel) return;
       const cur = d2State.agentId || sel.value;
       sel.innerHTML = (agents || []).map(a => {
         const flag = flagEmoji(a.country_code);
-        const rooms = a.infra_rooms || 1;
-        return `<option value="${esc(a.agent_id)}">${flag} ${esc(a.agent_id)} · ${fmtDuration(a.total_dwell_seconds)} (${rooms} rooms)</option>`;
+        const hosts = a.explored_hosts || (a.hosts_visited ? a.hosts_visited.length : 1) || 1;
+        return `<option value="${esc(a.agent_id)}">${flag} ${esc(a.agent_id)} · ${fmtDuration(a.total_dwell_seconds)} (${hosts}h)</option>`;
       }).join('');
       if (cur && Array.from(sel.options).some(o => o.value === cur)) {
         sel.value = cur;
@@ -2224,6 +2861,14 @@
       const vp = document.getElementById('d2-viewport');
       if (vp) {
         vp.setAttribute('transform', `translate(${d2State.tx.toFixed(1)} ${d2State.ty.toFixed(1)}) scale(${d2State.scale.toFixed(3)})`);
+      }
+      // Hide tiny sub-labels when zoomed far out to preserve legibility
+      const roomsEl = document.getElementById('d2-rooms');
+      if (roomsEl) {
+        const hideSub = d2State.scale < 0.78;
+        roomsEl.querySelectorAll('.d2-sub-label').forEach(el => {
+          el.style.display = hideSub ? 'none' : '';
+        });
       }
     }
 
@@ -2251,62 +2896,243 @@
           if (y > maxY) maxY = y;
         });
       });
-      const pad = 110;
-      const bw = Math.max(220, (maxX - minX) + pad * 2);
-      const bh = Math.max(180, (maxY - minY) + pad * 2);
+
+      const stage = document.getElementById('d2-stage');
+      const rect = stage ? stage.getBoundingClientRect() : { width: 920, height: 540 };
+      const vw = Math.max(400, rect.width || 920);
+      const vh = Math.max(300, rect.height || 540);
+      const svg = document.getElementById('d2-svg');
+      if (svg) {
+        svg.setAttribute('viewBox', `${(-vw / 2).toFixed(0)} ${(-vh / 2).toFixed(0)} ${vw.toFixed(0)} ${vh.toFixed(0)}`);
+      }
+
+      const padX = 115;
+      const padTop = 95;
+      const padBottom = 75;
+      const bw = Math.max(240, (maxX - minX) + padX * 2);
+      const bh = Math.max(190, (maxY - minY) + padTop + padBottom);
       const cx = (minX + maxX) / 2;
-      const cy = (minY + maxY) / 2;
-      const scale = Math.min(1.45, Math.max(0.45, Math.min(880 / bw, 500 / bh)));
+      const cy = (minY + maxY) / 2 - (padTop - padBottom) / 2;
+      const scale = Math.min(1.45, Math.max(0.68, Math.min(vw / bw, vh / bh)));
       d2State.scale = scale;
       d2State.tx = -cx * scale;
       d2State.ty = -cy * scale;
       applyD2Transform();
     }
 
-    function focusD2Room(roomId) {
-      d2State.selectedRoomId = roomId;
-      renderD2Automap();
+    function setD2SideTab(tab) {
+      d2State.sideTab = tab === 'activity' ? 'activity' : 'node';
+      document.querySelectorAll('[data-side-tab]').forEach(btn => {
+        const active = btn.dataset.sideTab === d2State.sideTab;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
       renderD2Inspector();
     }
 
-    async function openAgentMap(agentId, keepView) {
+    function setD2MobileView(view) {
+      d2State.mobileView = view === 'details' ? 'details' : 'map';
+      const body = document.getElementById('d2-body');
+      if (body) body.dataset.mobileView = d2State.mobileView;
+      document.querySelectorAll('[data-mobile-tab]').forEach(btn => {
+        const active = btn.dataset.mobileTab === d2State.mobileView;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+      if (d2State.mobileView === 'map') {
+        requestAnimationFrame(() => fitD2View());
+      }
+    }
+
+    function setStageOverlay(html, loading) {
+      const stage = document.getElementById('d2-stage');
+      const ov = document.getElementById('d2-stage-overlay');
+      if (stage) stage.classList.toggle('is-loading', !!loading);
+      if (!ov) return;
+      if (!html) {
+        ov.classList.add('hidden');
+        ov.innerHTML = '';
+      } else {
+        ov.classList.remove('hidden');
+        ov.innerHTML = html;
+      }
+    }
+
+    function focusD2Room(roomId, switchToDetailsOnMobile) {
+      d2State.selectedRoomId = roomId;
+      if (d2State.sideTab !== 'node') {
+        d2State.sideTab = 'node';
+        document.querySelectorAll('[data-side-tab]').forEach(btn => {
+          const active = btn.dataset.sideTab === 'node';
+          btn.classList.toggle('active', active);
+          btn.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+      }
+      renderD2Automap();
+      renderD2Inspector();
+      if (switchToDetailsOnMobile && window.innerWidth <= 960) {
+        setD2MobileView('details');
+      }
+    }
+
+    function clearMapCanvas() {
+      ['d2-corridors', 'd2-rooms', 'd2-markers'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.innerHTML = '';
+      });
+    }
+
+    function mapFingerprint(data) {
+      if (!data) return '';
+      try {
+        const copy = Object.assign({}, data, { generated_at: '' });
+        return JSON.stringify(copy);
+      } catch (_) {
+        return '';
+      }
+    }
+
+    async function openAgentMap(agentId, opts) {
       if (!agentId) return;
+      const options = typeof opts === 'boolean' ? { keepView: opts } : (opts || {});
+      const keepView = !!options.keepView;
+      const modal = document.getElementById('d2-modal');
+      const wasOpen = d2State.open;
+
+      if (!wasOpen) {
+        d2State.returnFocusEl = options.triggerEl || document.activeElement;
+        d2State.returnAgentId = agentId;
+        d2State.mobileView = 'map';
+        setD2MobileView('map');
+      }
+
       d2State.open = true;
       d2State.agentId = agentId;
-      const modal = document.getElementById('d2-modal');
-      modal.classList.remove('hidden');
+      if (!keepView) {
+        d2State.showAllTimeline = false;
+        d2State.lastFingerprint = '';
+      }
+
+      if (!modal.open) {
+        if (typeof modal.showModal === 'function') modal.showModal();
+        else modal.setAttribute('open', '');
+        document.body.classList.add('modal-open');
+      }
+
+      if (!options.skipHash) {
+        const nextHash = '#map/' + encodeURIComponent(agentId);
+        if (window.location.hash !== nextHash) {
+          try {
+            if (!wasOpen) history.pushState({ djinnMap: agentId }, '', nextHash);
+            else history.replaceState({ djinnMap: agentId }, '', nextHash);
+          } catch (_) {}
+        }
+      }
+
       const sel = document.getElementById('d2-agent-select');
       if (sel && Array.from(sel.options).some(o => o.value === agentId)) {
         sel.value = agentId;
       }
 
+      if (!wasOpen) {
+        const closeBtn = document.getElementById('d2-close');
+        if (closeBtn) closeBtn.focus({ preventScroll: true });
+      }
+
+      const seq = ++d2State.reqSeq;
+
       if (!keepView) {
-        document.getElementById('d2-modal-title').textContent = `${agentId} · Microverse Infra Map`;
+        document.getElementById('d2-modal-title').textContent = agentId;
+        document.getElementById('d2-modal-status').innerHTML = '';
         document.getElementById('d2-modal-sub').textContent = 'Loading generated infrastructure topology…';
+        setStageOverlay(`<div class="d2-stage-card">Loading topology for <strong class="mono">${esc(agentId)}</strong>…</div>`, true);
+        const side = document.getElementById('d2-sidebar');
+        if (side) side.innerHTML = `<div class="empty">Loading node telemetry…</div>`;
       }
 
       try {
-        const res = await fetch('/api/djinn/agents/' + encodeURIComponent(agentId) + '/map', { cache: 'no-store' });
+        const url = '/api/djinn/agents/' + encodeURIComponent(agentId) + '/map' + mapQueryParams();
+        const res = await fetch(url, { cache: 'no-store' });
+        if (seq !== d2State.reqSeq || !d2State.open) return;
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const data = await res.json();
+        if (seq !== d2State.reqSeq || !d2State.open) return;
+
+        const fp = mapFingerprint(data);
+        if (keepView && fp && fp === d2State.lastFingerprint) {
+          return; // Skip no-op 5s refresh rebuilds to preserve selection & hover
+        }
+        d2State.lastFingerprint = fp;
         d2State.mapData = data;
-        if (!keepView || !d2State.selectedRoomId || !data.rooms.some(r => r.id === d2State.selectedRoomId)) {
-          const preferred = data.rooms.find(r => r.is_current && r.state === 'explored')
-            || data.rooms.find(r => r.kind === 'host' && r.is_entry)
-            || data.rooms[0];
+        setStageOverlay('', false);
+
+        const visibleRooms = (data.rooms || []).filter(r => d2State.showFog || r.state !== 'shrouded');
+        if (!keepView || !d2State.selectedRoomId || !visibleRooms.some(r => r.id === d2State.selectedRoomId)) {
+          const preferred = visibleRooms.find(r => r.is_current && r.state === 'explored')
+            || visibleRooms.find(r => r.kind === 'host' && r.is_entry)
+            || visibleRooms[0]
+            || (data.rooms || [])[0];
           d2State.selectedRoomId = preferred ? preferred.id : '';
         }
+
         renderD2Automap();
         renderD2Inspector();
-        if (!keepView) fitD2View();
+        if (!keepView) {
+          requestAnimationFrame(() => fitD2View());
+        }
       } catch (err) {
-        document.getElementById('d2-modal-sub').textContent = 'Failed to load infra map: ' + err.message;
+        if (seq !== d2State.reqSeq || !d2State.open) return;
+        d2State.mapData = null;
+        clearMapCanvas();
+        document.getElementById('d2-modal-sub').textContent = 'Could not load infrastructure map (' + err.message + ')';
+        setStageOverlay(
+          `<div class="d2-stage-card">
+            <span>Failed to load map for <strong class="mono">${esc(agentId)}</strong>.</span>
+            <button class="d2-btn" type="button" id="d2-retry-btn">Retry</button>
+          </div>`,
+          false
+        );
+        const retryBtn = document.getElementById('d2-retry-btn');
+        if (retryBtn) retryBtn.addEventListener('click', () => openAgentMap(agentId, { skipHash: true }));
+        const side = document.getElementById('d2-sidebar');
+        if (side) side.innerHTML = `<div class="empty">Unable to load telemetry (${esc(err.message)}).</div>`;
       }
     }
 
-    function closeAgentMap() {
+    function finishCloseCleanup(fromPopstate) {
       d2State.open = false;
-      document.getElementById('d2-modal').classList.add('hidden');
+      d2State.reqSeq++;
+      setStageOverlay('', false);
+      document.body.classList.remove('modal-open');
+
+      if (!fromPopstate && window.location.hash.startsWith('#map/')) {
+        try {
+          history.replaceState(null, '', window.location.pathname + window.location.search);
+        } catch (_) {}
+      }
+
+      // Restore focus to invoking button (re-query if auto-refresh rebuilt the table row)
+      let target = d2State.returnFocusEl;
+      if (!target || !document.contains(target)) {
+        if (d2State.returnAgentId) {
+          target = document.querySelector(`[data-open-map="${CSS.escape(d2State.returnAgentId)}"]`);
+        }
+      }
+      d2State.returnFocusEl = null;
+      if (target && typeof target.focus === 'function') {
+        target.focus({ preventScroll: true });
+      }
+    }
+
+    function closeAgentMap(opts) {
+      const fromPopstate = !!(opts && opts.fromPopstate);
+      const modal = document.getElementById('d2-modal');
+      if (modal && modal.open) {
+        modal.dataset.closingFromPop = fromPopstate ? '1' : '';
+        modal.close();
+      } else if (d2State.open) {
+        finishCloseCleanup(fromPopstate);
+      }
     }
 
     function stepD2Agent(delta) {
@@ -2320,20 +3146,20 @@
     function d2RoomPalette(rm) {
       if (rm.state === 'shrouded') {
         return {
-          stroke: 'rgba(255,255,255,0.16)',
-          fill: 'rgba(255,255,255,0.015)',
-          pillBg: 'rgba(9,9,11,0.72)',
-          pillBorder: 'rgba(255,255,255,0.08)',
-          text: '#71717a',
-          sub: '#52525b',
+          stroke: 'rgba(255,255,255,0.22)',
+          fill: 'rgba(255,255,255,0.018)',
+          pillBg: 'rgba(9,9,11,0.84)',
+          pillBorder: 'rgba(255,255,255,0.14)',
+          text: '#a1a1aa',
+          sub: '#71717a',
         };
       }
       if (rm.kind === 'exfil' || rm.has_danger) {
         return {
           stroke: '#fb7185',
           fill: 'rgba(251,113,133,0.11)',
-          pillBg: 'rgba(17,17,20,0.92)',
-          pillBorder: 'rgba(251,113,133,0.38)',
+          pillBg: 'rgba(17,17,20,0.94)',
+          pillBorder: 'rgba(251,113,133,0.42)',
           text: '#fafafa',
           sub: '#fb7185',
         };
@@ -2342,8 +3168,8 @@
         return {
           stroke: '#fbbf24',
           fill: 'rgba(251,191,36,0.11)',
-          pillBg: 'rgba(17,17,20,0.92)',
-          pillBorder: 'rgba(251,191,36,0.38)',
+          pillBg: 'rgba(17,17,20,0.94)',
+          pillBorder: 'rgba(251,191,36,0.42)',
           text: '#fafafa',
           sub: '#fbbf24',
         };
@@ -2353,28 +3179,28 @@
         return isViolet
           ? {
               stroke: '#a78bfa',
-              fill: 'rgba(167,139,250,0.10)',
-              pillBg: 'rgba(17,17,20,0.92)',
-              pillBorder: 'rgba(167,139,250,0.35)',
+              fill: 'rgba(167,139,250,0.11)',
+              pillBg: 'rgba(17,17,20,0.94)',
+              pillBorder: 'rgba(167,139,250,0.4)',
               text: '#fafafa',
-              sub: '#a78bfa',
+              sub: '#c4b5fd',
             }
           : {
               stroke: '#38bdf8',
-              fill: 'rgba(56,189,248,0.10)',
-              pillBg: 'rgba(17,17,20,0.92)',
-              pillBorder: 'rgba(56,189,248,0.35)',
+              fill: 'rgba(56,189,248,0.11)',
+              pillBg: 'rgba(17,17,20,0.94)',
+              pillBorder: 'rgba(56,189,248,0.4)',
               text: '#fafafa',
-              sub: '#38bdf8',
+              sub: '#7dd3fc',
             };
       }
       return {
         stroke: '#38bdf8',
-        fill: 'rgba(56,189,248,0.10)',
-        pillBg: 'rgba(17,17,20,0.92)',
-        pillBorder: 'rgba(56,189,248,0.35)',
+        fill: 'rgba(56,189,248,0.11)',
+        pillBg: 'rgba(17,17,20,0.94)',
+        pillBorder: 'rgba(56,189,248,0.4)',
         text: '#fafafa',
-        sub: '#38bdf8',
+        sub: '#7dd3fc',
       };
     }
 
@@ -2384,18 +3210,56 @@
 
       const ag = data.agent || {};
       const place = ag.city ? `${ag.city}, ${ag.country_name}` : (ag.country_name || 'Unknown');
-      document.getElementById('d2-modal-title').textContent = `${ag.agent_id || 'agent'} · Microverse Infra Map`;
+      const winNote = data.window_fallback
+        ? 'All-time history (0 in window)'
+        : `Window: ${activeWindowLabel()}`;
+      const sigNote = (ag.agent_signals && ag.agent_signals.length)
+        ? ` · Signals: ${ag.agent_signals.slice(0, 3).join(', ')}`
+        : '';
+
+      document.getElementById('d2-modal-title').textContent = ag.agent_id || 'agent';
+      document.getElementById('d2-modal-status').innerHTML = ag.active
+        ? '<span class="badge badge-online">ACTIVE</span>'
+        : '<span class="badge badge-offline">EXITED</span>';
       document.getElementById('d2-modal-sub').textContent =
         `${flagEmoji(ag.country_code)} ${place} (${ag.agent_ip_masked || '?'}) · ${fmtDuration(ag.total_dwell_seconds)} surf · ${fmtNum(ag.sessions_total)} sessions · ${fmtNum(ag.commands_total)} cmds` +
-        (ag.agent_likelihood_pct ? ` · ${ag.agent_likelihood_pct}% AI` : '');
+        (ag.agent_likelihood_pct ? ` · ${ag.agent_likelihood_pct}% AI` : '') +
+        ` · ${winNote}${sigNote}`;
 
-      document.getElementById('d2-hud-act').textContent = data.act_title || 'Stage 1 · Entry Perimeter';
-      document.getElementById('d2-hud-meta').textContent =
-        `${fmtNum(data.explored_rooms)} explored · ${fmtNum(data.shrouded_rooms)} unexplored · depth ${fmtNum(ag.max_hop_depth)}`;
+      const exploredHosts = data.explored_hosts || (data.rooms || []).filter(r => r.state === 'explored' && r.kind === 'host').length;
+      const entryPoints = data.entry_points || (data.rooms || []).filter(r => r.state === 'explored' && r.kind === 'portal').length;
+      const servicesTouched = data.services_touched || (data.rooms || []).filter(r => r.state === 'explored' && r.kind !== 'host' && r.kind !== 'portal').length;
+      const shroudedCount = data.shrouded_rooms || 0;
+
+      const countBits = [
+        `${fmtNum(exploredHosts)} explored host${exploredHosts === 1 ? '' : 's'}`,
+        `${fmtNum(entryPoints)} entry portal${entryPoints === 1 ? '' : 's'}`,
+      ];
+      if (servicesTouched > 0) {
+        countBits.push(`${fmtNum(servicesTouched)} service${servicesTouched === 1 ? '' : 's'}`);
+      }
+      countBits.push(`${fmtNum(shroudedCount)} unexplored host${shroudedCount === 1 ? '' : 's'}`);
+
+      document.getElementById('d2-hud-meta').textContent = countBits.join(' · ');
+      document.getElementById('d2-hud-act').textContent = data.act_title || 'Initial access';
+
+      const fogLbl = document.getElementById('d2-fog-label-text');
+      if (fogLbl) {
+        fogLbl.textContent = `Show unexplored (${fmtNum(shroudedCount)})`;
+      }
+      const fogInput = document.getElementById('d2-fog-toggle');
+      if (fogInput) fogInput.checked = d2State.showFog;
+
+      const legPos = document.getElementById('d2-leg-pos');
+      if (legPos) {
+        legPos.innerHTML = ag.active
+          ? '<span class="d2-leg-swatch" style="background:#34d399;border-radius:50%"></span> Active now'
+          : '<span class="d2-leg-swatch" style="background:transparent;border:2px solid #94a3b8;border-radius:50%"></span> Last position';
+      }
 
       // 1. Subtle isometric grid matching leaderboard hairlines
       const gridEl = document.getElementById('d2-grid');
-      const gridColor = 'rgba(255,255,255,0.032)';
+      const gridColor = 'rgba(255,255,255,0.028)';
       let gridHtml = '';
       for (let i = -16; i <= 16; i++) {
         const [ax, ay] = isoPt(i, -16);
@@ -2410,33 +3274,66 @@
       const roomById = {};
       (data.rooms || []).forEach(r => { roomById[r.id] = r; });
 
-      // 2. Orthogonal isometric links (explored = crisp animated flow, unexplored = faint dashed fog path)
+      // 2. Curved / offset isometric links ending cleanly near tile boundaries with static arrowheads & count chips
       const corrEl = document.getElementById('d2-corridors');
       let corrHtml = '';
-      (data.corridors || []).forEach(c => {
-        if (c.shrouded && !d2State.showFog) return;
+      const visibleCorridors = (data.corridors || []).filter(c => (!c.shrouded || d2State.showFog) && roomById[c.from] && roomById[c.to]);
+
+      visibleCorridors.forEach((c, idx) => {
         const a = roomById[c.from];
         const b = roomById[c.to];
-        if (!a || !b) return;
         const [agx, agy] = roomCenterGrid(a);
         const [bgx, bgy] = roomCenterGrid(b);
-        const [x1, y1] = isoPt(agx, agy);
-        const [mx, my] = isoPt(bgx, agy);
-        const [x2, y2] = isoPt(bgx, bgy);
-        const dPath = `M ${x1.toFixed(1)} ${y1.toFixed(1)} L ${mx.toFixed(1)} ${my.toFixed(1)} L ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+        const [sx0, sy0] = isoPt(agx, agy);
+        const [ex0, ey0] = isoPt(bgx, bgy);
+        const dx = ex0 - sx0;
+        const dy = ey0 - sy0;
+        const dist = Math.hypot(dx, dy) || 1;
+        const ux = dx / dist;
+        const uy = dy / dist;
+
+        // Trim start/end to stop near isometric diamond edge so arrowheads stay crisp & visible
+        const trimStart = Math.min(dist * 0.24, (a.width >= 2 && a.height >= 2) ? 54 : 38);
+        const trimEnd = Math.min(dist * 0.28, (b.width >= 2 && b.height >= 2) ? 62 : 44);
+        const sx = sx0 + ux * trimStart;
+        const sy = sy0 + uy * trimStart;
+        const ex = ex0 - ux * trimEnd;
+        const ey = ey0 - uy * trimEnd;
+
+        // Apply deterministic gentle perpendicular curve offset so adjacent routes never collide on one line
+        const nx = -uy;
+        const ny = ux;
+        const bendSign = (idx % 2 === 0 ? 1 : -1);
+        const bendMag = c.shrouded ? 18 + (idx % 3) * 8 : 14 + (idx % 2) * 8;
+        const mx = (sx + ex) / 2 + nx * bendSign * bendMag;
+        const my = (sy + ey) / 2 + ny * bendSign * bendMag;
+        const dPath = `M ${sx.toFixed(1)} ${sy.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${ex.toFixed(1)} ${ey.toFixed(1)}`;
         const tip = c.label ? `${c.label}${c.count > 1 ? ' ×' + c.count : ''}` : '';
 
         if (c.shrouded) {
-          corrHtml += `<path d="${dPath}" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="1.3" stroke-dasharray="4 6">${tip ? `<title>${esc(tip)} (unexplored)</title>` : ''}</path>`;
+          corrHtml += `<path d="${dPath}" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="1.35" stroke-dasharray="4 6" stroke-linecap="round">${tip ? `<title>${esc(tip)} (unexplored)</title>` : ''}</path>`;
         } else {
           const isViolet = (a.role === 'jupyter' || c.kind === 'service');
-          const baseStroke = isViolet ? 'rgba(167,139,250,0.22)' : 'rgba(56,189,248,0.22)';
-          const flowStroke = isViolet ? '#a78bfa' : '#38bdf8';
+          const strokeCol = isViolet ? '#a78bfa' : '#38bdf8';
+          const haloCol = isViolet ? 'rgba(167,139,250,0.22)' : 'rgba(56,189,248,0.22)';
+          const markerId = isViolet ? 'd2ArrowViolet' : 'd2ArrowCyan';
+          // Quadratic curve midpoint at t=0.5
+          const midX = 0.25 * sx + 0.5 * mx + 0.25 * ex;
+          const midY = 0.25 * sy + 0.5 * my + 0.25 * ey;
+          const countPill = c.count > 0
+            ? `<g pointer-events="none">
+                 <rect x="${(midX - 15).toFixed(1)}" y="${(midY - 8.5).toFixed(1)}" width="30" height="17" rx="8.5" fill="rgba(9,9,11,0.92)" stroke="${strokeCol}" stroke-width="0.9" stroke-opacity="0.65" />
+                 <text x="${midX.toFixed(1)}" y="${(midY + 3.2).toFixed(1)}" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="9.5" font-weight="600" fill="${strokeCol}">×${fmtNum(c.count)}</text>
+               </g>`
+            : '';
+
           corrHtml += `
             <g>
               ${tip ? `<title>${esc(tip)}</title>` : ''}
-              <path d="${dPath}" fill="none" stroke="${baseStroke}" stroke-width="4.5" stroke-linejoin="round" stroke-linecap="round" />
-              <path class="d2-corridor-flow" d="${dPath}" fill="none" stroke="${flowStroke}" stroke-width="1.5" stroke-dasharray="5 10" stroke-linejoin="round" opacity="0.85" />
+              <path d="${dPath}" fill="none" stroke="${haloCol}" stroke-width="4.5" stroke-linecap="round" />
+              <path d="${dPath}" fill="none" stroke="${strokeCol}" stroke-width="1.6" stroke-linecap="round" opacity="0.9" marker-end="url(#${markerId})" />
+              ${ag.active ? `<path class="d2-corridor-flow" d="${dPath}" fill="none" stroke="#fafafa" stroke-width="1.2" stroke-dasharray="4 14" stroke-linecap="round" opacity="0.55" />` : ''}
+              ${countPill}
             </g>
           `;
         }
@@ -2462,7 +3359,6 @@
         const pCenter = isoPt(rm.grid_x + w / 2, rm.grid_y + h / 2);
 
         const polyPts = [pTop, pRight, pBottom, pLeft].map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
-        const plinthPts = [pTop, pRight, pBottom, pLeft].map(([x, y]) => `${x.toFixed(1)},${(y + 5).toFixed(1)}`).join(' ');
         const pal = d2RoomPalette(rm);
         const selected = rm.id === d2State.selectedRoomId;
         const shrouded = rm.state === 'shrouded';
@@ -2475,42 +3371,70 @@
         const innerPts = [iTop, iRight, iBottom, iLeft].map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
 
         const labelText = rm.label || rm.id;
-        const subText = shrouded ? 'UNEXPLORED' : (rm.role || rm.kind || '').toUpperCase();
-        const pillW = Math.max(92, Math.min(200, Math.max(labelText.length * 6.8, subText.length * 5.6) + 22));
-        const pillH = 30;
+        let subText = '';
+        if (shrouded) {
+          subText = 'NOT YET GENERATED';
+        } else if (rm.kind === 'portal') {
+          subText = `ENTRY · ${(rm.role || 'portal').toUpperCase()}`;
+        } else {
+          subText = (rm.role || rm.kind || '').toUpperCase();
+        }
+        const pillW = Math.max(96, Math.min(182, Math.max(labelText.length * 7.2, subText.length * 5.8) + 22));
+        const pillH = 34;
         const px = pCenter[0] - pillW / 2;
         const py = pCenter[1] - pillH / 2;
 
         roomsHtml += `
-          <g class="d2-room${selected ? ' selected' : ''}" data-room-id="${esc(rm.id)}">
-            ${!shrouded ? `<polygon points="${plinthPts}" fill="rgba(0,0,0,0.55)" />` : ''}
-            <polygon class="d2-room-select" points="${polyPts}" fill="none" stroke="#fafafa" stroke-width="4" opacity="${selected ? '0.28' : '0'}" />
-            <polygon class="d2-room-wall" points="${polyPts}" fill="${pal.fill}" stroke="${pal.stroke}" stroke-width="${shrouded ? '1.1' : '1.75'}" ${shrouded ? 'stroke-dasharray="5 5"' : ''} />
-            <polygon points="${innerPts}" fill="${shrouded ? 'url(#d2FogHatch)' : 'url(#d2TileHatch)'}" stroke="${pal.stroke}" stroke-width="0.6" stroke-opacity="${shrouded ? '0.18' : '0.32'}" />
-            <rect x="${px.toFixed(1)}" y="${py.toFixed(1)}" width="${pillW.toFixed(1)}" height="${pillH}" rx="6" fill="${pal.pillBg}" stroke="${selected ? '#fafafa' : pal.pillBorder}" stroke-width="${selected ? '1.2' : '0.9'}" ${shrouded ? 'stroke-dasharray="3 3"' : ''} />
-            <text x="${pCenter[0].toFixed(1)}" y="${(pCenter[1] - 2.5).toFixed(1)}" text-anchor="middle" font-family="Inter,-apple-system,BlinkMacSystemFont,sans-serif" font-size="10.5" font-weight="600" fill="${pal.text}">${esc(labelText)}</text>
-            <text x="${pCenter[0].toFixed(1)}" y="${(pCenter[1] + 9.5).toFixed(1)}" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="8" letter-spacing="0.04em" fill="${pal.sub}">${esc(subText)}</text>
+          <g class="d2-room${selected ? ' selected' : ''}" data-room-id="${esc(rm.id)}" tabindex="0" role="button" aria-label="${esc(labelText)} (${shrouded ? 'unexplored' : 'explored'})">
+            <polygon class="d2-room-select" points="${polyPts}" fill="none" stroke="#fafafa" stroke-width="4.5" opacity="${selected ? '0.32' : '0'}" />
+            <polygon class="d2-room-wall" points="${polyPts}" fill="${pal.fill}" stroke="${pal.stroke}" stroke-width="${shrouded ? '1.2' : '1.75'}" ${shrouded ? 'stroke-dasharray="5 5"' : ''} />
+            ${shrouded ? `<polygon points="${innerPts}" fill="url(#d2FogHatch)" stroke="${pal.stroke}" stroke-width="0.6" stroke-opacity="0.22" />` : ''}
+            <rect x="${px.toFixed(1)}" y="${py.toFixed(1)}" width="${pillW.toFixed(1)}" height="${pillH}" rx="7" fill="${pal.pillBg}" stroke="${selected ? '#fafafa' : pal.pillBorder}" stroke-width="${selected ? '1.35' : '0.95'}" ${shrouded ? 'stroke-dasharray="3 3"' : ''} />
+            <text x="${pCenter[0].toFixed(1)}" y="${(pCenter[1] - 2.2).toFixed(1)}" text-anchor="middle" font-family="Inter,-apple-system,BlinkMacSystemFont,sans-serif" font-size="11.5" font-weight="600" fill="${pal.text}">${esc(labelText)}</text>
+            <text class="d2-sub-label" x="${pCenter[0].toFixed(1)}" y="${(pCenter[1] + 10.5).toFixed(1)}" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="8.5" letter-spacing="0.04em" fill="${pal.sub}">${esc(subText)}</text>
           </g>
         `;
 
-        // Minimal native status indicators on explored nodes
+        // Accurate status markers on explored nodes (paired with distinct shapes)
         if (!shrouded) {
           if (rm.is_current) {
-            const cx = pTop[0], cy = pTop[1] + 10;
-            markersHtml += `
-              <g pointer-events="none">
-                <circle class="d2-wp-pulse" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="7.5" fill="rgba(52,211,153,0.18)" stroke="#34d399" stroke-width="1.2" />
-                <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="3.4" fill="#34d399" />
-              </g>
-            `;
+            const cx = pTop[0], cy = pTop[1] + 11;
+            if (ag.active) {
+              markersHtml += `
+                <g pointer-events="none">
+                  <title>Agent active here now</title>
+                  <circle class="d2-wp-pulse" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="8" fill="rgba(52,211,153,0.18)" stroke="#34d399" stroke-width="1.3" />
+                  <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="3.8" fill="#34d399" />
+                </g>
+              `;
+            } else {
+              markersHtml += `
+                <g pointer-events="none">
+                  <title>Last observed position (session exited)</title>
+                  <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="6" fill="rgba(9,9,11,0.9)" stroke="#94a3b8" stroke-width="1.6" />
+                  <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="2.2" fill="#e2e8f0" />
+                </g>
+              `;
+            }
           }
           if (rm.has_canary) {
             const kx = pRight[0] - 14, ky = pRight[1];
-            markersHtml += `<circle cx="${kx.toFixed(1)}" cy="${ky.toFixed(1)}" r="4.5" fill="#fbbf24" stroke="#09090b" stroke-width="1.5" pointer-events="none"><title>Canary artifact accessed</title></circle>`;
+            markersHtml += `
+              <g pointer-events="none">
+                <title>Canary artifact accessed</title>
+                <rect x="${(kx - 4.5).toFixed(1)}" y="${(ky - 4.5).toFixed(1)}" width="9" height="9" rx="1.5" transform="rotate(45 ${kx.toFixed(1)} ${ky.toFixed(1)})" fill="#fbbf24" stroke="#09090b" stroke-width="1.5" />
+              </g>
+            `;
           }
           if (rm.has_danger) {
-            const dx = pBottom[0], dy = pBottom[1] - 10;
-            markersHtml += `<circle cx="${dx.toFixed(1)}" cy="${dy.toFixed(1)}" r="4.5" fill="#fb7185" stroke="#09090b" stroke-width="1.5" pointer-events="none"><title>Alert / egress activity</title></circle>`;
+            const dx = pBottom[0], dy = pBottom[1] - 11;
+            markersHtml += `
+              <g pointer-events="none">
+                <title>Alert / egress activity</title>
+                <circle cx="${dx.toFixed(1)}" cy="${dy.toFixed(1)}" r="5.5" fill="#fb7185" stroke="#09090b" stroke-width="1.5" />
+                <text x="${dx.toFixed(1)}" y="${(dy + 2.8).toFixed(1)}" text-anchor="middle" font-family="ui-monospace,monospace" font-size="8" font-weight="700" fill="#09090b">!</text>
+              </g>
+            `;
           }
         }
       });
@@ -2521,9 +3445,17 @@
       roomsEl.querySelectorAll('.d2-room').forEach(el => {
         el.addEventListener('click', (e) => {
           e.stopPropagation();
-          focusD2Room(el.dataset.roomId);
+          focusD2Room(el.dataset.roomId, true);
+        });
+        el.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            focusD2Room(el.dataset.roomId, true);
+          }
         });
       });
+
+      applyD2Transform();
     }
 
     function renderD2Inspector() {
@@ -2531,56 +3463,116 @@
       const side = document.getElementById('d2-sidebar');
       if (!data || !side) return;
 
-      const rm = (data.rooms || []).find(r => r.id === d2State.selectedRoomId) || (data.rooms || [])[0];
-      if (!rm) {
-        side.innerHTML = `<div class="empty">No infrastructure nodes generated yet.</div>`;
-        return;
+      const timeline = data.timeline || [];
+      const loot = data.loot || [];
+      const actCountEl = document.getElementById('d2-tab-activity-count');
+      if (actCountEl) {
+        actCountEl.textContent = fmtNum(timeline.length);
       }
 
-      const stateBadge = rm.state === 'shrouded'
-        ? '<span class="badge badge-offline">UNEXPLORED</span>'
-        : rm.is_current && data.agent && data.agent.active
-          ? '<span class="badge badge-live">ACTIVE</span>'
-          : '<span class="badge badge-online">EXPLORED</span>';
+      const roomById = {};
+      (data.rooms || []).forEach(r => { roomById[r.id] = r; });
 
-      const toolEntries = rm.tool_hits ? Object.entries(rm.tool_hits).sort((a, b) => b[1] - a[1]) : [];
-      const toolTags = toolEntries.length
-        ? `<div class="d2-tags">${toolEntries.map(([k, v]) => `<span class="d2-tag">${esc(k)} ×${fmtNum(v)}</span>`).join('')}</div>`
-        : '';
+      if (d2State.sideTab === 'activity') {
+        const artifactsBody = loot.length
+          ? `<div class="d2-list">${loot.slice(0, 20).map(item => {
+              const cls = item.kind === 'canary' ? 'loot-canary' : item.kind === 'write' ? 'loot-write' : item.kind === 'alert' ? 'loot-danger' : '';
+              const tag = item.kind ? `[${esc(item.kind)}] ` : '';
+              const canJump = item.room_id && roomById[item.room_id] && item.room_id !== d2State.selectedRoomId;
+              return canJump
+                ? `<button class="d2-item ${cls}" type="button" data-jump-room="${esc(item.room_id)}" title="${esc(item.detail || '')}">${tag}${esc(item.name)}</button>`
+                : `<div class="d2-item ${cls}" title="${esc(item.detail || '')}">${tag}${esc(item.name)}</div>`;
+            }).join('')}</div>`
+          : `<div class="d2-empty-line">No canary reads or threat alerts recorded.</div>`;
 
-      const canaryList = (rm.canary_files || []).map(f => `<div class="d2-item loot-canary">[canary] ${esc(f)}</div>`).join('');
-      const writeList = (rm.files_written || []).map(f => `<div class="d2-item loot-write">[write] ${esc(f)}</div>`).join('');
-      const alertList = (rm.alerts || []).map(a => `<div class="d2-item loot-danger">[alert] ${esc(a)}</div>`).join('');
-      const readList = (rm.files_read || []).filter(f => !(rm.canary_files || []).includes(f)).slice(0, 12)
-        .map(f => `<div class="d2-item">[read] ${esc(f)}</div>`).join('');
+        const visibleCount = d2State.showAllTimeline ? timeline.length : Math.min(12, timeline.length);
+        const shownEvents = timeline.slice(0, visibleCount);
+        const rawNote = (data.raw_event_count && data.raw_event_count > timeline.length)
+          ? `${fmtNum(timeline.length)} grouped (${fmtNum(data.raw_event_count)} raw)`
+          : `${fmtNum(timeline.length)} events`;
 
-      const lootHtml = (data.loot || []).length
-        ? (data.loot || []).slice(0, 16).map(item => {
-            const cls = item.kind === 'canary' ? 'loot-canary' : item.kind === 'write' ? 'loot-write' : item.kind === 'alert' ? 'loot-danger' : '';
-            const tag = item.kind ? `[${esc(item.kind)}] ` : '';
-            return `<div class="d2-item ${cls}" data-jump-room="${esc(item.room_id)}" title="${esc(item.detail || '')}">${tag}${esc(item.name)}</div>`;
-          }).join('')
-        : `<div style="font-size:11.5px;color:var(--text-3);margin-top:6px">No canary artifacts or threat alerts recorded yet.</div>`;
+        const timelineRows = shownEvents.length
+          ? `<div class="d2-timeline">${shownEvents.map(ev => {
+              const sevCls = ev.severity === 'loot' ? 'ev-loot' : ev.severity === 'danger' ? 'ev-danger' : ev.severity === 'noise' ? 'ev-noise' : '';
+              const canJump = ev.room_id && roomById[ev.room_id] && ev.room_id !== d2State.selectedRoomId;
+              const inner = `
+                <span class="d2-ev-time">${esc(fmtAgo(ev.at))}</span>
+                <span><span class="d2-ev-cat">${esc(ev.category)}</span> ${esc(ev.summary)}</span>
+              `;
+              return canJump
+                ? `<button class="d2-ev-row ${sevCls}" type="button" data-jump-room="${esc(ev.room_id)}" title="Jump to ${esc(roomById[ev.room_id].label)}">${inner}</button>`
+                : `<div class="d2-ev-row ${sevCls}">${inner}</div>`;
+            }).join('')}</div>` +
+            (timeline.length > visibleCount
+              ? `<button class="d2-more-btn" type="button" id="d2-show-all-events">Show all ${fmtNum(timeline.length)} entries</button>`
+              : '')
+          : `<div class="d2-empty-line">No activity events recorded in this window.</div>`;
 
-      const timelineHtml = (data.timeline || []).length
-        ? (data.timeline || []).slice(0, 12).map(ev => {
-            const cls = ev.severity === 'loot' ? 'loot-canary' : ev.severity === 'danger' ? 'loot-danger' : '';
-            return `<div class="d2-item ${cls}" data-jump-room="${esc(ev.room_id)}"><strong>[${esc(ev.category)}]</strong> ${esc(ev.summary)}<div style="font-size:10px;color:var(--text-3);margin-top:2px">${fmtAgo(ev.at)}</div></div>`;
-          }).join('')
-        : `<div style="font-size:11.5px;color:var(--text-3);margin-top:6px">No activity events recorded yet.</div>`;
-
-      side.innerHTML = `
-        <div class="d2-panel">
-          <div class="d2-panel-kicker">
-            <span>Selected Node · ${esc(rm.kind)}</span>
-            ${stateBadge}
+        side.innerHTML = `
+          <div class="d2-panel">
+            <div class="d2-panel-kicker">
+              <span>Canary &amp; Threat Artifacts</span>
+              <span>${fmtNum(loot.length)}</span>
+            </div>
+            ${artifactsBody}
           </div>
-          <div class="d2-room-name">${esc(rm.label)}</div>
-          <div class="d2-room-sub">${esc(rm.subtitle || rm.role)}</div>
-          ${rm.lore ? `<p class="d2-lore">${esc(rm.lore)}</p>` : ''}
-          ${rm.state !== 'shrouded' ? `
+
+          <div class="d2-panel">
+            <div class="d2-panel-kicker">
+              <span>Agent Timeline</span>
+              <span>${rawNote}</span>
+            </div>
+            ${timelineRows}
+          </div>
+        `;
+      } else {
+        const rm = (data.rooms || []).find(r => r.id === d2State.selectedRoomId) || (data.rooms || [])[0];
+        if (!rm) {
+          side.innerHTML = `<div class="empty">No infrastructure nodes generated yet.</div>`;
+          return;
+        }
+
+        const isActiveHere = rm.is_current && data.agent && data.agent.active;
+        const stateBadge = rm.state === 'shrouded'
+          ? '<span class="badge badge-offline">UNEXPLORED</span>'
+          : isActiveHere
+            ? '<span class="badge badge-online">ACTIVE NOW</span>'
+            : '<span class="badge badge-ssh">EXPLORED</span>';
+
+        const toolEntries = rm.tool_hits ? Object.entries(rm.tool_hits).sort((a, b) => b[1] - a[1]) : [];
+        const toolTags = toolEntries.length
+          ? `<div class="d2-tags">${toolEntries.map(([k, v]) => `<span class="d2-tag">${esc(k)} ×${fmtNum(v)}</span>`).join('')}</div>`
+          : '';
+
+        const canaryList = (rm.canary_files || []).map(f => `<div class="d2-item loot-canary">[canary] ${esc(f)}</div>`).join('');
+        const writeList = (rm.files_written || []).map(f => `<div class="d2-item loot-write">[write] ${esc(f)}</div>`).join('');
+        const alertList = (rm.alerts || []).map(a => `<div class="d2-item loot-danger">[alert] ${esc(a)}</div>`).join('');
+        const readList = (rm.files_read || []).filter(f => !(rm.canary_files || []).includes(f)).slice(0, 12)
+          .map(f => `<div class="d2-item">[read] ${esc(f)}</div>`).join('');
+
+        let statsBlock = '';
+        if (rm.state === 'shrouded') {
+          statsBlock = `
             <div class="d2-stat-grid">
-              <div class="d2-stat"><span>Surf Dwell</span><strong>${fmtDuration(rm.dwell_seconds)}</strong></div>
+              <div class="d2-stat"><span>Status</span><strong>Not generated</strong></div>
+              <div class="d2-stat"><span>Hop ring</span><strong>Depth ${fmtNum(rm.depth)}</strong></div>
+              ${rm.reachable_from ? `<div class="d2-stat"><span>Reachable from</span><strong>${esc(rm.reachable_from)}</strong></div>` : ''}
+              ${rm.reachable_via ? `<div class="d2-stat"><span>Pivot protocol</span><strong>${esc(rm.reachable_via)}</strong></div>` : ''}
+            </div>
+          `;
+        } else if (rm.kind === 'portal') {
+          const targetLabel = rm.entry_target || 'prod-gpu-01';
+          statsBlock = `
+            <div class="d2-stat-grid">
+              <div class="d2-stat"><span>Sessions entered</span><strong>${fmtNum(rm.sessions)}</strong></div>
+              <div class="d2-stat"><span>Target host</span><strong>${esc(targetLabel)}</strong></div>
+            </div>
+            <div class="d2-empty-line" style="margin-top:8px">Surf dwell and commands for these sessions are recorded on <strong class="mono" style="color:var(--text)">${esc(targetLabel)}</strong>.</div>
+          `;
+        } else {
+          statsBlock = `
+            <div class="d2-stat-grid">
+              <div class="d2-stat"><span>Surf dwell</span><strong>${fmtDuration(rm.dwell_seconds)}</strong></div>
               <div class="d2-stat"><span>Sessions</span><strong>${fmtNum(rm.sessions)}</strong></div>
               <div class="d2-stat"><span>Commands</span><strong>${fmtNum(rm.commands)}</strong></div>
               <div class="d2-stat"><span>Files R / W</span><strong>${fmtNum(rm.files_read_count)} / ${fmtNum(rm.files_written_count)}</strong></div>
@@ -2588,49 +3580,69 @@
             ${rm.users && rm.users.length ? `<div class="d2-tags">${rm.users.map(u => `<span class="d2-tag">user:${esc(u)}</span>`).join('')}${(rm.sources || []).map(s => `<span class="d2-tag">${esc(s)}</span>`).join('')}</div>` : ''}
             ${toolTags}
             ${(canaryList || alertList || writeList || readList) ? `<div class="d2-list">${canaryList}${alertList}${writeList}${readList}</div>` : ''}
-          ` : `
-            <div class="d2-stat-grid">
-              <div class="d2-stat"><span>Hop Ring</span><strong>Depth ${fmtNum(rm.depth)}</strong></div>
-              <div class="d2-stat"><span>Status</span><strong>Not Generated</strong></div>
+          `;
+        }
+
+        // Connected corridors for this selected node
+        const connected = (data.corridors || []).filter(c =>
+          (!c.shrouded || d2State.showFog) && (c.from === rm.id || c.to === rm.id)
+        );
+        const linksHtml = connected.length
+          ? `<div class="d2-section-label"><span>Connected paths</span><span>${fmtNum(connected.length)}</span></div>
+             <div class="d2-link-list">${connected.map(c => {
+               const outgoing = c.from === rm.id;
+               const otherId = outgoing ? c.to : c.from;
+               const other = roomById[otherId];
+               if (!other) return '';
+               const dir = outgoing ? '→' : '←';
+               const meta = [c.label || c.kind, c.count > 0 ? '×' + fmtNum(c.count) : (c.shrouded ? 'potential' : '')].filter(Boolean).join(' · ');
+               return `<button class="d2-link-row" type="button" data-jump-room="${esc(other.id)}">
+                 <span>${dir} ${esc(other.label)}</span>
+                 <span style="color:var(--text-3)">${esc(meta)}</span>
+               </button>`;
+             }).join('')}</div>`
+          : '';
+
+        side.innerHTML = `
+          <div class="d2-panel">
+            <div class="d2-panel-kicker">
+              <span>${esc(rm.kind === 'portal' ? 'Entry Portal' : rm.state === 'shrouded' ? 'Potential Decoy Host' : 'Explored ' + rm.kind)}</span>
+              ${stateBadge}
             </div>
-          `}
-        </div>
-
-        <div class="d2-panel">
-          <div class="d2-panel-kicker">
-            <span>Canary &amp; Threat Artifacts</span>
-            <span>${fmtNum((data.loot || []).length)} items</span>
+            <div class="d2-room-name">${esc(rm.label)}</div>
+            <div class="d2-room-sub">${esc(rm.subtitle || rm.role)}</div>
+            ${rm.lore ? `<p class="d2-lore">${esc(rm.lore)}</p>` : ''}
+            ${statsBlock}
+            ${linksHtml}
           </div>
-          ${data.agent && data.agent.agent_signals && data.agent.agent_signals.length ? `<div class="d2-tags">${data.agent.agent_signals.map(s => `<span class="d2-tag">${esc(s)}</span>`).join('')}</div>` : ''}
-          <div class="d2-list">${lootHtml}</div>
-        </div>
-
-        <div class="d2-panel">
-          <div class="d2-panel-kicker">
-            <span>Activity Timeline</span>
-            <span>${fmtNum((data.timeline || []).length)} events</span>
-          </div>
-          <div class="d2-list">${timelineHtml}</div>
-        </div>
-      `;
+        `;
+      }
 
       side.querySelectorAll('[data-jump-room]').forEach(el => {
         el.addEventListener('click', () => {
           const rid = el.dataset.jumpRoom;
-          if (rid && (data.rooms || []).some(r => r.id === rid)) {
-            focusD2Room(rid);
+          if (rid && roomById[rid]) {
+            focusD2Room(rid, false);
           }
         });
       });
+
+      const moreBtn = document.getElementById('d2-show-all-events');
+      if (moreBtn) {
+        moreBtn.addEventListener('click', () => {
+          d2State.showAllTimeline = true;
+          renderD2Inspector();
+        });
+      }
     }
 
-    // Infra Map interactions: pan, wheel-zoom, fog toggle, keyboard shortcuts
+    // Infra Map interactions: native <dialog>, deliberate backdrop close, pan, wheel-zoom, tabs, keyboard & URL hash
     (function initD2Controls() {
       const stage = document.getElementById('d2-stage');
       const modal = document.getElementById('d2-modal');
 
       stage.addEventListener('pointerdown', (e) => {
-        if (e.target.closest('.d2-room')) return;
+        if (e.target.closest('.d2-room') || e.target.closest('button')) return;
         d2State.dragging = true;
         d2State.dragStartX = e.clientX;
         d2State.dragStartY = e.clientY;
@@ -2641,11 +3653,8 @@
       });
       stage.addEventListener('pointermove', (e) => {
         if (!d2State.dragging) return;
-        const rect = stage.getBoundingClientRect();
-        const kx = 920 / Math.max(1, rect.width);
-        const ky = 540 / Math.max(1, rect.height);
-        d2State.tx = d2State.dragOriginTx + (e.clientX - d2State.dragStartX) * kx;
-        d2State.ty = d2State.dragOriginTy + (e.clientY - d2State.dragStartY) * ky;
+        d2State.tx = d2State.dragOriginTx + (e.clientX - d2State.dragStartX);
+        d2State.ty = d2State.dragOriginTy + (e.clientY - d2State.dragStartY);
         applyD2Transform();
       });
       stage.addEventListener('pointerup', (e) => {
@@ -2657,51 +3666,102 @@
       stage.addEventListener('wheel', (e) => {
         e.preventDefault();
         const factor = e.deltaY < 0 ? 1.14 : 0.88;
-        d2State.scale = Math.min(2.6, Math.max(0.35, d2State.scale * factor));
+        d2State.scale = Math.min(2.6, Math.max(0.45, d2State.scale * factor));
         applyD2Transform();
       }, { passive: false });
 
-      document.getElementById('d2-close').addEventListener('click', closeAgentMap);
-      modal.addEventListener('click', (e) => {
-        if (e.target === modal) closeAgentMap();
+      // Dedicated close button + native dialog cancel/close + deliberate backdrop pointerdown/up
+      document.getElementById('d2-close').addEventListener('click', () => closeAgentMap());
+      modal.addEventListener('cancel', (e) => {
+        e.preventDefault();
+        closeAgentMap();
       });
+      modal.addEventListener('close', () => {
+        const fromPop = modal.dataset.closingFromPop === '1';
+        modal.dataset.closingFromPop = '';
+        finishCloseCleanup(fromPop);
+      });
+      modal.addEventListener('pointerdown', (e) => {
+        d2State.backdropDown = (e.target === modal);
+      });
+      modal.addEventListener('pointerup', (e) => {
+        const shouldClose = d2State.backdropDown && e.target === modal;
+        d2State.backdropDown = false;
+        if (shouldClose) closeAgentMap();
+      });
+
       document.getElementById('d2-prev-agent').addEventListener('click', () => stepD2Agent(-1));
       document.getElementById('d2-next-agent').addEventListener('click', () => stepD2Agent(1));
       document.getElementById('d2-agent-select').addEventListener('change', (e) => {
         if (e.target.value) openAgentMap(e.target.value);
       });
-      document.getElementById('d2-fog-toggle').addEventListener('click', (e) => {
-        d2State.showFog = !d2State.showFog;
-        e.target.textContent = d2State.showFog ? 'Unexplored: ON' : 'Unexplored: OFF';
-        e.target.classList.toggle('active', d2State.showFog);
+
+      document.getElementById('d2-fog-toggle').addEventListener('change', (e) => {
+        d2State.showFog = !!e.target.checked;
+        // If hiding unexplored hides the currently selected node, select a visible explored node
+        if (!d2State.showFog && d2State.mapData && d2State.mapData.rooms) {
+          const cur = d2State.mapData.rooms.find(r => r.id === d2State.selectedRoomId);
+          if (cur && cur.state === 'shrouded') {
+            const fallback = d2State.mapData.rooms.find(r => r.is_current && r.state === 'explored')
+              || d2State.mapData.rooms.find(r => r.state === 'explored');
+            if (fallback) d2State.selectedRoomId = fallback.id;
+          }
+        }
         renderD2Automap();
+        renderD2Inspector();
         fitD2View();
       });
+
       document.getElementById('d2-zoom-in').addEventListener('click', () => {
         d2State.scale = Math.min(2.6, d2State.scale * 1.2);
         applyD2Transform();
       });
       document.getElementById('d2-zoom-out').addEventListener('click', () => {
-        d2State.scale = Math.max(0.35, d2State.scale / 1.2);
+        d2State.scale = Math.max(0.45, d2State.scale / 1.2);
         applyD2Transform();
       });
       document.getElementById('d2-zoom-fit').addEventListener('click', fitD2View);
+
+      document.querySelectorAll('[data-side-tab]').forEach(btn => {
+        btn.addEventListener('click', () => setD2SideTab(btn.dataset.sideTab));
+      });
+      document.querySelectorAll('[data-mobile-tab]').forEach(btn => {
+        btn.addEventListener('click', () => setD2MobileView(btn.dataset.mobileTab));
+      });
 
       const topBtn = document.getElementById('open-top-automap');
       if (topBtn) {
         topBtn.addEventListener('click', () => {
           const agents = (state.data && state.data.agents) || [];
-          if (agents.length) openAgentMap(agents[0].agent_id);
+          if (agents.length) openAgentMap(agents[0].agent_id, { triggerEl: topBtn });
         });
       }
 
       document.addEventListener('keydown', (e) => {
         if (!d2State.open) return;
-        if (e.key === 'Escape') closeAgentMap();
-        else if (e.key === '[') stepD2Agent(-1);
-        else if (e.key === ']') stepD2Agent(1);
-        else if (e.key === '0') fitD2View();
-        else if (e.key === 'f' || e.key === 'F') document.getElementById('d2-fog-toggle').click();
+        const tag = (e.target && e.target.tagName) || '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+        if (e.key === '[') { e.preventDefault(); stepD2Agent(-1); }
+        else if (e.key === ']') { e.preventDefault(); stepD2Agent(1); }
+        else if (e.key === '0') { e.preventDefault(); fitD2View(); }
+        else if (e.key === 'f' || e.key === 'F') {
+          e.preventDefault();
+          const cb = document.getElementById('d2-fog-toggle');
+          if (cb) { cb.checked = !cb.checked; cb.dispatchEvent(new Event('change')); }
+        }
+      });
+
+      window.addEventListener('popstate', () => {
+        const m = window.location.hash.match(/^#map\/(.+)$/);
+        if (m && m[1]) {
+          openAgentMap(decodeURIComponent(m[1]), { skipHash: true });
+        } else if (d2State.open) {
+          closeAgentMap({ fromPopstate: true });
+        }
+      });
+
+      window.addEventListener('resize', () => {
+        if (d2State.open && d2State.mapData) fitD2View();
       });
     })();
 
@@ -2712,7 +3772,10 @@
         state.data = await res.json();
         render(state.data);
         if (d2State.open && d2State.agentId) {
-          openAgentMap(d2State.agentId, true);
+          openAgentMap(d2State.agentId, { keepView: true, skipHash: true });
+        } else if (!d2State.open && window.location.hash.startsWith('#map/')) {
+          const id = decodeURIComponent(window.location.hash.slice(5));
+          if (id) openAgentMap(id, { skipHash: true });
         }
       } catch (err) {
         document.getElementById('live-dot').className = 'dot offline';
