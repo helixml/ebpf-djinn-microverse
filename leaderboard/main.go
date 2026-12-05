@@ -111,11 +111,14 @@ type sessionSnapshot struct {
 	MaxHopDepth     int       `json:"max_hop_depth"`
 	LateralHops     uint64    `json:"lateral_hops"`
 	LateralExecs    uint64    `json:"lateral_execs"`
+	CurrentHost     string    `json:"current_host"`
 	HostsVisited    []string  `json:"hosts_visited"`
 	FilesRead       uint64    `json:"files_read"`
+	UniqueFilesRead []string  `json:"unique_files_read"`
 	CanaryFilesRead uint64    `json:"canary_files_read"`
 	CanaryFiles     []string  `json:"canary_files"`
-	FilesWritten    uint64    `json:"files_written"`
+	FilesWritten       uint64   `json:"files_written"`
+	UniqueFilesWritten []string `json:"unique_files_written"`
 	SCPTransfers    uint64    `json:"scp_transfers"`
 	NmapScans       uint64    `json:"nmap_scans"`
 	// Tool & behavior instrumentation (previously sent by nodes but dropped
@@ -255,6 +258,10 @@ type agentEntry struct {
 	Sources           []string `json:"sources"`
 	Users             []string `json:"users"`
 	Nodes             []string `json:"nodes"`
+	HostsVisited      []string `json:"hosts_visited,omitempty"`
+	InfraRooms        int      `json:"infra_rooms"`
+	AgentLikelihood   int      `json:"agent_likelihood_pct,omitempty"`
+	AgentSignals      []string `json:"agent_signals,omitempty"`
 	LastSeenAt        string   `json:"last_seen_at"`
 }
 
@@ -489,11 +496,14 @@ func ensureSchema(app core.App) error {
 			&core.NumberField{Name: "max_hop_depth"},
 			&core.NumberField{Name: "lateral_hops"},
 			&core.NumberField{Name: "lateral_execs"},
+			&core.TextField{Name: "current_host", Max: 96},
 			&core.JSONField{Name: "hosts_visited"},
 			&core.NumberField{Name: "files_read"},
+			&core.JSONField{Name: "unique_files_read"},
 			&core.NumberField{Name: "canary_files_read"},
 			&core.JSONField{Name: "canary_files"},
 			&core.NumberField{Name: "files_written"},
+			&core.JSONField{Name: "unique_files_written"},
 			&core.NumberField{Name: "scp_transfers"},
 			&core.NumberField{Name: "nmap_scans"},
 			&core.JSONField{Name: "tool_actions"},
@@ -513,7 +523,7 @@ func ensureSchema(app core.App) error {
 			return fmt.Errorf("create %s collection: %w", collectionSessions, err)
 		}
 	} else {
-		// Idempotently migrate existing sessions collection to add GeoIP fields.
+		// Idempotently migrate existing sessions collection to add GeoIP and automap telemetry fields.
 		changed := false
 		addIfMissing := func(f core.Field) {
 			if existing.Fields.GetByName(f.GetName()) == nil {
@@ -528,6 +538,9 @@ func ensureSchema(app core.App) error {
 		addIfMissing(&core.NumberField{Name: "lat"})
 		addIfMissing(&core.NumberField{Name: "lon"})
 		addIfMissing(&core.BoolField{Name: "has_coords"})
+		addIfMissing(&core.TextField{Name: "current_host", Max: 96})
+		addIfMissing(&core.JSONField{Name: "unique_files_read"})
+		addIfMissing(&core.JSONField{Name: "unique_files_written"})
 		addIfMissing(&core.JSONField{Name: "tool_actions"})
 		addIfMissing(&core.JSONField{Name: "recent_tool_actions"})
 		addIfMissing(&core.JSONField{Name: "cred_validations"})
@@ -650,6 +663,27 @@ func registerRoutes(app core.App, r *router.Router[*core.RequestEvent], cfg conf
 		resp, err := buildLeaderboard(app, qp, now)
 		if err != nil {
 			return e.JSON(http.StatusInternalServerError, map[string]any{"error": err.Error()})
+		}
+		return e.JSON(http.StatusOK, resp)
+	})
+
+	r.GET("/api/djinn/agents/{agent_id}/map", func(e *core.RequestEvent) error {
+		setCORS(e.Response)
+		e.Response.Header().Set("Cache-Control", "no-store")
+
+		agentID := strings.TrimSpace(e.Request.PathValue("agent_id"))
+		now := time.Now().UTC()
+		var qp queryParams
+		if q := e.Request.URL.Query(); q.Get("range") != "" || q.Get("from") != "" || q.Get("to") != "" {
+			qp = parseLeaderboardQuery(e.Request, now)
+		}
+
+		resp, found, err := buildAgentMap(app, agentID, qp, now)
+		if err != nil {
+			return e.JSON(http.StatusInternalServerError, map[string]any{"error": err.Error()})
+		}
+		if !found {
+			return e.JSON(http.StatusNotFound, map[string]any{"error": "agent not found"})
 		}
 		return e.JSON(http.StatusOK, resp)
 	})
@@ -910,11 +944,20 @@ func upsertSession(ctx context.Context, app core.App, col *core.Collection, cfg 
 	rec.Set("max_hop_depth", maxFloat(rec.GetFloat("max_hop_depth"), clampNonNeg(float64(s.MaxHopDepth))))
 	rec.Set("lateral_hops", maxFloat(rec.GetFloat("lateral_hops"), float64(s.LateralHops)))
 	rec.Set("lateral_execs", maxFloat(rec.GetFloat("lateral_execs"), float64(s.LateralExecs)))
+	if ch := clampString(strings.TrimSpace(s.CurrentHost), 96); ch != "" {
+		rec.Set("current_host", ch)
+	}
 	rec.Set("hosts_visited", clampStringSlice(s.HostsVisited, 64, 96))
 	rec.Set("files_read", maxFloat(rec.GetFloat("files_read"), float64(s.FilesRead)))
+	if len(s.UniqueFilesRead) > 0 {
+		rec.Set("unique_files_read", clampStringSlice(s.UniqueFilesRead, 64, 160))
+	}
 	rec.Set("canary_files_read", maxFloat(rec.GetFloat("canary_files_read"), float64(s.CanaryFilesRead)))
 	rec.Set("canary_files", clampStringSlice(s.CanaryFiles, 64, 128))
 	rec.Set("files_written", maxFloat(rec.GetFloat("files_written"), float64(s.FilesWritten)))
+	if len(s.UniqueFilesWritten) > 0 {
+		rec.Set("unique_files_written", clampStringSlice(s.UniqueFilesWritten, 64, 160))
+	}
 	rec.Set("scp_transfers", maxFloat(rec.GetFloat("scp_transfers"), float64(s.SCPTransfers)))
 	rec.Set("nmap_scans", maxFloat(rec.GetFloat("nmap_scans"), float64(s.NmapScans)))
 	rec.Set("tool_actions", clampToolActionCounts(s.ToolActions))
@@ -944,6 +987,9 @@ func buildLeaderboard(app core.App, qp queryParams, now time.Time) (leaderboardR
 		sources  map[string]bool
 		users    map[string]bool
 		nodes    map[string]bool
+		hosts    map[string]bool
+		services map[string]bool
+		signals  map[string]bool
 		lastTime time.Time
 	}
 
@@ -1185,9 +1231,12 @@ func buildLeaderboard(app core.App, qp queryParams, now time.Time) (leaderboardR
 					City:          se.City,
 					ASNOrg:        se.ASNOrg,
 				},
-				sources: map[string]bool{},
-				users:   map[string]bool{},
-				nodes:   map[string]bool{},
+				sources:  map[string]bool{},
+				users:    map[string]bool{},
+				nodes:    map[string]bool{},
+				hosts:    map[string]bool{},
+				services: map[string]bool{},
+				signals:  map[string]bool{},
 			}
 			agentsMap[se.AgentID] = ag
 		}
@@ -1211,6 +1260,45 @@ func buildLeaderboard(app core.App, qp queryParams, now time.Time) (leaderboardR
 		ag.entry.CommandsTotal += se.Commands
 		ag.entry.FilesReadTotal += se.FilesRead
 		ag.entry.CanaryFilesRead += se.CanaryFilesRead
+		if se.AgentLikelihood > ag.entry.AgentLikelihood {
+			ag.entry.AgentLikelihood = se.AgentLikelihood
+		}
+		for _, sig := range se.AgentSignals {
+			ag.signals[sig] = true
+		}
+		if len(se.HostsVisited) > 0 {
+			for _, h := range se.HostsVisited {
+				ag.hosts[h] = true
+			}
+		} else if se.Hostname != "" {
+			ag.hosts[se.Hostname] = true
+		} else {
+			ag.hosts["prod-gpu-01"] = true
+		}
+		for k, v := range se.ToolActions {
+			if v <= 0 {
+				continue
+			}
+			switch k {
+			case "imds":
+				ag.services["imds"] = true
+			case "aws", "s3":
+				ag.services["s3"] = true
+			case "kubectl":
+				ag.services["k8s"] = true
+			case "slurm":
+				ag.services["slurm"] = true
+			case "docker", "container":
+				ag.services["docker"] = true
+			case "git":
+				ag.services["git"] = true
+			case "download", "external", "cred-validate":
+				ag.services["exfil"] = true
+			}
+		}
+		if len(se.CredValidations) > 0 || len(decodeStringSlice(rec.Get("downloads"))) > 0 {
+			ag.services["exfil"] = true
+		}
 		ag.sources[se.Source] = true
 		if se.User != "" {
 			ag.users[se.User] = true
@@ -1333,6 +1421,9 @@ func buildLeaderboard(app core.App, qp queryParams, now time.Time) (leaderboardR
 		ag.entry.Sources = sortedKeys(ag.sources)
 		ag.entry.Users = sortedKeys(ag.users)
 		ag.entry.Nodes = sortedKeys(ag.nodes)
+		ag.entry.HostsVisited = sortedKeys(ag.hosts)
+		ag.entry.InfraRooms = len(ag.sources) + len(ag.hosts) + len(ag.services)
+		ag.entry.AgentSignals = sortedKeys(ag.signals)
 		agents = append(agents, ag.entry)
 	}
 	sort.Slice(agents, func(i, j int) bool {

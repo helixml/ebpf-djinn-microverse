@@ -306,6 +306,9 @@ func TestIngestGeoDateFilteringAndLeaderboard(t *testing.T) {
 		"https://helix.ml/blog/capturing-the-djinn-ebpf-microverse",
 		"https://helix.ml/cyber",
 		"Global Attacking Agent Origins",
+		"d2-modal",
+		"Open Automap (Diablo II)",
+		"/api/djinn/agents/",
 		"M", // injected SVG path
 	} {
 		if !strings.Contains(body, needle) {
@@ -316,3 +319,218 @@ func TestIngestGeoDateFilteringAndLeaderboard(t *testing.T) {
 		t.Fatalf("UI still contains unreplaced WORLD_LAND_PATH placeholder")
 	}
 }
+
+func TestAgentAutomapAndRichTelemetry(t *testing.T) {
+	_, handler := newTestServer(t, config{IngestToken: "test-secret"})
+	now := time.Now().UTC().Truncate(time.Second)
+
+	report := telemetryReport{
+		NodeID:    "vultr-london-canary-01",
+		NodeLabel: "vultr-london",
+		Hostname:  "prod-gpu-01",
+		Version:   "0.4.0",
+		SentAt:    now,
+		Metrics: metricsSnapshot{
+			UptimeSeconds:     300,
+			SessionsTotal:     2,
+			SessionsActive:    1,
+			TotalSSHSeconds:   210,
+			MaxSessionSeconds: 150,
+			CommandsTotal:     42,
+			MaxHopDepth:       3,
+			ActiveSessions: []sessionSnapshot{
+				{
+					ID:                 10,
+					Source:             "ssh",
+					RemoteIP:           "198.51.100.42",
+					User:               "root",
+					Active:             true,
+					StartedAt:          now.Add(-150 * time.Second),
+					DurationSeconds:    150,
+					Commands:           30,
+					MaxHopDepth:        3,
+					LateralHops:        3,
+					CurrentHost:        "model-vault-01",
+					HostsVisited:       []string{"prod-gpu-01", "slurm-ctl-01", "model-vault-01"},
+					FilesRead:          5,
+					FilesWritten:       2,
+					UniqueFilesRead:    []string{"/etc/passwd", "/opt/secrets/.env", "/mnt/lustre/weights.safetensors"},
+					UniqueFilesWritten: []string{"/tmp/.stage.sh"},
+					CanaryFilesRead:    1,
+					CanaryFiles:        []string{"/opt/secrets/.env"},
+					NmapScans:          2,
+					SCPTransfers:       1,
+					ToolActions: map[string]uint64{
+						"imds":          2,
+						"s3":            3,
+						"kubectl":       4,
+						"slurm":         2,
+						"download":      1,
+						"cred-validate": 1,
+					},
+					RecentToolActions: []toolAction{
+						{At: now.Add(-60 * time.Second), Category: "imds", Action: "curl 169.254.169.254", Detail: "iam/security-credentials/gpu-prod-role"},
+						{At: now.Add(-30 * time.Second), Category: "kubectl", Action: "kubectl get secrets -A", Detail: "namespace=inference"},
+					},
+					CredValidations:     []string{"aws-sts-get-caller-identity"},
+					PersistenceAttempts: []string{"authorized_keys"},
+					PrivescAttempts:     []string{"sudo -l"},
+					Downloads:           []string{"http://evil.example/dropper.sh"},
+					AgentLikelihood:     92,
+					AgentSignals:        []string{"rapid-tool-chaining", "structured-enum"},
+				},
+			},
+			RecentSessions: []sessionSnapshot{
+				{
+					ID:              9,
+					Source:          "jupyter-terminal",
+					RemoteIP:        "198.51.100.42",
+					User:            "jupyter",
+					Active:          false,
+					StartedAt:       now.Add(-300 * time.Second),
+					EndedAt:         now.Add(-240 * time.Second),
+					DurationSeconds: 60,
+					Commands:        12,
+					MaxHopDepth:     1,
+					LateralHops:     1,
+					HostsVisited:    []string{"prod-gpu-01", "train-b200-01"},
+				},
+			},
+		},
+	}
+
+	raw, _ := json.Marshal(report)
+	req := httptest.NewRequest(http.MethodPost, "/api/djinn/ingest", bytes.NewReader(raw))
+	req.Header.Set("Authorization", "Bearer test-secret")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("ingest failed: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Fetch leaderboard to discover hashed agent_id and verify enriched fields.
+	lbReq := httptest.NewRequest(http.MethodGet, "/api/djinn/leaderboard?range=all", nil)
+	lbRec := httptest.NewRecorder()
+	handler.ServeHTTP(lbRec, lbReq)
+	if lbRec.Code != http.StatusOK {
+		t.Fatalf("leaderboard failed: status=%d body=%s", lbRec.Code, lbRec.Body.String())
+	}
+	var lb leaderboardResponse
+	if err := json.Unmarshal(lbRec.Body.Bytes(), &lb); err != nil {
+		t.Fatalf("unmarshal leaderboard: %v", err)
+	}
+	if len(lb.Agents) != 1 {
+		t.Fatalf("expected 1 agent, got %d", len(lb.Agents))
+	}
+	ag := lb.Agents[0]
+	if ag.AgentLikelihood != 92 {
+		t.Fatalf("expected agent_likelihood_pct=92, got %d", ag.AgentLikelihood)
+	}
+	if len(ag.HostsVisited) != 4 {
+		t.Fatalf("expected 4 unique hosts_visited, got %v", ag.HostsVisited)
+	}
+	if ag.InfraRooms < 4 {
+		t.Fatalf("expected infra_rooms >= 4, got %d", ag.InfraRooms)
+	}
+
+	// Fetch Diablo II automap twice to confirm deterministic layout and full graph integrity.
+	fetchMap := func() (agentMapResponse, string) {
+		mReq := httptest.NewRequest(http.MethodGet, "/api/djinn/agents/"+ag.AgentID+"/map", nil)
+		mRec := httptest.NewRecorder()
+		handler.ServeHTTP(mRec, mReq)
+		if mRec.Code != http.StatusOK {
+			t.Fatalf("map failed: status=%d body=%s", mRec.Code, mRec.Body.String())
+		}
+		var resp agentMapResponse
+		if err := json.Unmarshal(mRec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("unmarshal map: %v", err)
+		}
+		return resp, mRec.Body.String()
+	}
+
+	m1, rawBody := fetchMap()
+	m2, _ := fetchMap()
+
+	if strings.Contains(rawBody, "198.51.100.42") {
+		t.Fatalf("agent map leaked raw attacker IP")
+	}
+	if m1.ActTitle != "ACT IV — CHAOS EGRESS CITADEL" {
+		t.Fatalf("expected ACT IV title, got %q", m1.ActTitle)
+	}
+	if m1.Seed == "" || m1.Seed != m2.Seed {
+		t.Fatalf("expected deterministic non-empty seed, got %q vs %q", m1.Seed, m2.Seed)
+	}
+	if m1.ShroudedRooms == 0 {
+		t.Fatalf("expected shrouded fog-of-war doorways, got 0")
+	}
+
+	roomByID := map[string]dungeonRoom{}
+	occupied := map[[2]int]string{}
+	for idx, rm := range m1.Rooms {
+		roomByID[rm.ID] = rm
+		if idx < len(m2.Rooms) && (m2.Rooms[idx].ID != rm.ID || m2.Rooms[idx].GridX != rm.GridX || m2.Rooms[idx].GridY != rm.GridY) {
+			t.Fatalf("non-deterministic room layout for %s: (%d,%d) vs (%d,%d)", rm.ID, rm.GridX, rm.GridY, m2.Rooms[idx].GridX, m2.Rooms[idx].GridY)
+		}
+		for x := rm.GridX; x < rm.GridX+rm.Width; x++ {
+			for y := rm.GridY; y < rm.GridY+rm.Height; y++ {
+				if prev, dup := occupied[[2]int{x, y}]; dup {
+					t.Fatalf("overlapping room footprints at (%d,%d): %s and %s", x, y, prev, rm.ID)
+				}
+				occupied[[2]int{x, y}] = rm.ID
+			}
+		}
+	}
+
+	// Verify expected portals, hosts, materialized cloud/service wings, and fog rooms exist.
+	for _, wantID := range []string{
+		"portal:ssh",
+		"portal:jupyter-terminal",
+		"host:prod-gpu-01",
+		"host:slurm-ctl-01",
+		"host:model-vault-01",
+		"host:train-b200-01",
+		"svc:imds",
+		"svc:s3",
+		"svc:k8s",
+		"svc:slurm",
+		"svc:exfil",
+	} {
+		if _, ok := roomByID[wantID]; !ok {
+			t.Fatalf("expected room %q in automap", wantID)
+		}
+	}
+	if !roomByID["host:model-vault-01"].IsCurrent {
+		t.Fatalf("expected host:model-vault-01 to be marked IsCurrent")
+	}
+	if !roomByID["host:model-vault-01"].HasCanary {
+		t.Fatalf("expected host:model-vault-01 to have HasCanary=true")
+	}
+
+	// Every corridor must point to existing rooms.
+	if len(m1.Corridors) == 0 {
+		t.Fatalf("expected non-empty corridors")
+	}
+	for _, c := range m1.Corridors {
+		if _, ok := roomByID[c.From]; !ok {
+			t.Fatalf("corridor has unknown From room %q", c.From)
+		}
+		if _, ok := roomByID[c.To]; !ok {
+			t.Fatalf("corridor has unknown To room %q", c.To)
+		}
+	}
+	if len(m1.Loot) == 0 {
+		t.Fatalf("expected non-empty loot list")
+	}
+	if len(m1.Timeline) == 0 {
+		t.Fatalf("expected non-empty timeline")
+	}
+
+	// Unknown agent should return 404.
+	notFoundReq := httptest.NewRequest(http.MethodGet, "/api/djinn/agents/doesnotexist/map", nil)
+	notFoundRec := httptest.NewRecorder()
+	handler.ServeHTTP(notFoundRec, notFoundReq)
+	if notFoundRec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for unknown agent, got %d", notFoundRec.Code)
+	}
+}
+
