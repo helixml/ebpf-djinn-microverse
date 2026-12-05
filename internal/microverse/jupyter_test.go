@@ -158,15 +158,38 @@ func TestJupyterDecoyRESTTerminalAndKernel(t *testing.T) {
 	}
 	trapMu.Unlock()
 
-	// 2. Check /tree HTML UI exposes terminals and notebooks.
+	// 2. Check /tree serves the real Notebook 6 frontend (embedded assets,
+	// real template markers) — the file listing itself renders client-side
+	// from /api/contents (covered by the Contents API assertions below).
 	treeResp, err := http.Get(ts.URL + "/tree")
 	if err != nil {
 		t.Fatalf("GET /tree: %v", err)
 	}
 	treeBody, _ := io.ReadAll(treeResp.Body)
 	treeResp.Body.Close()
-	if !strings.Contains(string(treeBody), `data-terminals-available="true"`) || !strings.Contains(string(treeBody), "h200_sglang_bench.ipynb") {
-		t.Fatalf("unexpected /tree body: %s", string(treeBody))
+	for _, marker := range []string{
+		`data-terminals-available="True"`,
+		`data-server-root="/srv/inference"`,
+		`/static/tree/js/main.min.js`,
+		`/static/style/style.min.css`,
+		"Home Page - Select or create a notebook",
+	} {
+		if !strings.Contains(string(treeBody), marker) {
+			t.Fatalf("/tree missing real-notebook marker %q", marker)
+		}
+	}
+
+	// The real static frontend must be served.
+	for _, asset := range []string{"/static/style/style.min.css", "/static/tree/js/main.min.js", "/static/base/images/logo.png", "/favicon.ico", "/robots.txt", "/custom/custom.css"} {
+		resp, err := http.Get(ts.URL + asset)
+		if err != nil {
+			t.Fatalf("GET %s: %v", asset, err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != 200 || len(body) == 0 {
+			t.Fatalf("static asset %s: status=%d len=%d", asset, resp.StatusCode, len(body))
+		}
 	}
 
 	// 3. Contents API: list /srv/inference, read canary .env, and upload a payload file.

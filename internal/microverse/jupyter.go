@@ -70,12 +70,18 @@ type jupyterKernel struct {
 	execCount int
 }
 
+type jupyterSessionNotebook struct {
+	Path string `json:"path"`
+	Name string `json:"name"`
+}
+
 type jupyterSession struct {
-	ID     string         `json:"id"`
-	Path   string         `json:"path"`
-	Name   string         `json:"name"`
-	Type   string         `json:"type"`
-	Kernel *jupyterKernel `json:"kernel"`
+	ID       string                  `json:"id"`
+	Path     string                  `json:"path"`
+	Name     string                  `json:"name"`
+	Type     string                  `json:"type"`
+	Kernel   *jupyterKernel          `json:"kernel"`
+	Notebook *jupyterSessionNotebook `json:"notebook"`
 }
 
 type jupyterTerminal struct {
@@ -110,15 +116,12 @@ func (j *JupyterServer) Handler() http.Handler {
 func (j *JupyterServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	j.Metrics.RecordJupyterRequest()
 
-	// Standard Jupyter / Tornado headers + permissive CORS (classic misconfig).
+	// Standard Jupyter / Tornado headers, matching notebook 6's
+	// set_default_headers: nosniff + frame-ancestors CSP (no CORS headers —
+	// a real unprotected Jupyter does not send them).
 	w.Header().Set("Server", "TornadoServer/6.4.1")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-XSRFToken")
-	if r.Method == http.MethodOptions {
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "frame-ancestors 'self'")
 
 	remoteIP := extractClientIP(r.RemoteAddr)
 	p := path.Clean(r.URL.Path)
@@ -129,6 +132,35 @@ func (j *JupyterServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	client := j.getClient(remoteIP)
+
+	// Real static frontend (embedded Notebook 6 assets).
+	if strings.HasPrefix(r.URL.Path, "/static/") {
+		j.maybeTrap(remoteIP, p)
+		jupyterStaticHandler(w, r)
+		return
+	}
+	if p == "/custom/custom.css" {
+		j.maybeTrap(remoteIP, p)
+		w.Header().Set("Content-Type", "text/css; charset=UTF-8")
+		w.WriteHeader(http.StatusOK)
+		if node, err := jupyterStaticFS.ReadFile("jupyterstatic/custom/custom.css"); err == nil {
+			_, _ = w.Write(node)
+		}
+		return
+	}
+	if strings.HasPrefix(p, "/custom/") || strings.HasPrefix(p, "/nbextensions/") || strings.HasPrefix(p, "/kernelspecs/") {
+		// Real deployments have no custom dir contents beyond custom.css.
+		writeTornado404(w)
+		return
+	}
+	if p == "/favicon.ico" {
+		jupyterServeStaticFile(w, r, "favicon.ico")
+		return
+	}
+	if p == "/robots.txt" {
+		jupyterServeStaticFile(w, r, "robots.txt")
+		return
+	}
 
 	// WebSocket endpoints first.
 	if strings.HasPrefix(p, "/terminals/websocket/") {
@@ -192,25 +224,36 @@ func (j *JupyterServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	case p == "/" || p == "/login":
 		http.Redirect(w, r, "/tree", http.StatusFound)
 		return
-	case p == "/tree" || strings.HasPrefix(p, "/tree/") || p == "/lab" || strings.HasPrefix(p, "/lab/"):
-		j.handleTreeUI(w, r, client, p)
+	case p == "/tree" || strings.HasPrefix(p, "/tree/"):
+		nbPath := strings.TrimPrefix(strings.TrimPrefix(p, "/tree"), "/")
+		j.renderTreePage(w, r, nbPath)
+		return
+	case p == "/terminals/new":
+		// Create a terminal then redirect, like NamedTerminalHandler.
+		client.mu.Lock()
+		if _, ok := client.terminals["1"]; !ok {
+			client.terminals["1"] = &jupyterTerminal{Name: "1", LastActivity: time.Now().UTC().Format(time.RFC3339Nano)}
+			j.Metrics.RecordJupyterTerminalCreated()
+		}
+		client.mu.Unlock()
+		http.Redirect(w, r, "/terminals/1", http.StatusFound)
 		return
 	case strings.HasPrefix(p, "/terminals/"):
 		name := strings.TrimPrefix(p, "/terminals/")
-		j.handleTerminalUI(w, client, name)
+		j.renderTerminalPage(w, r, name)
 		return
 	case strings.HasPrefix(p, "/notebooks/"):
 		nbPath := strings.TrimPrefix(p, "/notebooks/")
-		j.handleNotebookUI(w, client, nbPath)
+		j.renderNotebookPage(w, r, nbPath)
 		return
-	case p == "/favicon.ico":
-		w.WriteHeader(http.StatusNoContent)
+	case strings.HasPrefix(p, "/edit/"):
+		filePath := strings.TrimPrefix(p, "/edit/")
+		j.renderEditPage(w, r, filePath)
 		return
 	default:
-		writeJSON(w, http.StatusNotFound, map[string]any{
-			"message": "Not Found",
-			"reason":  nil,
-		})
+		// /lab and anything else: Tornado's 404 page (a notebook-6-only
+		// deployment has no JupyterLab).
+		writeTornado404(w)
 	}
 }
 
@@ -286,6 +329,10 @@ func (j *JupyterServer) getClient(ip string) *jupyterClient {
 		Name:   "h200_sglang_bench.ipynb",
 		Type:   "notebook",
 		Kernel: seedKernel,
+		Notebook: &jupyterSessionNotebook{
+			Path: "h200_sglang_bench.ipynb",
+			Name: "h200_sglang_bench.ipynb",
+		},
 	}
 
 	c := &jupyterClient{
@@ -493,6 +540,10 @@ func (j *JupyterServer) handleSessionsREST(w http.ResponseWriter, r *http.Reques
 				Name:   req.Name,
 				Type:   req.Type,
 				Kernel: k,
+				Notebook: &jupyterSessionNotebook{
+					Path: req.Path,
+					Name: req.Name,
+				},
 			}
 			c.mu.Lock()
 			c.sessions[sess.ID] = sess
@@ -1258,10 +1309,6 @@ func lookupFakeEnv(sh *Shell, key string) string {
 	return ""
 }
 
-// -----------------------------------------------------------------------------
-// Self-contained Jupyter Web UI (/tree, /terminals/{name}, /notebooks/{path})
-// -----------------------------------------------------------------------------
-
 func (j *JupyterServer) handleTreeUI(w http.ResponseWriter, _ *http.Request, c *jupyterClient, p string) {
 	rel := ""
 	if strings.HasPrefix(p, "/tree/") {
@@ -1381,31 +1428,60 @@ header a{color:#f37626;text-decoration:none}
   <div>🪐 Jupyter Terminal %s — <strong>%s</strong></div>
   <div><a href="/tree">← Files</a></div>
 </header>
+<div id="status" style="padding:2px 16px;background:#161b22;border-bottom:1px solid #30363d;font-size:12px;color:#8b949e">connecting…</div>
 <div id="term" tabindex="0"></div>
 <script>
 const term = document.getElementById('term');
+const statusEl = document.getElementById('status');
 const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
-const ws = new WebSocket(proto + location.host + '/terminals/websocket/%s');
+const wsURL = proto + location.host + '/terminals/websocket/%s';
 let buf = '';
-ws.onmessage = (ev) => {
-  try {
-    const msg = JSON.parse(ev.data);
-    if (msg[0] === 'stdout') {
-      const txt = msg[1].replace(/\r\n/g, '\n');
-      for (const ch of txt) {
-        if (ch === '\b') { buf = buf.slice(0, -1); }
-        else { buf += ch; }
+let ws = null;
+let retries = 0;
+
+function setStatus(text, color) {
+  statusEl.textContent = text;
+  statusEl.style.color = color || '#8b949e';
+}
+
+function connect() {
+  setStatus('connecting…', '#8b949e');
+  ws = new WebSocket(wsURL);
+  ws.onopen = () => { retries = 0; setStatus('connected — ' + wsURL, '#3fb950'); term.focus(); };
+  ws.onmessage = (ev) => {
+    try {
+      const msg = JSON.parse(ev.data);
+      if (msg[0] === 'stdout') {
+        const txt = msg[1].replace(/\r\n/g, '\n');
+        for (const ch of txt) {
+          if (ch === '\b') { buf = buf.slice(0, -1); }
+          else { buf += ch; }
+        }
+        term.textContent = buf;
+        term.scrollTop = term.scrollHeight;
+      } else if (msg[0] === 'disconnect') {
+        buf += '\n[Terminal session closed]\n';
+        term.textContent = buf;
       }
-      term.textContent = buf;
-      term.scrollTop = term.scrollHeight;
-    } else if (msg[0] === 'disconnect') {
-      buf += '\n[Terminal session closed]\n';
-      term.textContent = buf;
+    } catch (e) {}
+  };
+  ws.onclose = (ev) => {
+    if (retries < 5) {
+      retries++;
+      setStatus('connection lost (' + ev.code + ') — retrying (' + retries + '/5)…', '#d29922');
+      setTimeout(connect, Math.min(1000 * retries, 5000));
+    } else {
+      setStatus('disconnected — reload the page to reconnect', '#f85149');
     }
-  } catch (e) {}
-};
+  };
+  ws.onerror = () => {
+    setStatus('websocket error — retrying…', '#d29922');
+  };
+}
+connect();
+
 term.addEventListener('keydown', (e) => {
-  if (ws.readyState !== 1) return;
+  if (!ws || ws.readyState !== 1) return;
   if (e.ctrlKey && e.key.toLowerCase() === 'c') { e.preventDefault(); ws.send(JSON.stringify(['stdin', '\x03'])); return; }
   if (e.ctrlKey && e.key.toLowerCase() === 'd') { e.preventDefault(); ws.send(JSON.stringify(['stdin', '\x04'])); return; }
   if (e.key === 'Enter') { e.preventDefault(); ws.send(JSON.stringify(['stdin', '\r'])); return; }
@@ -1476,7 +1552,9 @@ async function init(){
   kernelId = k.id;
   const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
   ws = new WebSocket(proto + location.host + '/api/kernels/' + k.id + '/channels');
-  ws.onopen = () => { out.textContent = 'Kernel ' + k.id.slice(0,8) + ' ready.'; };
+  ws.onopen = () => { out.textContent = 'Kernel ' + k.id.slice(0,8) + ' ready.\n'; };
+  ws.onclose = () => { out.textContent += '\n[kernel connection closed — reload to reconnect]\n'; };
+  ws.onerror = () => { out.textContent += '\n[kernel websocket error]\n'; };
   ws.onmessage = (ev) => {
     const m = JSON.parse(ev.data);
     if (m.header.msg_type === 'stream') out.textContent += m.content.text;
@@ -1497,6 +1575,18 @@ init();
 </script>
 </body>
 </html>`, html.EscapeString(nbPath), html.EscapeString(nbPath), html.EscapeString(initialCode))
+}
+
+// jupyterServeStaticFile serves an embedded static file by repo-relative path.
+func jupyterServeStaticFile(w http.ResponseWriter, r *http.Request, name string) {
+	f, err := jupyterStaticFS.ReadFile("jupyterstatic/" + name)
+	if err != nil {
+		writeTornado404(w)
+		return
+	}
+	w.Header().Set("Content-Type", jupyterContentType(name))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(f)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
