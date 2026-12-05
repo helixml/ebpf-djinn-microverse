@@ -259,6 +259,8 @@ type agentEntry struct {
 	Users             []string `json:"users"`
 	Nodes             []string `json:"nodes"`
 	HostsVisited      []string `json:"hosts_visited,omitempty"`
+	ExploredHosts     int      `json:"explored_hosts"`
+	EntryPoints       int      `json:"entry_points"`
 	InfraRooms        int      `json:"infra_rooms"`
 	AgentLikelihood   int      `json:"agent_likelihood_pct,omitempty"`
 	AgentSignals      []string `json:"agent_signals,omitempty"`
@@ -1422,6 +1424,8 @@ func buildLeaderboard(app core.App, qp queryParams, now time.Time) (leaderboardR
 		ag.entry.Users = sortedKeys(ag.users)
 		ag.entry.Nodes = sortedKeys(ag.nodes)
 		ag.entry.HostsVisited = sortedKeys(ag.hosts)
+		ag.entry.ExploredHosts = len(ag.hosts)
+		ag.entry.EntryPoints = len(ag.sources)
 		ag.entry.InfraRooms = len(ag.sources) + len(ag.hosts) + len(ag.services)
 		ag.entry.AgentSignals = sortedKeys(ag.signals)
 		agents = append(agents, ag.entry)
