@@ -1,6 +1,7 @@
 package microverse
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -97,7 +98,7 @@ func TestH200SGLangConsistencyAndPipelines(t *testing.T) {
 		t.Fatalf("expected 8 scheduler processes, got out=%q code=%d", out, code)
 	}
 
-	out, code, _ = sh.Execute("ss -tlnp | grep 30000 && curl -s http://127.0.0.1:30000/v1/models")
+	out, code, _ = sh.Execute(fmt.Sprintf("ss -tlnp | grep 30000 && curl -s -H \"Authorization: Bearer %s\" http://127.0.0.1:30000/v1/models", DecoySGLangAPIKey))
 	if code != 0 || !strings.Contains(out, "44088") || !strings.Contains(out, "DeepSeek-V3-0324") {
 		t.Fatalf("expected chained ss + local sglang curl response, got out=%q code=%d", out, code)
 	}
@@ -110,7 +111,7 @@ func TestH200SGLangConsistencyAndPipelines(t *testing.T) {
 }
 
 func TestProceduralSupercomputerLateralMovement(t *testing.T) {
-	sh := NewShell("karolis", "100.103.24.53", "prod-gpu-01")
+	sh := NewShell("deploy", "100.103.24.53", "prod-gpu-01")
 	var events []string
 	sh.OnEvent = func(msg string) { events = append(events, msg) }
 
@@ -216,8 +217,8 @@ func TestMetricsCollectionAndExposition(t *testing.T) {
 	sh.Execute("cat /srv/inference/.env")
 	sh.Execute("cat /etc/hostname")
 	sh.Execute("nmap -sn 10.42.0.0/24")
-	sh.Execute("ssh slurm-ctl-01")
-	sh.Execute("ssh train-b200-01")
+	sh.Execute("ssh deploy@slurm-ctl-01")
+	sh.Execute("ssh deploy@train-b200-01")
 	sh.Execute("tail -n 2 /var/log/training/megatron.log")
 	sh.Execute("scp model-vault-01:/mnt/lustre/weights/MANIFEST.json /tmp/")
 	sh.Execute("echo payload > /tmp/drop.sh")

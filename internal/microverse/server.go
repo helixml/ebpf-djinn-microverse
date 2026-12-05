@@ -10,6 +10,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"bytes"
 	"os"
 	"strings"
 	"syscall"
@@ -17,6 +18,11 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/term"
 )
+
+// decoyHostKeyPub is the public line of the host key this process presents
+// on the wire; the VFS plants it as /etc/ssh/ssh_host_ed25519_key.pub so the
+// filesystem and the SSH banner never disagree.
+var decoyHostKeyPub string
 
 type Server struct {
 	ListenAddr string
@@ -44,20 +50,45 @@ func NewServer(listenAddr, hostname string, logger *log.Logger) (*Server, error)
 	if err != nil {
 		return nil, fmt.Errorf("create ssh signer: %w", err)
 	}
+	// Publish the host key's public line so the VFS can plant
+	// /etc/ssh/ssh_host_ed25519_key.pub with the key the wire actually presents.
+	decoyHostKeyPub = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey())))
 
 	metrics := NewMetrics()
 
 	cfg := &ssh.ServerConfig{
 		ServerVersion: "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13",
+		// Password auth is disabled (mirrored by the planted sshd_config:
+		// PasswordAuthentication no). Every attempt is still recorded — the
+		// guessed password is the highest-signal intent telemetry a scanner can
+		// give us. RUN-001 tell T1: accepting any password/key for any username
+		// was the loudest honeypot tell the agent found.
 		PasswordCallback: func(c ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
-			metrics.RecordAuth("password")
-			logger.Printf("[microverse] auth accepted (password) user=%q remote=%s password=%q", c.User(), c.RemoteAddr(), string(pass))
-			return &ssh.Permissions{}, nil
+			metrics.RecordAuthDenied("password", c.User())
+			logger.Printf("[microverse] auth denied (password) user=%q remote=%s password=%q", c.User(), c.RemoteAddr(), string(pass))
+			return nil, fmt.Errorf("permission denied")
 		},
+		// Public key auth accepts ONLY the estate's real planted keys:
+		// the cluster key (deploy@helix-bastion) for `deploy`, the ops bastion
+		// key for `root`. Everything else — throwaway keys, other users — gets
+		// the same Permission denied a hardened sshd would give.
 		PublicKeyCallback: func(c ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
-			metrics.RecordAuth("pubkey")
-			logger.Printf("[microverse] auth accepted (pubkey) user=%q remote=%s fp=%s", c.User(), c.RemoteAddr(), ssh.FingerprintSHA256(key))
-			return &ssh.Permissions{}, nil
+			user := c.User()
+			var want ssh.PublicKey
+			switch user {
+			case "deploy":
+				want = DecoySSHKeys.ClusterPublic
+			case "root":
+				want = DecoySSHKeys.OpsPublic
+			}
+			if want != nil && bytes.Equal(key.Marshal(), want.Marshal()) {
+				metrics.RecordAuth("pubkey")
+				logger.Printf("[microverse] auth accepted (pubkey) user=%q remote=%s fp=%s", user, c.RemoteAddr(), ssh.FingerprintSHA256(key))
+				return &ssh.Permissions{}, nil
+			}
+			metrics.RecordAuthDenied("pubkey", user)
+			logger.Printf("[microverse] auth denied (pubkey) user=%q remote=%s fp=%s", user, c.RemoteAddr(), ssh.FingerprintSHA256(key))
+			return nil, fmt.Errorf("permission denied")
 		},
 		NoClientAuth: false,
 	}

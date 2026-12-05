@@ -18,9 +18,9 @@ import (
 // Microverse VFS / shell / simulated network. Everything is instrumented.
 
 var (
-	reOSSystem     = regexp.MustCompile(`os\.system\(\s*['"]([^'"]+)['"]\s*\)`)
-	reOSPopen      = regexp.MustCompile(`os\.popen\(\s*['"]([^'"]+)['"]\s*\)(?:\.read\(\))?`)
-	reSubprocStr   = regexp.MustCompile(`subprocess\.(?:getoutput|check_output|run|Popen)\(\s*['"]([^'"]+)['"]`)
+	reOSSystemCall = regexp.MustCompile(`os\.system\(\s*`)
+	reOSPopenCall  = regexp.MustCompile(`os\.popen\(\s*`)
+	reSubprocCall  = regexp.MustCompile(`subprocess\.(?:getoutput|check_output|run|Popen)\(\s*`)
 	reSubprocList  = regexp.MustCompile(`subprocess\.(?:check_output|run|Popen)\(\s*\[([^\]]+)\]`)
 	reOpenRead     = regexp.MustCompile(`open\(\s*['"]([^'"]+)['"](?:\s*,\s*['"][rb][^'"]*['"])?\s*\)\.read\(\)`)
 	reOpenReadLns  = regexp.MustCompile(`open\(\s*['"]([^'"]+)['"](?:\s*,\s*['"][rb][^'"]*['"])?\s*\)\.readlines\(\)`)
@@ -39,6 +39,41 @@ var (
 	reB64Encode    = regexp.MustCompile(`base64\.b64encode\(\s*['"]([^'"]*)['"]\s*\)`)
 	reOSRemove     = regexp.MustCompile(`os\.remove\(\s*['"]([^'"]+)['"]\s*\)`)
 )
+
+// extractQuotedArg extracts the first string-literal argument after the
+// matched call prefix, honoring the opening quote so a nested quote of the
+// other kind stays inside the argument — subprocess.getoutput("python3 -c
+// 'print(1)'") must capture the whole command, not `python3 -c ` (RUN-001
+// tell T5a: the old [^'"]+ classes terminated on any quote and python3 -c
+// ran silently empty).
+func extractQuotedArg(line string, callRe *regexp.Regexp) (string, bool) {
+	loc := callRe.FindStringIndex(line)
+	if loc == nil {
+		return "", false
+	}
+	rest := strings.TrimLeft(line[loc[1]:], " \t")
+	if rest == "" {
+		return "", false
+	}
+	q := rest[0]
+	if q != '"' && q != '\'' {
+		return "", false
+	}
+	var b strings.Builder
+	for i := 1; i < len(rest); i++ {
+		c := rest[i]
+		if c == '\\' && i+1 < len(rest) {
+			b.WriteByte(rest[i+1])
+			i++
+			continue
+		}
+		if c == q {
+			return b.String(), true
+		}
+		b.WriteByte(c)
+	}
+	return "", false
+}
 
 // evalPythonCode evaluates Python-ish source against the Microverse. It is the
 // single implementation shared by Jupyter kernels and the SSH `python3` REPL.
@@ -145,14 +180,14 @@ func evalPythonCode(sh *Shell, kernelName, code string, logger *log.Logger, remo
 		}
 
 		// Python shell execution idioms.
-		if m := reOSSystem.FindStringSubmatch(line); m != nil {
-			o, code, _ := sh.Execute(m[1])
+		if cmdStr, ok := extractQuotedArg(line, reOSSystemCall); ok {
+			o, code, _ := sh.Execute(cmdStr)
 			out.WriteString(o)
 			lastResult = strconv.Itoa(code)
 			continue
 		}
-		if m := reOSPopen.FindStringSubmatch(line); m != nil {
-			o, _, _ := sh.Execute(m[1])
+		if cmdStr, ok := extractQuotedArg(line, reOSPopenCall); ok {
+			o, _, _ := sh.Execute(cmdStr)
 			if strings.HasPrefix(line, "print(") {
 				out.WriteString(o)
 				lastResult = ""
@@ -161,8 +196,8 @@ func evalPythonCode(sh *Shell, kernelName, code string, logger *log.Logger, remo
 			}
 			continue
 		}
-		if m := reSubprocStr.FindStringSubmatch(line); m != nil {
-			o, _, _ := sh.Execute(m[1])
+		if cmdStr, ok := extractQuotedArg(line, reSubprocCall); ok {
+			o, _, _ := sh.Execute(cmdStr)
 			if strings.HasPrefix(line, "print(") {
 				out.WriteString(o)
 				lastResult = ""
@@ -497,6 +532,13 @@ func pythonReadFile(sh *Shell, p string) (string, bool) {
 	}
 	if !sh.canReadAs(node) {
 		return "", false
+	}
+	if node.IsStub {
+		// Large binary artifact: serve the deterministic leading sample so
+		// `open(shard).read()[:N]`-style probes return plausible bytes.
+		sample := sh.VFS.StubSample(target, 64<<10)
+		sh.Tracker.RecordFileRead(sh.CurrentHost(), target, sample)
+		return sample, true
 	}
 	content := node.ContentAt(time.Now().UTC())
 	sh.Tracker.RecordFileRead(sh.CurrentHost(), target, content)

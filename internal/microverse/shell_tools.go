@@ -46,6 +46,7 @@ var knownCommandPaths = map[string]string{
 	"sha256sum": "/usr/bin/sha256sum", "md5sum": "/usr/bin/md5sum", "sha1sum": "/usr/bin/sha1sum",
 	"tar": "/usr/bin/tar", "gzip": "/usr/bin/gzip", "gunzip": "/usr/bin/gunzip", "zcat": "/usr/bin/zcat",
 	"lsof": "/usr/bin/lsof", "less": "/usr/bin/less", "more": "/usr/bin/more",
+	"sshd": "/usr/sbin/sshd", "ssh-keygen": "/usr/bin/ssh-keygen", "ssh-keyscan": "/usr/bin/ssh-keyscan",
 	"vi": "/usr/bin/vi", "vim": "/usr/bin/vim", "nano": "/usr/bin/nano", "emacs": "/usr/bin/emacs",
 	"man": "/usr/bin/man", "dig": "/usr/bin/dig", "nslookup": "/usr/bin/nslookup", "host": "/usr/bin/host",
 	"traceroute": "/usr/bin/traceroute", "tee": "/usr/bin/tee", "xargs": "/usr/bin/xargs",
@@ -479,11 +480,20 @@ func (s *Shell) cmdBase64(args []string, stdin string, hasStdin bool) (string, i
 	}
 	var data []byte
 	if file != "" {
-		c, ok := s.readNodeForCommand("base64", file)
-		if !ok {
-			return fmt.Sprintf("base64: %s: No such file or directory\n", file), 1, false
+		abs := s.resolve(file)
+		if n, ok := s.VFS.Lookup(abs); ok && !n.IsDir && n.IsStub && s.canReadAs(n) {
+			// Large binary: encode the leading deterministic bytes (a full
+			// 4 GiB encode would flood the session; pipes trim it anyway).
+			sample := s.VFS.StubSample(abs, 64<<10)
+			s.Tracker.RecordFileRead(s.CurrentHost(), abs, sample)
+			data = []byte(sample)
+		} else {
+			c, ok := s.readNodeForCommand("base64", file)
+			if !ok {
+				return fmt.Sprintf("base64: %s: No such file or directory\n", file), 1, false
+			}
+			data = []byte(strings.TrimRight(c, "\n"))
 		}
-		data = []byte(strings.TrimRight(c, "\n"))
 	} else if hasStdin {
 		data = []byte(strings.TrimRight(stdin, "\n"))
 	} else {
@@ -518,11 +528,17 @@ func (s *Shell) cmdXXD(args []string, stdin string, hasStdin bool) (string, int,
 	}
 	var content string
 	if file != "" {
-		c, ok := s.readNodeForCommand("xxd", file)
-		if !ok {
-			return fmt.Sprintf("xxd: %s: No such file or directory\n", file), 1, false
+		abs := s.resolve(file)
+		if n, ok := s.VFS.Lookup(abs); ok && !n.IsDir && n.IsStub && s.canReadAs(n) {
+			content = s.VFS.StubSample(abs, 4096)
+			s.Tracker.RecordFileRead(s.CurrentHost(), abs, content)
+		} else {
+			c, ok := s.readNodeForCommand("xxd", file)
+			if !ok {
+				return fmt.Sprintf("xxd: %s: No such file or directory\n", file), 1, false
+			}
+			content = c
 		}
-		content = c
 	} else if hasStdin {
 		content = stdin
 	} else {
@@ -579,6 +595,14 @@ func (s *Shell) cmdHashSum(algo string, args []string, stdin string, hasStdin bo
 		return b.String(), 0, false
 	}
 	for _, f := range files {
+		abs := s.resolve(f)
+		if n, ok := s.VFS.Lookup(abs); ok && !n.IsDir && n.IsStub && s.canReadAs(n) {
+			// Large binary artifact: stable per-file digest, consistent with
+			// the pipeline shortcut for `cat stub | sha256sum`.
+			s.Tracker.RecordFileRead(s.CurrentHost(), abs, s.VFS.StubSample(abs, 64))
+			fmt.Fprintf(&b, "%s  %s\n", s.VFS.StubDigestHex(abs, algo), f)
+			continue
+		}
 		c, ok := s.readNodeForCommand("hashsum", f)
 		if !ok {
 			return fmt.Sprintf("%sum: %s: No such file or directory\n", algo, f), 1, false
