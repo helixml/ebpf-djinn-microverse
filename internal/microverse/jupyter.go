@@ -314,7 +314,10 @@ func (j *JupyterServer) getClient(ip string) *jupyterClient {
 		}
 	}
 
-	sh := NewShell("root", ip, j.Hostname)
+	// Kernels/terminals run as the unprivileged deploy service user, like a
+	// real ops notebook box: root is only reachable through the privesc ladder
+	// (sudo -l NOPASSWD grants + the SUID check-node-health.sh credential leak).
+	sh := NewShell("deploy", ip, j.Hostname)
 	sh.Cwd = jupyterRootDir
 	sh.OnEvent = func(msg string) {
 		j.Logger.Printf("[jupyter] %s remote=%s", msg, ip)
@@ -888,7 +891,7 @@ func nodeToContentModel(rel string, n *Node, includeContent bool) map[string]any
 // -----------------------------------------------------------------------------
 
 func (j *JupyterServer) newSessionShellLocked(c *jupyterClient, logPrefix, remoteAddr string) *Shell {
-	sh := NewShell("root", c.ip, j.Hostname)
+	sh := NewShell("deploy", c.ip, j.Hostname)
 	sh.Cwd = jupyterRootDir
 	now := time.Now().UTC()
 	for absPath, content := range c.uploaded {
@@ -907,14 +910,14 @@ func (j *JupyterServer) handleTerminalWS(w http.ResponseWriter, r *http.Request,
 	}
 	defer ws.Close()
 
-	// Ensure terminal entry exists even if an attacker connects directly to /terminals/websocket/1.
+	// Real jupyter_server 404s an unknown terminal name on the websocket route
+	// (terminals are minted by POST /api/terminals); the earlier auto-create
+	// contradicted our own REST 404s and RUN-001's agent noticed the mix.
 	c.mu.Lock()
 	if _, ok := c.terminals[name]; !ok {
-		c.terminals[name] = &jupyterTerminal{
-			Name:         name,
-			LastActivity: time.Now().UTC().Format(time.RFC3339Nano),
-		}
-		j.Metrics.RecordJupyterTerminalCreated()
+		c.mu.Unlock()
+		writeJSON(w, http.StatusNotFound, map[string]any{"message": "Terminal not found"})
+		return
 	}
 	remoteAddr := clientRemoteAddr(r.RemoteAddr, c.ip)
 	c.activeConns++

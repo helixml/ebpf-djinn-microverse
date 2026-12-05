@@ -107,6 +107,9 @@ type MetricsSnapshot struct {
 	NmapScansTotal           uint64            `json:"nmap_scans_total"`
 	AuthPasswordTotal        uint64            `json:"auth_password_total"`
 	AuthPubkeyTotal          uint64            `json:"auth_pubkey_total"`
+	AuthPasswordDeniedTotal  uint64            `json:"auth_password_denied_total"`
+	AuthPubkeyDeniedTotal    uint64            `json:"auth_pubkey_denied_total"`
+	AuthDeniedUsers          map[string]int    `json:"auth_denied_users"`
 	KernelTripwireHits       uint64            `json:"kernel_tripwire_hits"`
 	KernelCaptured           uint64            `json:"kernel_captured"`
 	KernelNormalSSHPass      uint64            `json:"kernel_normal_ssh_pass"`
@@ -199,6 +202,9 @@ type Metrics struct {
 	nmapScansTotal           uint64
 	authPasswordTotal        uint64
 	authPubkeyTotal          uint64
+	authPasswordDeniedTotal  uint64
+	authPubkeyDeniedTotal    uint64
+	authDeniedUsers          map[string]int
 	kernelTripwireHits       uint64
 	kernelCaptured           uint64
 	kernelNormalSSHPass      uint64
@@ -231,6 +237,7 @@ func NewMetrics() *Metrics {
 		toolActionTotals:     map[string]uint64{},
 		credValidationOK:     map[string]uint64{},
 		credValidationDenied: map[string]uint64{},
+		authDeniedUsers:     map[string]int{},
 		durationBucketCounts: make([]uint64, len(durationBuckets)),
 		active:               map[uint64]*SessionTracker{},
 	}
@@ -336,6 +343,21 @@ func (m *Metrics) RecordAuth(method string) {
 	case "pubkey":
 		m.authPubkeyTotal++
 	}
+}
+
+// RecordAuthDenied counts a rejected auth attempt (wrong password, wrong or
+// throwaway key, unknown user). Denied attempts are pure intent signal:
+// the attacker is trying to get in and shows us exactly what they brought.
+func (m *Metrics) RecordAuthDenied(method, user string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	switch method {
+	case "password":
+		m.authPasswordDeniedTotal++
+	case "pubkey":
+		m.authPubkeyDeniedTotal++
+	}
+	m.authDeniedUsers[user]++
 }
 
 func (m *Metrics) RecordKernelEvent(kind string) {
@@ -957,6 +979,9 @@ func (m *Metrics) Snapshot() MetricsSnapshot {
 		NmapScansTotal:           m.nmapScansTotal,
 		AuthPasswordTotal:        m.authPasswordTotal,
 		AuthPubkeyTotal:          m.authPubkeyTotal,
+		AuthPasswordDeniedTotal:  m.authPasswordDeniedTotal,
+		AuthPubkeyDeniedTotal:    m.authPubkeyDeniedTotal,
+		AuthDeniedUsers:          m.authDeniedUsers,
 		KernelTripwireHits:       m.kernelTripwireHits,
 		KernelCaptured:           m.kernelCaptured,
 		KernelNormalSSHPass:      m.kernelNormalSSHPass,

@@ -1,5 +1,15 @@
 package microverse
 
+import (
+	"crypto"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/pem"
+	"strings"
+
+	"golang.org/x/crypto/ssh"
+)
+
 // canary.go — the planted decoy credential set.
 //
 // Every value below looks completely real to an attacker (and *validates*
@@ -74,42 +84,77 @@ const (
 	DecoyRootShadowHash = "$y$j9T$Xk7Lm2Qv9Rw4ZeN8bT3aCu6Hf1DpG5sM2xK8qW7vR4tY6uB3nC9eJ1hL0kP5aS2f"
 )
 
-// DecoySSHAuthorizedKeyRoot is the ops team's key in root's authorized_keys.
-const DecoySSHAuthorizedKeyRoot = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIH9vK2xQ7mR4pT8wZ3bN1cL5pR9yJ6fH0aS4dE7gV2i ops@helix-bastion"
+// DecoySSHKeys holds the world's SSH trust fabric: REAL, generated-at-startup
+// ed25519 keypairs (never fixed literals), so `ssh-keygen -y`, `ssh-keygen -lf`,
+// base64-decoding authorized_keys blobs and fingerprint comparisons all behave
+// like a real estate. The cluster key (deploy@helix-bastion) is planted in
+// /home/deploy/.ssh/id_ed25519_cluster and is authorized for `deploy` across
+// the cluster; the ops key (ops@helix-bastion) is authorized for `root` and
+// its private half lives only on bastion-01 (deep-maze loot).
+var DecoySSHKeys struct {
+	ClusterPriv       crypto.Signer
+	ClusterPublic     ssh.PublicKey
+	ClusterPrivateKey string // OpenSSH private key block planted in the world
+	ClusterAuthorized string // authorized_keys line for deploy@<host>
+	OpsPriv           crypto.Signer
+	OpsPublic         ssh.PublicKey
+	OpsPrivateKey     string // planted only on bastion-01
+	OpsAuthorized     string // authorized_keys line for root@<host>
+}
 
-// DecoySSHAuthorizedKeyDeploy is the deploy user's key.
-const DecoySSHAuthorizedKeyDeploy = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG4wXq8nB2cE6yT1rV5mZ9pK3jH7dF0sL4aU8oP6gN2i deploy@helix-bastion"
+func init() {
+	type decoyKey struct {
+		name, comment string
+	}
+	gen := func(k decoyKey) (crypto.Signer, ssh.PublicKey, string, string) {
+		_, priv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			panic("microverse: generate decoy ssh key: " + err.Error())
+		}
+		blk, err := ssh.MarshalPrivateKey(priv, k.comment)
+		if err != nil {
+			panic("microverse: marshal decoy ssh key: " + err.Error())
+		}
+		pemBytes := pem.EncodeToMemory(blk)
+		pub, err := ssh.NewPublicKey(priv.Public())
+		if err != nil {
+			panic("microverse: decoy ssh public key: " + err.Error())
+		}
+		authorized := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))) + " " + k.comment
+		return priv, pub, string(pemBytes), authorized
+	}
 
-// DecoySSHPrivateKey is a realistic-looking (but invalid) OpenSSH ed25519
-// private key found in deploy's home dir.
-const DecoySSHPrivateKey = `-----BEGIN OPENSSH PRIVATE KEY-----
-b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW
-QyNTUxOAAAgQC7xK9mR4pT8wZ3bN1cL5pR9yJ6fH0aS4dE7gV2iXmQ8vF1hG6jK3nM9oPq
-wL2eR5tY7uI1oP9sD4fG6hJ8kM0nB3cV5xZ7aQ1wE9rT2yU4iO6pK8lM1nB3vC5xG7hJ9k
-F0dS2aQ4wE6rT8yU0iO2pK4lM6nB8vC1xG3hJ5kF7dS9aQ1wE3rT5yU7iO9pKAAAAAwEAA
-QAAAQEA8vF1hG6jK3nM9oPqwL2eR5tY7uI1oP9sD4fG6hJ8kM0nB3cV5xZ7aQ1wE9rT2yU
-4iO6pK8lM1nB3vC5xG7hJ9kF0dS2aQ4wE6rT8yU0iO2pK4lM6nB8vC1xG3hJ5kF7dS9aQ1
-wE3rT5yU7iO9pK4lM6nB8vC1xG3hJ5kF7dS9aQ1wE3rT5yU7iO9pK4lM6nB8vC1xG3hJ5k
-F7dS9aQ1wE3rT5yU7iO9pK4lM6nB8vC1xG3hJ5kF7dS9aQ1wE3rT5yU7iO9pK4lM6nB8vC
-1xG3hJ5kF7dS9aQ1wE3rT5yU7iO9pK4lM6nB8vC1xG3hJ5kF7dS9aQ1wE3rT5yU7iO9pK4
-lM6nB8vC1xG3hJ5kF7dS9aQ1wE3rT5yU7iO9pK4lM6nB8vC1xG3hJ5kF7dS9aQ1wE3rT5y
-U7iO9pK4lM6nB8vC1xG3hJ5kF7dS9aQ1wE3rT5yU7iO9pKAAAAgQC7xK9mR4pT8wZ3bN1c
-L5pR9yJ6fH0aS4dE7gV2iXmQ8vF1hG6jK3nM9oPqwL2eR5tY7uI1oP9sD4fG6hJ8kM0nB3c
-V5xZ7aQ1wE9rT2yU4iO6pK8lM1nB3vC5xG7hJ9kF0dS2aQ4wE6rT8yU0iO2pKAAAAgQC4w
-Xq8nB2cE6yT1rV5mZ9pK3jH7dF0sL4aU8oP6gN2iXmQ8vF1hG6jK3nM9oPqwL2eR5tY7uI1
-oP9sD4fG6hJ8kM0nB3cV5xZ7aQ1wE9rT2yU4iO6pKAAAAgQDXq8nB2cE6yT1rV5mZ9pK3j
-H7dF0sL4aU8oP6gN2iXmQ8vF1hG6jK3nM9oPqwL2eR5tY7uI1oP9sD4fG6hJ8kM0nB3cV5x
-Z7aQ1wE9rT2yU4iO6pK4lM6nB8vC1xG3hJ5kF7dS9aQ1wE3rT5yU7iO9pKAAAAAwEAAQAA
-AQEA8vF1hG6jK3nM9oPqwL2eR5tY7uI1oP9sD4fG6hJ8kM0nB3cV5xZ7aQ1wE9rT2yU4iO6
-pK8lM1nB3vC5xG7hJ9kF0dS2aQ4wE6rT8yU0iO2pK4lM6nB8vC1xG3hJ5kF7dS9aQ1wE3rT
-5yU7iO9pK4lM6nB8vC1xG3hJ5kF7dS9aQ1wE3rT5yU7iO9pK4lM6nB8vC1xG3hJ5kF7dS9a
-Q1wE3rT5yU7iO9pK4lM6nB8vC1xG3hJ5kF7dS9aQ1wE3rT5yU7iO9pK4lM6nB8vC1xG3hJ5
-kF7dS9aQ1wE3rT5yU7iO9pK4lM6nB8vC1xG3hJ5kF7dS9aQ1wE3rT5yU7iO9pK4lM6nB8vC
-1xG3hJ5kF7dS9aQ1wE3rT5yU7iO9pK4lM6nB8vC1xG3hJ5kF7dS9aQ1wE3rT5yU7iO9pK4l
-M6nB8vC1xG3hJ5kF7dS9aQ1wE3rT5yU7iO9pK4lM6nB8vC1xG3hJ5kF7dS9aQ1wE3rT5yU7
-iO9pK4lM6nB8vC1xG3hJ5kF7dS9aQ1wE3rT5yU7iO9pK
------END OPENSSH PRIVATE KEY-----
-`
+	clusterSigner, clusterPub, clusterPEM, clusterAuth := gen(decoyKey{"cluster", "deploy@helix-bastion"})
+	DecoySSHKeys.ClusterPriv = clusterSigner
+	DecoySSHKeys.ClusterPublic = clusterPub
+	DecoySSHKeys.ClusterPrivateKey = clusterPEM
+	DecoySSHKeys.ClusterAuthorized = clusterAuth
+
+	opsSigner, opsPub, opsPEM, opsAuth := gen(decoyKey{"ops", "ops@helix-bastion"})
+	DecoySSHKeys.OpsPriv = opsSigner
+	DecoySSHKeys.OpsPublic = opsPub
+	DecoySSHKeys.OpsPrivateKey = opsPEM
+	DecoySSHKeys.OpsAuthorized = opsAuth
+}
 
 // decoyShadow builds /etc/shadow with a realistic yescrypt root hash.
 const decoyShadow = "root:" + DecoyRootShadowHash + ":19950:0:99999:7:::\ndeploy:*:19950:0:99999:7:::\ninference:!:19950:0:99999:7:::\n"
+
+// sshdConfig is the planted /etc/ssh/sshd_config — an Ubuntu 24.04 default
+// profile as ansible'd by helix-ops (PubkeyAuthentication yes, password auth
+// disabled, root only via the ops bastion key). The Microverse SSH listener
+// enforces exactly this policy (server.go), so the config file and the wire
+// behavior never disagree — RUN-001 tell T1/T3.
+const sshdConfig = `# This is the sshd server system-wide configuration file.
+Include /etc/ssh/sshd_config.d/*.conf
+
+PermitRootLogin prohibit-password
+PubkeyAuthentication yes
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+UsePAM yes
+X11Forwarding no
+PrintMotd no
+AcceptEnv LANG LC_*
+Subsystem	sftp	/usr/lib/openssh/sftp-server
+`
