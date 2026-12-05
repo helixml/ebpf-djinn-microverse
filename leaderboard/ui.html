@@ -1,0 +1,745 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Djinn Microverse — Global Trap Leaderboard</title>
+  <style>
+    :root {
+      --bg: #07090f;
+      --bg-elev: #0e131f;
+      --bg-card: #111827;
+      --bg-hover: #172033;
+      --border: #1e293b;
+      --border-hi: #334155;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --dim: #64748b;
+      --accent: #38bdf8;
+      --green: #34d399;
+      --amber: #fbbf24;
+      --red: #f87171;
+      --purple: #c084fc;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background:
+        radial-gradient(1200px 600px at 15% -10%, rgba(56, 189, 248, 0.09), transparent 60%),
+        radial-gradient(900px 500px at 90% -20%, rgba(192, 132, 252, 0.08), transparent 60%),
+        var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.5;
+      min-height: 100vh;
+    }
+
+    .wrap {
+      max-width: 1280px;
+      margin: 0 auto;
+      padding: 28px 20px 64px;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 24px;
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .logo {
+      width: 42px;
+      height: 42px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, rgba(56,189,248,0.22), rgba(192,132,252,0.22));
+      border: 1px solid rgba(56,189,248,0.4);
+      display: grid;
+      place-items: center;
+      font-family: var(--mono);
+      font-weight: 700;
+      font-size: 18px;
+      color: var(--accent);
+      box-shadow: 0 0 24px rgba(56, 189, 248, 0.14);
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 22px;
+      letter-spacing: -0.02em;
+      font-weight: 700;
+    }
+
+    .subtitle {
+      margin: 2px 0 0;
+      color: var(--muted);
+      font-size: 13.5px;
+    }
+
+    .status-bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 11px;
+      border-radius: 999px;
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-size: 12px;
+      font-family: var(--mono);
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 10px var(--green);
+      animation: pulse 2s infinite;
+    }
+
+    .dot.offline {
+      background: var(--dim);
+      box-shadow: none;
+      animation: none;
+    }
+
+    .dot.active {
+      background: var(--amber);
+      box-shadow: 0 0 10px var(--amber);
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.35; }
+    }
+
+    button {
+      font-family: var(--mono);
+      font-size: 12px;
+      background: var(--bg-elev);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 12px;
+      cursor: pointer;
+      transition: border-color .15s, background .15s;
+    }
+
+    button:hover {
+      border-color: var(--border-hi);
+      background: var(--bg-hover);
+    }
+
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+      gap: 14px;
+      margin-bottom: 24px;
+    }
+
+    .kpi {
+      background: linear-gradient(180deg, rgba(17,24,39,0.95), rgba(14,19,31,0.95));
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .kpi::after {
+      content: "";
+      position: absolute;
+      inset: 0 0 auto 0;
+      height: 2px;
+      background: linear-gradient(90deg, var(--kpi-color, var(--accent)), transparent);
+      opacity: 0.7;
+    }
+
+    .kpi-label {
+      font-size: 11.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      font-weight: 600;
+    }
+
+    .kpi-val {
+      margin-top: 8px;
+      font-family: var(--mono);
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .kpi-sub {
+      margin-top: 4px;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--dim);
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    .tabs {
+      display: inline-flex;
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 3px;
+      gap: 4px;
+    }
+
+    .tab {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      padding: 7px 14px;
+      border-radius: 7px;
+      font-family: var(--sans);
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .tab.active {
+      background: var(--bg-card);
+      color: var(--text);
+      box-shadow: inset 0 0 0 1px var(--border-hi);
+    }
+
+    .sort-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .sort-btn.active {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: rgba(56, 189, 248, 0.1);
+    }
+
+    .panel {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+
+    thead th {
+      text-align: left;
+      padding: 12px 14px;
+      font-family: var(--mono);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      background: var(--bg-elev);
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+
+    tbody td {
+      padding: 12px 14px;
+      border-bottom: 1px solid rgba(30, 41, 59, 0.65);
+      vertical-align: middle;
+    }
+
+    tbody tr:last-child td { border-bottom: none; }
+    tbody tr:hover { background: var(--bg-hover); }
+
+    .mono {
+      font-family: var(--mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+    .rank {
+      font-family: var(--mono);
+      font-weight: 700;
+      color: var(--dim);
+      width: 44px;
+    }
+    .rank-1 { color: #fbbf24; }
+    .rank-2 { color: #cbd5e1; }
+    .rank-3 { color: #fb923c; }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .badge-ssh { background: rgba(56,189,248,0.14); color: var(--accent); border: 1px solid rgba(56,189,248,0.28); }
+    .badge-jup { background: rgba(192,132,252,0.14); color: var(--purple); border: 1px solid rgba(192,132,252,0.28); }
+    .badge-live { background: rgba(251,191,36,0.14); color: var(--amber); border: 1px solid rgba(251,191,36,0.35); }
+    .badge-canary { background: rgba(248,113,113,0.14); color: var(--red); border: 1px solid rgba(248,113,113,0.32); }
+    .badge-online { background: rgba(52,211,153,0.14); color: var(--green); border: 1px solid rgba(52,211,153,0.32); }
+    .badge-offline { background: rgba(100,116,139,0.14); color: var(--muted); border: 1px solid rgba(100,116,139,0.3); }
+
+    .agent-id {
+      font-family: var(--mono);
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .sub {
+      display: block;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--dim);
+    }
+
+    .path {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--muted);
+      max-width: 310px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .empty {
+      padding: 46px 20px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .empty code {
+      display: inline-block;
+      margin-top: 10px;
+      padding: 6px 12px;
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--accent);
+    }
+
+    footer {
+      margin-top: 28px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 12px;
+      color: var(--dim);
+      font-family: var(--mono);
+    }
+
+    footer a { color: var(--accent); text-decoration: none; }
+    footer a:hover { text-decoration: underline; }
+
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <div class="logo">DJ</div>
+        <div>
+          <h1>Djinn Microverse Leaderboard</h1>
+          <p class="subtitle">Global eBPF honeypot telemetry — trapped agents, dwell time &amp; procedural lateral-movement depth</p>
+        </div>
+      </div>
+      <div class="status-bar">
+        <span class="pill" id="live-pill"><span class="dot" id="live-dot"></span><span id="live-text">connecting…</span></span>
+        <button id="refresh-btn" type="button">Refresh</button>
+      </div>
+    </header>
+
+    <section class="kpis">
+      <div class="kpi" style="--kpi-color: var(--amber)">
+        <div class="kpi-label">Agents Trapped</div>
+        <div class="kpi-val" id="kpi-agents">0</div>
+        <div class="kpi-sub" id="kpi-sessions">0 total sessions</div>
+      </div>
+      <div class="kpi" style="--kpi-color: var(--accent)">
+        <div class="kpi-label">Total Surfing Time</div>
+        <div class="kpi-val" id="kpi-dwell">0s</div>
+        <div class="kpi-sub" id="kpi-avg">avg 0s / session</div>
+      </div>
+      <div class="kpi" style="--kpi-color: var(--purple)">
+        <div class="kpi-label">Longest Surf</div>
+        <div class="kpi-val" id="kpi-max-dwell">0s</div>
+        <div class="kpi-sub" id="kpi-active">0 surfing right now</div>
+      </div>
+      <div class="kpi" style="--kpi-color: var(--green)">
+        <div class="kpi-label">Deepest Lateral Hop</div>
+        <div class="kpi-val" id="kpi-depth">0</div>
+        <div class="kpi-sub" id="kpi-hops">0 lateral hops</div>
+      </div>
+      <div class="kpi" style="--kpi-color: var(--red)">
+        <div class="kpi-label">Commands &amp; Canaries</div>
+        <div class="kpi-val" id="kpi-cmds">0</div>
+        <div class="kpi-sub" id="kpi-canaries">0 canary reads · 0 jupyter traps</div>
+      </div>
+      <div class="kpi" style="--kpi-color: #60a5fa">
+        <div class="kpi-label">Microverse Nodes</div>
+        <div class="kpi-val" id="kpi-nodes">0</div>
+        <div class="kpi-sub" id="kpi-nodes-sub">0 online</div>
+      </div>
+    </section>
+
+    <div class="toolbar">
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-tab="agents" type="button">Top Trapped Agents</button>
+        <button class="tab" data-tab="sessions" type="button">Trapped Sessions</button>
+        <button class="tab" data-tab="nodes" type="button">Deployed Nodes</button>
+      </div>
+
+      <div class="sort-group" id="session-sorts" style="display:none">
+        <span>Sort:</span>
+        <button class="sort-btn active" data-sort="duration" type="button">Longest Surf</button>
+        <button class="sort-btn" data-sort="depth" type="button">Deepest Hops</button>
+        <button class="sort-btn" data-sort="commands" type="button">Most Commands</button>
+        <button class="sort-btn" data-sort="recent" type="button">Most Recent</button>
+      </div>
+    </div>
+
+    <section class="panel" id="tab-agents">
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Agent</th>
+              <th>Status</th>
+              <th>Entry Vectors</th>
+              <th class="num">Surfing Time</th>
+              <th class="num">Longest</th>
+              <th class="num">Sessions</th>
+              <th class="num">Max Depth</th>
+              <th class="num">Commands</th>
+              <th class="num">Canaries</th>
+              <th>Last Seen</th>
+            </tr>
+          </thead>
+          <tbody id="agents-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel hidden" id="tab-sessions">
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Agent / User</th>
+              <th>Vector</th>
+              <th>Node</th>
+              <th class="num">Surf Time</th>
+              <th class="num">Depth</th>
+              <th class="num">Cmds</th>
+              <th class="num">Files / Canaries</th>
+              <th>Microverse Path</th>
+              <th>Started</th>
+            </tr>
+          </thead>
+          <tbody id="sessions-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel hidden" id="tab-nodes">
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Node</th>
+              <th>Status</th>
+              <th class="num">Agents</th>
+              <th class="num">Sessions</th>
+              <th class="num">Total Surf Time</th>
+              <th class="num">Max Depth</th>
+              <th class="num">Commands</th>
+              <th class="num">Jupyter Traps</th>
+              <th class="num">eBPF Hits</th>
+              <th>Last Heartbeat</th>
+            </tr>
+          </thead>
+          <tbody id="nodes-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer>
+      <span>Backed by PocketBase · Auto-refreshes every 5s · <a href="/api/djinn/leaderboard" target="_blank" rel="noopener">JSON API</a></span>
+      <span id="updated-at">—</span>
+    </footer>
+  </div>
+
+  <script>
+    const state = {
+      tab: 'agents',
+      sort: 'duration',
+      data: null,
+    };
+
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      })[c]);
+    }
+
+    function fmtDuration(sec) {
+      sec = Number(sec) || 0;
+      if (sec < 1) return sec > 0 ? sec.toFixed(1) + 's' : '0s';
+      if (sec < 60) return sec.toFixed(sec < 10 ? 1 : 0) + 's';
+      const s = Math.floor(sec % 60);
+      const m = Math.floor((sec / 60) % 60);
+      const h = Math.floor(sec / 3600);
+      if (h > 0) return `${h}h ${m}m ${s}s`;
+      return `${m}m ${s}s`;
+    }
+
+    function fmtAgo(iso) {
+      if (!iso) return '—';
+      const t = Date.parse(iso);
+      if (Number.isNaN(t)) return '—';
+      const diff = Math.max(0, Math.floor((Date.now() - t) / 1000));
+      if (diff < 5) return 'just now';
+      if (diff < 60) return diff + 's ago';
+      if (diff < 3600) return Math.floor(diff / 60) + 'm ago';
+      if (diff < 86400) return Math.floor(diff / 3600) + 'h ago';
+      return Math.floor(diff / 86400) + 'd ago';
+    }
+
+    function fmtNum(n) {
+      return (Number(n) || 0).toLocaleString();
+    }
+
+    function sourceBadge(src) {
+      const s = (src || 'ssh').toLowerCase();
+      if (s.includes('jupyter')) {
+        return `<span class="badge badge-jup">${esc(s)}</span>`;
+      }
+      return `<span class="badge badge-ssh">${esc(s)}</span>`;
+    }
+
+    function rankCell(i) {
+      const r = i + 1;
+      const cls = r <= 3 ? `rank rank-${r}` : 'rank';
+      return `<td class="${cls}">#${r}</td>`;
+    }
+
+    function render(data) {
+      const s = data.summary || {};
+      document.getElementById('kpi-agents').textContent = fmtNum(s.unique_agents);
+      document.getElementById('kpi-sessions').textContent = `${fmtNum(s.sessions_total)} trapped sessions`;
+
+      document.getElementById('kpi-dwell').textContent = fmtDuration(s.total_dwell_seconds);
+      const avg = s.sessions_total > 0 ? s.total_dwell_seconds / s.sessions_total : 0;
+      document.getElementById('kpi-avg').textContent = `avg ${fmtDuration(avg)} / session`;
+
+      document.getElementById('kpi-max-dwell').textContent = fmtDuration(s.max_session_seconds);
+      document.getElementById('kpi-active').textContent = `${fmtNum(s.sessions_active)} surfing right now`;
+
+      document.getElementById('kpi-depth').textContent = `${fmtNum(s.max_hop_depth)} hops`;
+      document.getElementById('kpi-hops').textContent = `${fmtNum(s.lateral_hops_total)} lateral jumps`;
+
+      document.getElementById('kpi-cmds').textContent = fmtNum(s.commands_total);
+      document.getElementById('kpi-canaries').textContent =
+        `${fmtNum(s.canary_files_read_total)} canary reads · ${fmtNum(s.jupyter_traps_total)} jupyter traps`;
+
+      document.getElementById('kpi-nodes').textContent = fmtNum(s.nodes_total);
+      document.getElementById('kpi-nodes-sub').textContent = `${fmtNum(s.nodes_online)} online now`;
+
+      const dot = document.getElementById('live-dot');
+      const liveText = document.getElementById('live-text');
+      if (s.sessions_active > 0) {
+        dot.className = 'dot active';
+        liveText.textContent = `${s.sessions_active} agent${s.sessions_active === 1 ? '' : 's'} surfing live`;
+      } else if (s.nodes_online > 0) {
+        dot.className = 'dot';
+        liveText.textContent = `${s.nodes_online} node${s.nodes_online === 1 ? '' : 's'} listening`;
+      } else {
+        dot.className = 'dot offline';
+        liveText.textContent = 'waiting for nodes';
+      }
+
+      renderAgents(data.agents || []);
+      renderSessions(data.sessions || []);
+      renderNodes(data.nodes || []);
+      document.getElementById('updated-at').textContent = 'updated ' + new Date().toLocaleTimeString();
+    }
+
+    function renderAgents(agents) {
+      const tbody = document.getElementById('agents-body');
+      if (!agents.length) {
+        tbody.innerHTML = `<tr><td colspan="11"><div class="empty">No trapped agents recorded yet.<br><code>djinn serve --leaderboard-url ${esc(location.origin)}</code></div></td></tr>`;
+        return;
+      }
+      tbody.innerHTML = agents.map((a, i) => `
+        <tr>
+          ${rankCell(i)}
+          <td>
+            <span class="agent-id">${esc(a.agent_id)}</span>
+            <span class="sub">${esc(a.agent_ip_masked)}${a.users && a.users.length ? ' · ' + esc(a.users.slice(0, 3).join(', ')) : ''}</span>
+          </td>
+          <td>${a.active ? '<span class="badge badge-live"><span class="dot active" style="width:6px;height:6px"></span>SURFING</span>' : '<span class="badge badge-offline">EXITED</span>'}</td>
+          <td>${(a.sources || ['ssh']).map(sourceBadge).join(' ')}</td>
+          <td class="num"><strong>${fmtDuration(a.total_dwell_seconds)}</strong></td>
+          <td class="num">${fmtDuration(a.max_session_seconds)}</td>
+          <td class="num">${fmtNum(a.sessions_total)}</td>
+          <td class="num">${fmtNum(a.max_hop_depth)}</td>
+          <td class="num">${fmtNum(a.commands_total)}</td>
+          <td class="num">${a.canary_files_read > 0 ? `<span class="badge badge-canary">${fmtNum(a.canary_files_read)}</span>` : '0'}</td>
+          <td class="mono">${fmtAgo(a.last_seen_at)}</td>
+        </tr>
+      `).join('');
+    }
+
+    function renderSessions(sessions) {
+      const tbody = document.getElementById('sessions-body');
+      if (!sessions.length) {
+        tbody.innerHTML = `<tr><td colspan="10"><div class="empty">No trapped sessions yet.</div></td></tr>`;
+        return;
+      }
+      tbody.innerHTML = sessions.map((s, i) => {
+        const path = (s.hosts_visited && s.hosts_visited.length) ? s.hosts_visited.join(' → ') : s.hostname || '—';
+        const canaryBadge = s.canary_files_read > 0
+          ? ` <span class="badge badge-canary">${fmtNum(s.canary_files_read)} canary</span>`
+          : '';
+        return `
+          <tr>
+            ${rankCell(i)}
+            <td>
+              <span class="agent-id">${esc(s.agent_id)}</span>
+              ${s.active ? ' <span class="badge badge-live">LIVE</span>' : ''}
+              <span class="sub">${esc(s.user || 'root')} @ ${esc(s.agent_ip_masked)}</span>
+            </td>
+            <td>${sourceBadge(s.source)}</td>
+            <td class="mono">${esc(s.node_label || s.node_id)}</td>
+            <td class="num"><strong>${fmtDuration(s.duration_seconds)}</strong></td>
+            <td class="num">${fmtNum(s.max_hop_depth)}</td>
+            <td class="num">${fmtNum(s.commands)}</td>
+            <td class="num">${fmtNum(s.files_read)}${canaryBadge}</td>
+            <td><div class="path" title="${esc(path)}">${esc(path)}</div></td>
+            <td class="mono">${fmtAgo(s.started_at)}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function renderNodes(nodes) {
+      const tbody = document.getElementById('nodes-body');
+      if (!nodes.length) {
+        tbody.innerHTML = `<tr><td colspan="11"><div class="empty">No Djinn Microverse nodes have checked in yet.</div></td></tr>`;
+        return;
+      }
+      tbody.innerHTML = nodes.map((n, i) => `
+        <tr>
+          ${rankCell(i)}
+          <td>
+            <span class="agent-id">${esc(n.node_label || n.node_id)}</span>
+            <span class="sub">${esc(n.node_id)} · ${esc(n.hostname || 'microverse')} · v${esc(n.version || 'dev')}</span>
+          </td>
+          <td>${n.online ? '<span class="badge badge-online"><span class="dot" style="width:6px;height:6px"></span>ONLINE</span>' : '<span class="badge badge-offline">OFFLINE</span>'}</td>
+          <td class="num">${fmtNum(n.unique_agents)}</td>
+          <td class="num">${fmtNum(n.sessions_total)}${n.sessions_active > 0 ? ` <span class="badge badge-live">${n.sessions_active}</span>` : ''}</td>
+          <td class="num"><strong>${fmtDuration(n.total_dwell_seconds)}</strong></td>
+          <td class="num">${fmtNum(n.max_hop_depth)}</td>
+          <td class="num">${fmtNum(n.commands_total)}</td>
+          <td class="num">${fmtNum(n.jupyter_traps_total)}</td>
+          <td class="num">${fmtNum(n.kernel_tripwire_hits)}</td>
+          <td class="mono">${fmtAgo(n.last_seen_at)}</td>
+        </tr>
+      `).join('');
+    }
+
+    async function load() {
+      try {
+        const res = await fetch(`/api/djinn/leaderboard?sort=${encodeURIComponent(state.sort)}&limit=100`, {
+          cache: 'no-store'
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        state.data = await res.json();
+        render(state.data);
+      } catch (err) {
+        document.getElementById('live-dot').className = 'dot offline';
+        document.getElementById('live-text').textContent = 'fetch error';
+      }
+    }
+
+    document.querySelectorAll('.tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.tab = btn.dataset.tab;
+        document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b === btn));
+        ['agents', 'sessions', 'nodes'].forEach(t => {
+          document.getElementById('tab-' + t).classList.toggle('hidden', t !== state.tab);
+        });
+        document.getElementById('session-sorts').style.display = state.tab === 'sessions' ? 'flex' : 'none';
+      });
+    });
+
+    document.querySelectorAll('.sort-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.sort = btn.dataset.sort;
+        document.querySelectorAll('.sort-btn').forEach(b => b.classList.toggle('active', b === btn));
+        load();
+      });
+    });
+
+    document.getElementById('refresh-btn').addEventListener('click', load);
+    load();
+    setInterval(load, 5000);
+  </script>
+</body>
+</html>

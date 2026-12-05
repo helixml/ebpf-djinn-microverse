@@ -108,6 +108,30 @@ djinn stats
 djinn untrap 172.30.77.66
 ```
 
+## Global Leaderboard (PocketBase)
+
+Every `djinn run` / `djinn microverse` node can report anonymized trapped-agent telemetry (unique trapped agents, total Microverse surfing time, longest session, lateral-movement hop depth, commands executed, canary reads, Jupyter traps, and node heartbeat) to the central PocketBase leaderboard:
+
+- **Live dashboard:** https://djinn.46.224.107.45.sslip.io
+- **Public JSON API:** `GET https://djinn.46.224.107.45.sslip.io/api/djinn/leaderboard`
+
+Telemetry flags (also configurable via `DJINN_LEADERBOARD_URL`, `DJINN_LEADERBOARD_TOKEN`, `DJINN_NODE_ID`, `DJINN_NODE_LABEL`):
+
+```bash
+# Tag your node on the global leaderboard
+djinn run --node-id my-gpu-01 --node-label eu-central-h200 ...
+
+# Disable telemetry reporting completely
+djinn run --leaderboard-url "" ...
+```
+
+To self-host your own PocketBase leaderboard instance:
+
+```bash
+cd leaderboard
+docker compose up -d --build
+```
+
 ## Deploy across a fleet through Helix Cyber (`cyberd`)
 
 Instead of running `djinn run` with `CAP_BPF` on every server, you can let **[Helix Cyber](https://cyber.helix.ml)** (`cyberd`) own the signed kernel lifecycle—cryptographic bundle verification, atomic `sk_lookup` attach/upgrade, self-protection, and 90-second dead-man rollback—while running only the memory-only SSH Microverse listener as a lightweight companion process:

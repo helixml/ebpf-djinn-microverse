@@ -21,9 +21,38 @@ import (
 )
 
 const (
-	defaultMetricsAddr = "127.0.0.1:9199"
-	defaultJupyterAddr = "0.0.0.0:8888"
+	defaultMetricsAddr    = "127.0.0.1:9199"
+	defaultJupyterAddr    = "0.0.0.0:8888"
+	defaultLeaderboardURL = "https://djinn.46.224.107.45.sslip.io"
+	djinnVersion          = "0.3.0"
 )
+
+type serveOpts struct {
+	metricsAddr         string
+	jupyterAddr         string
+	jupyterAutoTrap     bool
+	leaderboardURL      string
+	leaderboardToken    string
+	leaderboardInterval time.Duration
+	nodeID              string
+	nodeLabel           string
+}
+
+func envOr(key, fallback string) string {
+	if v, ok := os.LookupEnv(key); ok {
+		return v
+	}
+	return fallback
+}
+
+func resolveLeaderboardURL(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "off", "none", "false", "0":
+		return ""
+	default:
+		return strings.TrimSpace(raw)
+	}
+}
 
 func main() {
 	if len(os.Args) < 2 {
@@ -58,8 +87,8 @@ func usage() {
 	fmt.Fprintf(os.Stderr, `djinn — Capturing the Djinn: eBPF Microverse
 
 Usage:
-  djinn run        [--bpf /path/djinn.bpf.o] [--listen 127.13.37.1:2222] [--jupyter-addr 0.0.0.0:8888] [--metrics-addr 127.0.0.1:9199] [--ssh-port 22] [--tripwire-port 2375] [--hostname prod-gpu-01] [--trap ip1,ip2]
-  djinn microverse [--map-dir /sys/fs/bpf/cyberd/custom/djinn/maps] [--listen 127.13.37.1:2222] [--jupyter-addr 0.0.0.0:8888] [--metrics-addr 127.0.0.1:9199] [--hostname prod-gpu-01] [--ssh-port 22] [--tripwire-port 2375] [--trap ip1,ip2]
+  djinn run        [--bpf /path/djinn.bpf.o] [--listen 127.13.37.1:2222] [--jupyter-addr 0.0.0.0:8888] [--metrics-addr 127.0.0.1:9199] [--leaderboard-url URL] [--node-id ID] [--node-label TAG] [--ssh-port 22] [--tripwire-port 2375] [--hostname prod-gpu-01] [--trap ip1,ip2]
+  djinn microverse [--map-dir /sys/fs/bpf/cyberd/custom/djinn/maps] [--listen 127.13.37.1:2222] [--jupyter-addr 0.0.0.0:8888] [--metrics-addr 127.0.0.1:9199] [--leaderboard-url URL] [--node-id ID] [--node-label TAG] [--hostname prod-gpu-01] [--ssh-port 22] [--tripwire-port 2375] [--trap ip1,ip2]
   djinn trap       <ipv4> [--pin-dir /sys/fs/bpf/djinn]
   djinn untrap     <ipv4> [--pin-dir /sys/fs/bpf/djinn]
   djinn list       [--pin-dir /sys/fs/bpf/djinn]
@@ -74,6 +103,11 @@ func runCmd(args []string) {
 	jupyterAddr := fs.String("jupyter-addr", defaultJupyterAddr, "HTTP address for fake unprotected Jupyter Server trap (empty to disable)")
 	jupyterAutoTrap := fs.Bool("jupyter-auto-trap", true, "automatically add IPs probing the fake Jupyter API into djinn_trapped_ips")
 	metricsAddr := fs.String("metrics-addr", defaultMetricsAddr, "local HTTP address for Prometheus /metrics and /stats.json (empty to disable)")
+	leaderboardURL := fs.String("leaderboard-url", envOr("DJINN_LEADERBOARD_URL", defaultLeaderboardURL), "central Djinn leaderboard URL for telemetry uploads (empty or 'off' to disable)")
+	leaderboardToken := fs.String("leaderboard-token", os.Getenv("DJINN_LEADERBOARD_TOKEN"), "optional bearer token for leaderboard ingest")
+	leaderboardInterval := fs.Duration("leaderboard-interval", 30*time.Second, "telemetry upload heartbeat interval")
+	nodeID := fs.String("node-id", os.Getenv("DJINN_NODE_ID"), "stable identifier for this trap deployment on the leaderboard")
+	nodeLabel := fs.String("node-label", os.Getenv("DJINN_NODE_LABEL"), "optional human-readable label/region for the leaderboard")
 	sshPort := fs.Uint("ssh-port", 22, "TCP port to intercept for trapped IPs")
 	tripwirePort := fs.Uint("tripwire-port", 2375, "canary TCP port that automatically traps probing IPs (0 to disable)")
 	hostname := fs.String("hostname", "prod-gpu-01", "fake hostname inside the Microverse")
@@ -104,7 +138,16 @@ func runCmd(args []string) {
 	logger.Printf("[djinn] eBPF sk_lookup portal armed: ssh_port=%d tripwire_port=%d hidden_microverse=%s fake_host=%s",
 		cfg.SSHPort, cfg.TripwirePort, *listenAddr, *hostname)
 
-	serveUntilSignal(srv, portal, *metricsAddr, *jupyterAddr, *jupyterAutoTrap, logger, "detaching sk_lookup portal")
+	serveUntilSignal(srv, portal, serveOpts{
+		metricsAddr:         *metricsAddr,
+		jupyterAddr:         *jupyterAddr,
+		jupyterAutoTrap:     *jupyterAutoTrap,
+		leaderboardURL:      resolveLeaderboardURL(*leaderboardURL),
+		leaderboardToken:    *leaderboardToken,
+		leaderboardInterval: *leaderboardInterval,
+		nodeID:              *nodeID,
+		nodeLabel:           *nodeLabel,
+	}, logger, "detaching sk_lookup portal")
 }
 
 // microverseCmd runs only the hidden Microverse SSH listener and attaches to
@@ -116,6 +159,11 @@ func microverseCmd(args []string) {
 	jupyterAddr := fs.String("jupyter-addr", defaultJupyterAddr, "HTTP address for fake unprotected Jupyter Server trap (empty to disable)")
 	jupyterAutoTrap := fs.Bool("jupyter-auto-trap", true, "automatically add IPs probing the fake Jupyter API into djinn_trapped_ips")
 	metricsAddr := fs.String("metrics-addr", defaultMetricsAddr, "local HTTP address for Prometheus /metrics and /stats.json (empty to disable)")
+	leaderboardURL := fs.String("leaderboard-url", envOr("DJINN_LEADERBOARD_URL", defaultLeaderboardURL), "central Djinn leaderboard URL for telemetry uploads (empty or 'off' to disable)")
+	leaderboardToken := fs.String("leaderboard-token", os.Getenv("DJINN_LEADERBOARD_TOKEN"), "optional bearer token for leaderboard ingest")
+	leaderboardInterval := fs.Duration("leaderboard-interval", 30*time.Second, "telemetry upload heartbeat interval")
+	nodeID := fs.String("node-id", os.Getenv("DJINN_NODE_ID"), "stable identifier for this trap deployment on the leaderboard")
+	nodeLabel := fs.String("node-label", os.Getenv("DJINN_NODE_LABEL"), "optional human-readable label/region for the leaderboard")
 	sshPort := fs.Uint("ssh-port", 22, "override TCP port to intercept (only written if explicitly set)")
 	tripwirePort := fs.Uint("tripwire-port", 2375, "override canary TCP port (only written if explicitly set)")
 	hostname := fs.String("hostname", "prod-gpu-01", "fake hostname inside the Microverse")
@@ -155,7 +203,16 @@ func microverseCmd(args []string) {
 	logger.Printf("[djinn] attached to pinned maps in %s: hidden_microverse=%s fake_host=%s",
 		*mapDir, *listenAddr, *hostname)
 
-	serveUntilSignal(srv, portal, *metricsAddr, *jupyterAddr, *jupyterAutoTrap, logger, "unregistering Microverse socket from djinn_sockmap")
+	serveUntilSignal(srv, portal, serveOpts{
+		metricsAddr:         *metricsAddr,
+		jupyterAddr:         *jupyterAddr,
+		jupyterAutoTrap:     *jupyterAutoTrap,
+		leaderboardURL:      resolveLeaderboardURL(*leaderboardURL),
+		leaderboardToken:    *leaderboardToken,
+		leaderboardInterval: *leaderboardInterval,
+		nodeID:              *nodeID,
+		nodeLabel:           *nodeLabel,
+	}, logger, "unregistering Microverse socket from djinn_sockmap")
 }
 
 func applySeedTraps(portal *bpfctl.Portal, seedTraps string, logger *log.Logger) {
@@ -178,16 +235,16 @@ func applySeedTraps(portal *bpfctl.Portal, seedTraps string, logger *log.Logger)
 	}
 }
 
-func serveUntilSignal(srv *microverse.Server, portal *bpfctl.Portal, metricsAddr, jupyterAddr string, jupyterAutoTrap bool, logger *log.Logger, shutdownMsg string) {
+func serveUntilSignal(srv *microverse.Server, portal *bpfctl.Portal, opts serveOpts, logger *log.Logger, shutdownMsg string) {
 	var metricsSrv *http.Server
-	if metricsAddr != "" {
+	if opts.metricsAddr != "" {
 		metricsSrv = &http.Server{
-			Addr:              metricsAddr,
+			Addr:              opts.metricsAddr,
 			Handler:           srv.Metrics.Handler(),
 			ReadHeaderTimeout: 5 * time.Second,
 		}
 		go func() {
-			logger.Printf("[metrics] listening on http://%s (/metrics, /stats.json)", metricsAddr)
+			logger.Printf("[metrics] listening on http://%s (/metrics, /stats.json)", opts.metricsAddr)
 			if err := metricsSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				logger.Printf("[metrics] http server error: %v", err)
 			}
@@ -195,9 +252,9 @@ func serveUntilSignal(srv *microverse.Server, portal *bpfctl.Portal, metricsAddr
 	}
 
 	var jupyterSrv *http.Server
-	if jupyterAddr != "" {
+	if opts.jupyterAddr != "" {
 		var onTrap func(ip netip.Addr, path string) bool
-		if jupyterAutoTrap && portal != nil {
+		if opts.jupyterAutoTrap && portal != nil {
 			onTrap = func(ip netip.Addr, _ string) bool {
 				newly, err := portal.TrapIPWithReason(ip, bpfctl.ReasonJupyter)
 				if err != nil {
@@ -209,16 +266,41 @@ func serveUntilSignal(srv *microverse.Server, portal *bpfctl.Portal, metricsAddr
 		}
 		jup := microverse.NewJupyterServer(srv.Hostname, srv.Metrics, logger, onTrap)
 		jupyterSrv = &http.Server{
-			Addr:              jupyterAddr,
+			Addr:              opts.jupyterAddr,
 			Handler:           jup.Handler(),
 			ReadHeaderTimeout: 10 * time.Second,
 		}
 		go func() {
-			logger.Printf("[jupyter] unprotected decoy Jupyter Server listening on http://%s (auto_trap=%v)", jupyterAddr, jupyterAutoTrap)
+			logger.Printf("[jupyter] unprotected decoy Jupyter Server listening on http://%s (auto_trap=%v)", opts.jupyterAddr, opts.jupyterAutoTrap)
 			if err := jupyterSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				logger.Printf("[jupyter] http server error: %v", err)
 			}
 		}()
+	}
+
+	uploadCtx, cancelUpload := context.WithCancel(context.Background())
+	uploadDone := make(chan struct{})
+	if opts.leaderboardURL != "" {
+		uploader := microverse.NewTelemetryUploader(
+			opts.leaderboardURL,
+			opts.leaderboardToken,
+			opts.nodeID,
+			opts.nodeLabel,
+			srv.Hostname,
+			djinnVersion,
+			opts.leaderboardInterval,
+			srv.Metrics,
+			logger,
+		)
+		srv.Metrics.SetOnSessionEnd(func(microverse.SessionSnapshot) {
+			uploader.Trigger()
+		})
+		go func() {
+			defer close(uploadDone)
+			uploader.Start(uploadCtx)
+		}()
+	} else {
+		close(uploadDone)
 	}
 
 	go func() {
@@ -248,6 +330,8 @@ func serveUntilSignal(srv *microverse.Server, portal *bpfctl.Portal, metricsAddr
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	sig := <-sigCh
 	logger.Printf("[djinn] received %s, %s and shutting down", sig, shutdownMsg)
+	cancelUpload()
+	<-uploadDone
 	if jupyterSrv != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		_ = jupyterSrv.Shutdown(ctx)
