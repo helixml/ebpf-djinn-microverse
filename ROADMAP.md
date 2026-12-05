@@ -188,6 +188,7 @@ go test ./...`, see `internal/microverse/maze_test.go`). Where it lives:
 | Persistence round-trip (crontab spool, systemd units) | `shell_lang.go`, `shell.go` |
 | Exposed .git + git CLI, previous intruder on prod-gpu-33, pickle lures | `vfs.go`, `shell_lang.go` |
 | Per-attacker-IP persistent worlds | `world.go`, `shell.go` |
+| REAL Notebook 6 frontend (embedded assets, pre-rendered Jinja templates, Notebook-6 headers/404s, session model fix, `djinn jupyter` HTTP-only mode) | `jupyter_assets.go`, `jupyter_templates.go`, `jupytersite/`, `jupyterstatic/`, `jupyter.go` |
 | nmap full /24 scans, model-dir sync-state consistency | `cluster.go`, `vfs.go` |
 
 Deliberately **not** implemented: hack-back payload delivery (ArtexPot-style).
