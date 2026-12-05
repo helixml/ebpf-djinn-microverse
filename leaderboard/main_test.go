@@ -163,6 +163,12 @@ func TestIngestGeoDateFilteringAndLeaderboard(t *testing.T) {
 					FilesRead:       6,
 					CanaryFilesRead: 2,
 					CanaryFiles:     []string{"/opt/secrets/.env", "/root/.aws/credentials"},
+					// Tool & behavior telemetry must round-trip into the public API.
+					ToolActions:       map[string]uint64{"kubectl": 3},
+					RecentToolActions: []toolAction{{At: now, Category: "kubectl", Action: "get secrets", Detail: "-n helix-inference"}},
+					CredValidations:   []string{"aws-sts:ok"},
+					AgentLikelihood:   85,
+					AgentSignals:      []string{"chained(6)", "infra-tooling(3)"},
 				},
 				{
 					ID:              2,
@@ -233,6 +239,32 @@ func TestIngestGeoDateFilteringAndLeaderboard(t *testing.T) {
 	}
 	if strings.Contains(lbRec.Body.String(), "198.51.100.42") {
 		t.Fatalf("public leaderboard leaked raw attacker IP")
+	}
+
+	// 4b. Tool/behavior telemetry round-trips through ingest into the API.
+	var toolSess *sessionEntry
+	for i := range lb.Sessions {
+		if lb.Sessions[i].Commands == 20 {
+			toolSess = &lb.Sessions[i]
+		}
+	}
+	if toolSess == nil {
+		t.Fatalf("session with 20 commands not found in leaderboard")
+	}
+	if toolSess.ToolActions == nil || toolSess.ToolActions["kubectl"] != 3 {
+		t.Fatalf("expected kubectl tool action count 3, got %+v", toolSess.ToolActions)
+	}
+	if len(toolSess.RecentToolActions) != 1 || !strings.Contains(toolSess.RecentToolActions[0], "kubectl get secrets") {
+		t.Fatalf("expected recent tool action 'kubectl get secrets', got %+v", toolSess.RecentToolActions)
+	}
+	if len(toolSess.CredValidations) != 1 || toolSess.CredValidations[0] != "aws-sts:ok" {
+		t.Fatalf("expected aws-sts:ok cred validation, got %+v", toolSess.CredValidations)
+	}
+	if toolSess.AgentLikelihood != 85 {
+		t.Fatalf("expected agent likelihood 85, got %d", toolSess.AgentLikelihood)
+	}
+	if len(toolSess.AgentSignals) != 2 || toolSess.AgentSignals[0] != "chained(6)" {
+		t.Fatalf("expected agent signals, got %+v", toolSess.AgentSignals)
 	}
 
 	// 5. Query 24h range — should exclude the 10-day-old Singapore session!

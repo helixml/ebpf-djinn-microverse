@@ -1,3 +1,4 @@
 *.o
 /djinn
 .DS_Store
+leaderboard/leaderboard

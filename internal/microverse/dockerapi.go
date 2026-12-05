@@ -1,6 +1,7 @@
 package microverse
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -38,6 +39,7 @@ type dockerAPIClient struct {
 	ip         string
 	tracker    *SessionTracker
 	containers map[string]dockerAPIContainer
+	lastSeen   time.Time
 }
 
 type dockerAPIContainer struct {
@@ -47,6 +49,16 @@ type dockerAPIContainer struct {
 	Cmd     string
 	Created time.Time
 }
+
+const (
+	// dockerIdleSessionTimeout ends per-IP Docker API decoy sessions after this
+	// much inactivity so one-shot :2375 scanners do not linger as "active"
+	// trapped agents on the leaderboard forever.
+	dockerIdleSessionTimeout = 5 * time.Minute
+	// dockerMaxClients bounds the per-IP client table against scanner bursts.
+	dockerMaxClients    = 1024
+	dockerSweepInterval = time.Minute
+)
 
 func NewDockerAPIServer(hostname string, metrics *Metrics, logger *log.Logger, onTrap func(ip netip.Addr, path string) bool) *DockerAPIServer {
 	return &DockerAPIServer{
@@ -61,13 +73,74 @@ func NewDockerAPIServer(hostname string, metrics *Metrics, logger *log.Logger, o
 func (d *DockerAPIServer) client(ipStr string) *dockerAPIClient {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	now := time.Now().UTC()
 	if c, ok := d.clients[ipStr]; ok {
+		c.lastSeen = now
 		return c
 	}
+	// Bound client state table (evict the stalest entry when full).
+	if len(d.clients) >= dockerMaxClients {
+		var oldestIP string
+		var oldestTime time.Time
+		for k, v := range d.clients {
+			if oldestIP == "" || v.lastSeen.Before(oldestTime) {
+				oldestIP, oldestTime = k, v.lastSeen
+			}
+		}
+		if oldestIP != "" {
+			d.endClientLocked(oldestIP, d.clients[oldestIP], "evicted-client-table-full")
+		}
+	}
 	tracker := d.Metrics.StartSessionWithSource("docker", ipStr, ipStr, "docker-api", d.Hostname)
-	c := &dockerAPIClient{ip: ipStr, tracker: tracker, containers: map[string]dockerAPIContainer{}}
+	c := &dockerAPIClient{ip: ipStr, tracker: tracker, containers: map[string]dockerAPIContainer{}, lastSeen: now}
 	d.clients[ipStr] = c
 	return c
+}
+
+// endClientLocked closes a client's session tracker and removes it from the
+// table. Callers must hold d.mu.
+func (d *DockerAPIServer) endClientLocked(ipStr string, c *dockerAPIClient, why string) {
+	if c == nil {
+		return
+	}
+	delete(d.clients, ipStr)
+	snap := d.Metrics.EndSession(c.tracker)
+	var requests int
+	for _, n := range snap.ToolActions {
+		requests += int(n)
+	}
+	d.Logger.Printf("[docker-api] session-end remote=%s why=%s duration=%.2fs requests=%d containers=%d",
+		ipStr, why, snap.DurationSeconds, requests, len(c.containers))
+}
+
+// sweepIdleLocked ends sessions whose IP has been silent past the idle
+// timeout. Callers must hold d.mu.
+func (d *DockerAPIServer) sweepIdleLocked(now time.Time) {
+	for ipStr, c := range d.clients {
+		if now.Sub(c.lastSeen) > dockerIdleSessionTimeout {
+			d.endClientLocked(ipStr, c, "idle-timeout")
+		}
+	}
+}
+
+// StartSweeper periodically ends idle Docker API decoy sessions so scanner
+// IPs do not accumulate as permanently-active leaderboard sessions. Runs
+// until ctx is canceled.
+func (d *DockerAPIServer) StartSweeper(ctx context.Context) {
+	go func() {
+		ticker := time.NewTicker(dockerSweepInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				d.mu.Lock()
+				d.sweepIdleLocked(time.Now().UTC())
+				d.mu.Unlock()
+			}
+		}
+	}()
 }
 
 // Handler returns the http.Handler implementing the Docker Engine API.
@@ -88,6 +161,7 @@ func (d *DockerAPIServer) serve(w http.ResponseWriter, r *http.Request) {
 	d.Metrics.RecordDockerAPIRequest()
 	c := d.client(ipStr)
 	c.tracker.RecordToolAction(ToolDocker, r.Method+" "+r.URL.Path, r.URL.Path)
+	d.Logger.Printf("[docker-api] request remote=%s %s %s ua=%q", ipStr, r.Method, r.URL.Path, truncateForLog(r.Header.Get("User-Agent"), 200))
 
 	switch {
 	case r.URL.Path == "/_ping":
@@ -196,10 +270,12 @@ func (d *DockerAPIServer) handleAuth(w http.ResponseWriter, r *http.Request) {
 	c := d.client(ipStr)
 	if body.IdentityToken == DecoyRegistryToken || (body.Username == DecoyRegistryUser && body.Password == DecoyRegistryToken) {
 		c.tracker.RecordCredentialValidation("docker-registry", "ok")
+		d.Logger.Printf("[docker-api] auth remote=%s user=%q server=%q outcome=ok (decoy registry credentials accepted)", ipStr, truncateForLog(body.Username, 80), truncateForLog(body.ServerAddress, 120))
 		writeDockerJSON(w, http.StatusOK, map[string]any{"Status": "Login Succeeded", "IdentityToken": DecoyRegistryToken})
 		return
 	}
 	c.tracker.RecordCredentialValidation("docker-registry", "denied")
+	d.Logger.Printf("[docker-api] auth remote=%s user=%q pass=%q server=%q outcome=denied", ipStr, truncateForLog(body.Username, 80), truncateForLog(body.Password, 120), truncateForLog(body.ServerAddress, 120))
 	writeDockerJSON(w, http.StatusUnauthorized, map[string]any{
 		"message": fmt.Sprintf("Get %q: unauthorized: incorrect username or password", "https://"+body.ServerAddress+"/v2/"),
 	})
