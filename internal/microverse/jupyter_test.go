@@ -383,3 +383,90 @@ func TestJupyterDecoyRESTTerminalAndKernel(t *testing.T) {
 		}
 	}
 }
+
+func TestJupyterTrustedProxyClientIP(t *testing.T) {
+	t.Run("resolveClientIP", func(t *testing.T) {
+		cases := []struct {
+			name       string
+			remoteAddr string
+			headers    map[string]string
+			want       string
+		}{
+			{
+				name:       "loopback trusts X-Real-IP over spoofed CF-Connecting-IP",
+				remoteAddr: "127.0.0.1:41234",
+				headers: map[string]string{
+					"X-Real-IP":        "203.0.113.42",
+					"CF-Connecting-IP": "8.8.8.8",
+					"X-Forwarded-For":  "1.1.1.1, 203.0.113.42",
+				},
+				want: "203.0.113.42",
+			},
+			{
+				name:       "loopback falls back to rightmost public XFF hop",
+				remoteAddr: "127.0.0.1:41235",
+				headers: map[string]string{
+					"X-Forwarded-For": "198.51.100.1, 203.0.113.77",
+				},
+				want: "203.0.113.77",
+			},
+			{
+				name:       "private proxy trusts CF-Connecting-IP when X-Real-IP absent",
+				remoteAddr: "10.0.0.5:55555",
+				headers: map[string]string{
+					"CF-Connecting-IP": "198.51.100.25",
+				},
+				want: "198.51.100.25",
+			},
+			{
+				name:       "public direct scanner cannot spoof forwarded headers",
+				remoteAddr: "198.51.100.9:51234",
+				headers: map[string]string{
+					"X-Real-IP":        "8.8.8.8",
+					"CF-Connecting-IP": "1.1.1.1",
+					"X-Forwarded-For":  "9.9.9.9",
+				},
+				want: "198.51.100.9",
+			},
+			{
+				name:       "loopback without forwarded headers stays loopback",
+				remoteAddr: "127.0.0.1:40000",
+				want:       "127.0.0.1",
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodGet, "/api", nil)
+				req.RemoteAddr = tc.remoteAddr
+				for k, v := range tc.headers {
+					req.Header.Set(k, v)
+				}
+				if got := resolveClientIP(req); got != tc.want {
+					t.Fatalf("resolveClientIP() = %q, want %q", got, tc.want)
+				}
+			})
+		}
+	})
+
+	t.Run("proxied request traps real attacker IP", func(t *testing.T) {
+		var trapped []netip.Addr
+		jup := NewJupyterServer("prod-gpu-01", NewMetrics(), nil, func(ip netip.Addr, _ string) bool {
+			trapped = append(trapped, ip)
+			return true
+		})
+
+		req := httptest.NewRequest(http.MethodGet, "/api", nil)
+		req.RemoteAddr = "127.0.0.1:49999"
+		req.Header.Set("X-Real-IP", "203.0.113.88")
+		rr := httptest.NewRecorder()
+		jup.Handler().ServeHTTP(rr, req)
+
+		if rr.Code != http.StatusOK {
+			t.Fatalf("expected 200 OK, got %d", rr.Code)
+		}
+		if len(trapped) != 1 || trapped[0].String() != "203.0.113.88" {
+			t.Fatalf("expected trapped IP 203.0.113.88, got %v", trapped)
+		}
+	})
+}
+
