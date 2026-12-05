@@ -9,6 +9,17 @@ import (
 	"time"
 )
 
+const maxHopDepth = 16
+
+type hopFrame struct {
+	Host     *HostState
+	User     string
+	Cwd      string
+	FromIP   string
+	Entered  time.Time
+	TargetAs string // string the user typed to ssh here (for "Connection to X closed.")
+}
+
 type Shell struct {
 	User     string
 	RemoteIP string
@@ -16,30 +27,102 @@ type Shell struct {
 	Cwd      string
 	History  []string
 	Started  time.Time
+	Cluster  *Cluster
+	OnEvent  func(msg string)
+
+	stack []hopFrame
 }
 
 func NewShell(user, remoteIP, hostname string) *Shell {
 	if user == "" {
 		user = "root"
 	}
-	v := NewVFS(hostname)
-	cwd := "/root"
-	if user != "root" {
-		cwd = "/home/" + user
-		if _, ok := v.Lookup(cwd); !ok {
-			now := time.Now().UTC()
-			_ = v.MkdirAll(cwd, user, now.Add(-24*time.Hour))
-			_ = v.WriteFile(path.Join(cwd, ".bash_history"),
-				"nvidia-smi\nps aux | grep sglang\nsystemctl status sglang-server\n",
-				"-rw-------", user, now.Add(-2*time.Hour))
-		}
+	cluster := NewCluster(hostname)
+	entry := cluster.EntryHost()
+	cwd := ensureUserHome(entry.VFS, user)
+	now := time.Now().UTC()
+
+	sh := &Shell{
+		Cluster: cluster,
+		Started: now,
+		stack: []hopFrame{
+			{
+				Host:    entry,
+				User:    user,
+				Cwd:     cwd,
+				FromIP:  remoteIP,
+				Entered: now,
+			},
+		},
 	}
-	return &Shell{
-		User:     user,
-		RemoteIP: remoteIP,
-		VFS:      v,
-		Cwd:      cwd,
-		Started:  time.Now().UTC(),
+	sh.syncActive()
+	return sh
+}
+
+func ensureUserHome(v *VFS, user string) string {
+	if user == "root" {
+		return "/root"
+	}
+	home := "/home/" + user
+	if _, ok := v.Lookup(home); !ok {
+		now := time.Now().UTC()
+		_ = v.MkdirAll(home, user, now.Add(-24*time.Hour))
+		_ = v.MkdirAll(path.Join(home, ".ssh"), user, now.Add(-24*time.Hour))
+		if cfg, ok := v.Lookup("/home/deploy/.ssh/config"); ok {
+			_ = v.WriteFile(path.Join(home, ".ssh/config"), cfg.Content, "-rw-------", user, now.Add(-24*time.Hour))
+		}
+		_ = v.WriteFile(path.Join(home, ".bash_history"),
+			"nvidia-smi\nsinfo\nps aux | grep sglang\nssh slurm-ctl-01 squeue\n",
+			"-rw-------", user, now.Add(-2*time.Hour))
+	}
+	return home
+}
+
+func (s *Shell) active() *hopFrame {
+	return &s.stack[len(s.stack)-1]
+}
+
+func (s *Shell) spec() *HostSpec {
+	return s.active().Host.Spec
+}
+
+func (s *Shell) syncActive() {
+	f := s.active()
+	s.User = f.User
+	s.RemoteIP = f.FromIP
+	s.VFS = f.Host.VFS
+	s.Cwd = f.Cwd
+}
+
+func (s *Shell) CurrentHost() string {
+	return s.spec().Hostname
+}
+
+func (s *Shell) HopDepth() int {
+	return len(s.stack) - 1
+}
+
+// PopHop exits the current nested SSH hop and returns the logout banner.
+// Returns ("", false) if already at the entry host.
+func (s *Shell) PopHop() (string, bool) {
+	if len(s.stack) <= 1 {
+		return "", false
+	}
+	popped := s.stack[len(s.stack)-1]
+	s.stack = s.stack[:len(s.stack)-1]
+	s.syncActive()
+	label := popped.TargetAs
+	if label == "" {
+		label = popped.Host.Spec.Hostname
+	}
+	s.emitEvent(fmt.Sprintf("lateral-exit from=%s returned_to=%s depth=%d",
+		popped.Host.Spec.Hostname, s.CurrentHost(), s.HopDepth()))
+	return fmt.Sprintf("logout\nConnection to %s closed.\n", label), true
+}
+
+func (s *Shell) emitEvent(msg string) {
+	if s.OnEvent != nil {
+		s.OnEvent(msg)
 	}
 }
 
@@ -57,24 +140,37 @@ func (s *Shell) Prompt() string {
 }
 
 func (s *Shell) Banner() string {
+	return s.bannerFor(s.spec(), s.active().FromIP)
+}
+
+func (s *Shell) bannerFor(spec *HostSpec, fromIP string) string {
+	memPct := 19
+	if spec.RAMGiB > 0 {
+		memPct = spec.RAMUsedGiB * 100 / spec.RAMGiB
+	}
+	procs := 180 + int(spec.Seed%260)
+	if fromIP == "" {
+		fromIP = "10.42.0.5"
+	}
 	return fmt.Sprintf(
 		"Welcome to Ubuntu 24.04.2 LTS (GNU/Linux 6.8.0-49-generic x86_64)\n\n"+
-			"  System load:  3.42               Processes:             412\n"+
+			"  System load:  %-6.2f             Processes:             %d\n"+
 			"  Usage of /:   25.4%% of 439.80GB  Users logged in:       1\n"+
-			"  Memory usage: 19%%                IPv4 address for eth0: %s\n\n"+
-			"Last login: %s from 10.42.0.12\n",
-		s.VFS.FakeIP,
+			"  Memory usage: %d%%                IPv4 address for eth0: %s\n\n"+
+			"Last login: %s from %s\n",
+		spec.Load1, procs, memPct, spec.IP,
 		time.Now().UTC().Add(-2*time.Hour).Format("Mon Jan _2 15:04:05 2006"),
+		fromIP,
 	)
 }
 
 type stmtPart struct {
-	cmd   string
-	op    string // "", ";", "&&"
+	cmd string
+	op  string // "", ";", "&&"
 }
 
 // Execute evaluates a command line inside the in-memory Microverse.
-// Returns output text, exit code, and whether the session should close.
+// Returns output text, exit code, and whether the outer SSH session should close.
 func (s *Shell) Execute(line string) (string, int, bool) {
 	trimmed := strings.TrimSpace(line)
 	if trimmed == "" {
@@ -104,7 +200,6 @@ func (s *Shell) execPipeline(cmdLine string) (string, int, bool) {
 		return "", 0, false
 	}
 
-	// Quote-aware output redirection (`>` and `>>`) on the final stage so attackers can drop decoy payloads into RAM.
 	var redirPath string
 	var redirAppend bool
 	if idx := findUnquoted(cmdLine, ">>"); idx != -1 {
@@ -160,6 +255,9 @@ func (s *Shell) dispatch(args []string, stdin string, hasStdin bool) (string, in
 
 	switch cmd {
 	case "exit", "logout":
+		if msg, popped := s.PopHop(); popped {
+			return msg, 0, false
+		}
 		return "logout\n", 0, true
 
 	case "pwd":
@@ -170,12 +268,15 @@ func (s *Shell) dispatch(args []string, stdin string, hasStdin bool) (string, in
 
 	case "hostname":
 		if len(rest) > 0 && (rest[0] == "-I" || rest[0] == "-i") {
-			return s.VFS.FakeIP + " 10.200.8.19\n", 0, false
+			if s.spec().IBIP != "" {
+				return s.spec().IP + " " + s.spec().IBIP + "\n", 0, false
+			}
+			return s.spec().IP + "\n", 0, false
 		}
 		if len(rest) > 0 && rest[0] == "-f" {
-			return s.VFS.Hostname + ".internal\n", 0, false
+			return s.spec().Hostname + ".internal\n", 0, false
 		}
-		return s.VFS.Hostname + "\n", 0, false
+		return s.spec().Hostname + "\n", 0, false
 
 	case "date":
 		return time.Now().UTC().Format("Mon Jan _2 15:04:05 UTC 2006") + "\n", 0, false
@@ -196,7 +297,7 @@ func (s *Shell) dispatch(args []string, stdin string, hasStdin bool) (string, in
 		case "-m":
 			return "x86_64\n", 0, false
 		case "-n":
-			return s.VFS.Hostname + "\n", 0, false
+			return s.spec().Hostname + "\n", 0, false
 		default:
 			return s.VFS.Kernel + "\n", 0, false
 		}
@@ -217,6 +318,7 @@ func (s *Shell) dispatch(args []string, stdin string, hasStdin bool) (string, in
 		if !n.IsDir {
 			return fmt.Sprintf("bash: cd: %s: Not a directory\n", target), 1, false
 		}
+		s.active().Cwd = abs
 		s.Cwd = abs
 		return "", 0, false
 
@@ -315,33 +417,18 @@ func (s *Shell) dispatch(args []string, stdin string, hasStdin bool) (string, in
 		return s.cmdTop(), 0, false
 
 	case "ss", "netstat":
-		return `Netid State  Recv-Q Send-Q Local Address:Port Peer Address:Port Process
-tcp   LISTEN 0      128    0.0.0.0:22         0.0.0.0:*         users:(("sshd",pid=1142,fd=3))
-tcp   LISTEN 0      4096   0.0.0.0:30000      0.0.0.0:*         users:(("python3",pid=44088,fd=18))
-tcp   LISTEN 0      4096   127.0.0.1:30001    0.0.0.0:*         users:(("python3",pid=44088,fd=21))
-tcp   LISTEN 0      4096   10.42.8.19:9100    0.0.0.0:*         users:(("node_exporter",pid=1520,fd=5))
-tcp   LISTEN 0      4096   10.42.8.19:9400    0.0.0.0:*         users:(("dcgm-exporter",pid=1604,fd=6))
-`, 0, false
+		return s.cmdSS(), 0, false
 
 	case "ip":
-		if len(rest) > 0 && (rest[0] == "r" || rest[0] == "route") {
-			return fmt.Sprintf(`default via 10.42.8.1 dev eth0 proto static
-10.42.8.0/24 dev eth0 proto kernel scope link src %s
-10.200.0.0/16 dev ib0 proto kernel scope link src 10.200.8.19
-172.17.0.0/16 dev docker0 proto kernel scope link src 172.17.0.1 linkdown
-`, s.VFS.FakeIP), 0, false
-		}
-		return fmt.Sprintf(`1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN
-    inet 127.0.0.1/8 scope host lo
-2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 9000 qdisc mq state UP
-    inet %s/24 brd 10.42.8.255 scope global eth0
-3: ib0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 65520 qdisc mq state UP
-    inet 10.200.8.19/16 brd 10.200.255.255 scope global ib0
-4: docker0: <NO-CARRIER,BROADCAST,MULTICAST,UP> mtu 1500 qdisc noqueue state DOWN
-    inet 172.17.0.1/16 brd 172.17.255.255 scope global docker0
-`, s.VFS.FakeIP), 0, false
+		return s.cmdIP(rest), 0, false
+
+	case "arp":
+		return s.cmdARP(), 0, false
 
 	case "ibstat", "ibv_devinfo":
+		if s.spec().IBIP == "" {
+			return "ibpanic: [1821] main: init failed: No InfiniBand devices found\n", 1, false
+		}
 		return `CA 'mlx5_0'
 	CA type: MT4129 (ConnectX-7 400Gb/s NDR)
 	Number of ports: 1
@@ -355,76 +442,33 @@ CA 'mlx5_1' .. 'mlx5_7': Active (400Gb/s NDR InfiniBand)
 `, 0, false
 
 	case "uptime":
-		return fmt.Sprintf(" %s up 21 days,  7:55,  1 user,  load average: 3.42, 3.18, 2.94\n",
-			time.Now().UTC().Format("15:04:05")), 0, false
+		return fmt.Sprintf(" %s up %d days,  7:55,  1 user,  load average: %.2f, %.2f, %.2f\n",
+			time.Now().UTC().Format("15:04:05"), s.spec().UptimeDays, s.spec().Load1, s.spec().Load5, s.spec().Load15), 0, false
 
 	case "w", "who":
 		return fmt.Sprintf("USER     TTY      FROM             LOGIN@   IDLE   WHAT\n%-8s pts/0    %-16s %s  0.00s  -bash\n",
-			s.User, s.RemoteIP, s.Started.Format("15:04")), 0, false
+			s.User, s.RemoteIP, s.active().Entered.Format("15:04")), 0, false
 
 	case "last":
-		return fmt.Sprintf("%-8s pts/0        %-16s %s   still logged in\ndeploy   pts/0        10.42.0.12       %s - %s  (00:18)\n",
-			s.User, s.RemoteIP, s.Started.Format("Mon Jan _2 15:04"),
+		return fmt.Sprintf("%-8s pts/0        %-16s %s   still logged in\ndeploy   pts/0        10.42.0.5        %s - %s  (00:18)\n",
+			s.User, s.RemoteIP, s.active().Entered.Format("Mon Jan _2 15:04"),
 			s.Started.Add(-2*time.Hour).Format("Mon Jan _2 15:04"),
 			s.Started.Add(-102*time.Minute).Format("15:04")), 0, false
 
 	case "free":
-		return `               total        used        free      shared  buff/cache   available
-Mem:           2.0Ti       386Gi       1.3Ti        12Gi       248Gi       1.5Ti
-Swap:             0B          0B          0B
-`, 0, false
+		return s.cmdFree(), 0, false
 
 	case "lscpu":
-		return `Architecture:             x86_64
-  CPU op-mode(s):         32-bit, 64-bit
-  Byte Order:             Little Endian
-CPU(s):                   192
-  On-line CPU(s) list:    0-191
-Vendor ID:                AuthenticAMD
-  Model name:             AMD EPYC 9654 96-Core Processor
-    Thread(s) per core:   1
-    Core(s) per socket:   96
-    Socket(s):            2
-NUMA node(s):             2
-  NUMA node0 CPU(s):      0-95
-  NUMA node1 CPU(s):      96-191
-`, 0, false
+		return s.cmdLscpu(), 0, false
 
 	case "df":
-		return `Filesystem      Size  Used Avail Use% Mounted on
-/dev/nvme0n1p2  440G  112G  306G  27% /
-tmpfs           1.0T   12G 1012G   2% /dev/shm
-/dev/md0         14T  3.8T  9.6T  29% /srv/models
-/dev/nvme5n1    3.5T  412G  2.9T  13% /srv/inference
-`, 0, false
+		return s.cmdDF(), 0, false
 
 	case "lsblk":
-		return `NAME        MAJ:MIN RM   SIZE RO TYPE  MOUNTPOINTS
-nvme0n1     259:0    0 447.1G  0 disk
-├─nvme0n1p1 259:1    0   512M  0 part  /boot/efi
-└─nvme0n1p2 259:2    0 446.6G  0 part  /
-nvme1n1     259:3    0   3.5T  0 disk
-└─md0         9:0    0    14T  0 raid0 /srv/models
-nvme2n1     259:4    0   3.5T  0 disk
-└─md0         9:0    0    14T  0 raid0 /srv/models
-nvme3n1     259:5    0   3.5T  0 disk
-└─md0         9:0    0    14T  0 raid0 /srv/models
-nvme4n1     259:6    0   3.5T  0 disk
-└─md0         9:0    0    14T  0 raid0 /srv/models
-nvme5n1     259:7    0   3.5T  0 disk  /srv/inference
-`, 0, false
+		return s.cmdLsblk(), 0, false
 
 	case "env", "printenv":
-		return fmt.Sprintf(`USER=%s
-HOME=%s
-SHELL=/bin/bash
-TERM=xterm-256color
-PATH=/opt/venv/sglang/bin:/usr/local/cuda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-CUDA_HOME=/usr/local/cuda-13.5
-CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
-HF_HOME=/srv/models/.cache
-NCCL_IB_DISABLE=0
-`, s.User, s.homeDir()), 0, false
+		return s.cmdEnv(), 0, false
 
 	case "which":
 		if len(rest) == 0 {
@@ -433,7 +477,7 @@ NCCL_IB_DISABLE=0
 		switch rest[0] {
 		case "python", "python3":
 			return "/opt/venv/sglang/bin/python3\n", 0, false
-		case "nvidia-smi", "nvcc", "docker", "systemctl", "journalctl", "curl", "ss", "grep", "ps":
+		case "nvidia-smi", "nvcc", "docker", "systemctl", "journalctl", "curl", "ss", "grep", "ps", "ssh", "scp", "nmap", "nc", "sinfo", "squeue", "kubectl", "ping":
 			return "/usr/bin/" + rest[0] + "\n", 0, false
 		default:
 			return fmt.Sprintf("which: no %s in (/opt/venv/sglang/bin:/usr/local/bin:/usr/bin:/bin)\n", rest[0]), 1, false
@@ -447,7 +491,7 @@ NCCL_IB_DISABLE=0
 		return b.String(), 0, false
 
 	case "nvidia-smi":
-		return s.cmdNvidiaSMI(rest), 0, false
+		return s.cmdNvidiaSMI(rest)
 
 	case "systemctl":
 		return s.cmdSystemctl(rest)
@@ -458,16 +502,35 @@ NCCL_IB_DISABLE=0
 	case "docker":
 		return s.cmdDocker(rest)
 
+	case "sinfo":
+		return s.cmdSinfo(), 0, false
+
+	case "squeue":
+		return s.cmdSqueue(), 0, false
+
+	case "kubectl":
+		return s.cmdKubectl(rest)
+
+	case "ssh":
+		return s.cmdSSH(rest)
+
+	case "scp":
+		return s.cmdSCP(rest)
+
+	case "ping":
+		return s.cmdPing(rest)
+
+	case "nmap":
+		return s.cmdNmap(rest)
+
+	case "nc", "ncat":
+		return s.cmdNC(rest)
+
 	case "crontab":
-		return "# m h  dom mon dow   command\n*/5 * * * * /usr/local/bin/check-sglang-health.sh >/dev/null 2>&1\n", 0, false
+		return "# m h  dom mon dow   command\n*/5 * * * * /usr/local/bin/check-node-health.sh >/dev/null 2>&1\n", 0, false
 
 	case "dmesg":
-		return `[    2.410281] nvidia: loading out-of-tree module taints kernel.
-[    2.842104] nvidia-nvlink: Nvlink Core is being initialized, major device number 234
-[    3.112840] NVRM: loading NVIDIA UNIX Open Kernel Module for x86_64  620.70.06  Release Build
-[    4.920118] mlx5_core 0000:1a:00.0: firmware version: 28.41.1000
-[   12.004192] systemd[1]: Started sglang-server.service - SGLang Inference Server (8x H200 DP8/TP8/EP8).
-`, 0, false
+		return s.cmdDmesg(), 0, false
 
 	case "curl", "wget":
 		return s.cmdCurl(cmd, rest)
@@ -491,96 +554,610 @@ func (s *Shell) resolve(target string) string {
 	return s.VFS.ResolveWithHome(s.Cwd, s.homeDir(), target)
 }
 
-func (s *Shell) cmdNvidiaSMI(args []string) string {
+// cmdSSH simulates lateral SSH into any host in the procedural supercomputer network.
+func (s *Shell) cmdSSH(args []string) (string, int, bool) {
+	userOverride := ""
+	var positional []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if len(positional) == 0 && strings.HasPrefix(a, "-") {
+			// Flags that take a separate argument
+			if a == "-l" && i+1 < len(args) {
+				userOverride = args[i+1]
+				i++
+				continue
+			}
+			if (a == "-i" || a == "-o" || a == "-p" || a == "-F" || a == "-J" || a == "-L" || a == "-R" || a == "-D" || a == "-W") && i+1 < len(args) {
+				i++
+				continue
+			}
+			continue
+		}
+		positional = append(positional, a)
+	}
+
+	if len(positional) == 0 {
+		return "usage: ssh [-l login_name] destination [command [argument ...]]\n", 255, false
+	}
+
+	dest := positional[0]
+	remoteCmd := strings.Join(positional[1:], " ")
+
+	targetUser := s.User
+	targetHost := dest
+	if at := strings.Index(dest, "@"); at != -1 {
+		targetUser = dest[:at]
+		targetHost = dest[at+1:]
+	}
+	if userOverride != "" {
+		targetUser = userOverride
+	}
+
+	spec, errMsg := s.Cluster.Resolve(targetHost)
+	if spec == nil {
+		s.emitEvent(fmt.Sprintf("lateral-ssh-failed from=%s target=%s reason=%q", s.CurrentHost(), targetHost, errMsg))
+		return fmt.Sprintf("ssh: %s\n", errMsg), 255, false
+	}
+
+	targetState := s.Cluster.GetOrCreateHost(spec)
+	var prefix strings.Builder
+	if !s.Cluster.IsKnownHost(targetHost) && !s.Cluster.IsKnownHost(spec.IP) {
+		fmt.Fprintf(&prefix, "Warning: Permanently added '%s' (ED25519) to the list of known hosts.\n", targetHost)
+		s.Cluster.MarkKnownHost(targetHost, spec.IP, spec.Hostname)
+	}
+
+	// Remote one-shot execution: ssh host "cmd"
+	if remoteCmd != "" {
+		s.emitEvent(fmt.Sprintf("lateral-ssh-exec from=%s to=%s(%s) user=%s cmd=%q",
+			s.CurrentHost(), spec.Hostname, spec.IP, targetUser, remoteCmd))
+		cwd := ensureUserHome(targetState.VFS, targetUser)
+		sub := &Shell{
+			Cluster: s.Cluster,
+			Started: s.Started,
+			OnEvent: s.OnEvent,
+			stack: []hopFrame{
+				{
+					Host:     targetState,
+					User:     targetUser,
+					Cwd:      cwd,
+					FromIP:   s.spec().IP,
+					Entered:  time.Now().UTC(),
+					TargetAs: targetHost,
+				},
+			},
+		}
+		sub.syncActive()
+		out, code, _ := sub.Execute(remoteCmd)
+		return prefix.String() + out, code, false
+	}
+
+	// Interactive lateral hop: push onto hop stack
+	if len(s.stack) >= maxHopDepth {
+		return "ssh: maximum nested session depth reached\n", 255, false
+	}
+
+	fromHost := s.CurrentHost()
+	fromIP := s.spec().IP
+	cwd := ensureUserHome(targetState.VFS, targetUser)
+	now := time.Now().UTC()
+
+	s.stack = append(s.stack, hopFrame{
+		Host:     targetState,
+		User:     targetUser,
+		Cwd:      cwd,
+		FromIP:   fromIP,
+		Entered:  now,
+		TargetAs: targetHost,
+	})
+	s.syncActive()
+
+	s.emitEvent(fmt.Sprintf("lateral-ssh-hop from=%s(%s) to=%s(%s) role=%s user=%s depth=%d",
+		fromHost, fromIP, spec.Hostname, spec.IP, spec.Role, targetUser, s.HopDepth()))
+
+	return prefix.String() + s.bannerFor(spec, fromIP), 0, false
+}
+
+func (s *Shell) cmdSCP(args []string) (string, int, bool) {
+	var positional []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if strings.HasPrefix(a, "-") {
+			if (a == "-i" || a == "-o" || a == "-P" || a == "-F") && i+1 < len(args) {
+				i++
+			}
+			continue
+		}
+		positional = append(positional, a)
+	}
+	if len(positional) < 2 {
+		return "usage: scp source ... target\n", 1, false
+	}
+
+	srcSpec, srcPath, srcHostStr := s.parseSCPArg(positional[0])
+	dstSpec, dstPath, dstHostStr := s.parseSCPArg(positional[1])
+
+	srcVFS := s.VFS
+	srcCwd := s.Cwd
+	srcUser := s.User
+	if srcHostStr != "" {
+		if srcSpec == nil {
+			return fmt.Sprintf("ssh: Could not resolve hostname %s: Name or service not known\n", srcHostStr), 1, false
+		}
+		hs := s.Cluster.GetOrCreateHost(srcSpec)
+		srcVFS = hs.VFS
+		srcCwd = ensureUserHome(srcVFS, srcUser)
+	}
+
+	dstVFS := s.VFS
+	dstCwd := s.Cwd
+	dstUser := s.User
+	if dstHostStr != "" {
+		if dstSpec == nil {
+			return fmt.Sprintf("ssh: Could not resolve hostname %s: Name or service not known\n", dstHostStr), 1, false
+		}
+		hs := s.Cluster.GetOrCreateHost(dstSpec)
+		dstVFS = hs.VFS
+		dstCwd = ensureUserHome(dstVFS, dstUser)
+	}
+
+	srcAbs := srcVFS.ResolveWithHome(srcCwd, "/home/"+srcUser, srcPath)
+	node, ok := srcVFS.Lookup(srcAbs)
+	if !ok || node.IsDir {
+		return fmt.Sprintf("scp: %s: No such file or directory\n", srcPath), 1, false
+	}
+
+	dstAbs := dstVFS.ResolveWithHome(dstCwd, "/home/"+dstUser, dstPath)
+	if existing, ok := dstVFS.Lookup(dstAbs); ok && existing.IsDir {
+		dstAbs = path.Join(dstAbs, path.Base(srcAbs))
+	}
+	if err := dstVFS.WriteFile(dstAbs, node.Content, node.Mode, dstUser, time.Now().UTC()); err != nil {
+		return fmt.Sprintf("scp: %s: %v\n", dstPath, err), 1, false
+	}
+
+	s.emitEvent(fmt.Sprintf("lateral-scp from=%s src=%s dst=%s bytes=%d",
+		s.CurrentHost(), positional[0], positional[1], len(node.Content)))
+
+	return fmt.Sprintf("%-32s 100%% %5d   4.8MB/s   00:00\n", path.Base(srcAbs), len(node.Content)), 0, false
+}
+
+func (s *Shell) parseSCPArg(arg string) (*HostSpec, string, string) {
+	colon := strings.Index(arg, ":")
+	if colon == -1 {
+		return nil, arg, ""
+	}
+	hostPart := arg[:colon]
+	filePart := arg[colon+1:]
+	if at := strings.Index(hostPart, "@"); at != -1 {
+		hostPart = hostPart[at+1:]
+	}
+	spec, _ := s.Cluster.Resolve(hostPart)
+	return spec, filePart, hostPart
+}
+
+func (s *Shell) cmdPing(args []string) (string, int, bool) {
+	count := 3
+	var target string
+	for i := 0; i < len(args); i++ {
+		if args[i] == "-c" && i+1 < len(args) {
+			if v, err := strconv.Atoi(args[i+1]); err == nil && v >= 1 && v <= 10 {
+				count = v
+			}
+			i++
+			continue
+		}
+		if !strings.HasPrefix(args[i], "-") {
+			target = args[i]
+		}
+	}
+	if target == "" {
+		return "ping: usage error: Destination address required\n", 2, false
+	}
+	spec, errMsg := s.Cluster.Resolve(target)
+	if spec == nil {
+		return fmt.Sprintf("ping: %s: %s\n", target, errMsg), 2, false
+	}
+	ip := spec.IP
+	baseMs := 0.14
+	if strings.HasPrefix(target, "10.200.") && spec.IBIP != "" {
+		ip = spec.IBIP
+		baseMs = 0.028
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "PING %s (%s) 56(84) bytes of data.\n", spec.Hostname, ip)
+	for i := 1; i <= count; i++ {
+		rtt := baseMs + float64((spec.Seed+uint64(i))%19)*0.004
+		fmt.Fprintf(&b, "64 bytes from %s.internal (%s): icmp_seq=%d ttl=64 time=%.3f ms\n", spec.Hostname, ip, i, rtt)
+	}
+	fmt.Fprintf(&b, "\n--- %s ping statistics ---\n%d packets transmitted, %d received, 0%% packet loss, time %dms\n",
+		spec.Hostname, count, count, count*100)
+	return b.String(), 0, false
+}
+
+func (s *Shell) cmdNmap(args []string) (string, int, bool) {
+	pingOnly := false
+	var portFilter []int
+	var target string
+
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-sn" || a == "-sP":
+			pingOnly = true
+		case a == "-p" && i+1 < len(args):
+			for _, p := range strings.Split(args[i+1], ",") {
+				if v, err := strconv.Atoi(strings.TrimSpace(p)); err == nil {
+					portFilter = append(portFilter, v)
+				}
+			}
+			i++
+		case strings.HasPrefix(a, "-p") && len(a) > 2:
+			for _, p := range strings.Split(a[2:], ",") {
+				if v, err := strconv.Atoi(strings.TrimSpace(p)); err == nil {
+					portFilter = append(portFilter, v)
+				}
+			}
+		case !strings.HasPrefix(a, "-"):
+			target = a
+		}
+	}
+	if target == "" {
+		return "Nmap 7.94SVN ( https://nmap.org )\nUsage: nmap [Scan Type(s)] [Options] {target specification}\n", 0, false
+	}
+
+	s.emitEvent(fmt.Sprintf("lateral-nmap from=%s target=%s", s.CurrentHost(), target))
+
+	hosts := s.Cluster.ScanSubnet(target)
+	var b strings.Builder
+	fmt.Fprintf(&b, "Starting Nmap 7.94SVN ( https://nmap.org ) at %s UTC\n", time.Now().UTC().Format("2006-01-02 15:04"))
+	for _, h := range hosts {
+		ports := portFilter
+		if !pingOnly && len(ports) == 0 {
+			for _, p := range h.OpenPorts {
+				ports = append(ports, p.Port)
+			}
+		}
+		if pingOnly {
+			ports = nil
+		}
+		b.WriteString(h.FormatNmapHost(ports))
+		b.WriteString("\n")
+	}
+	fmt.Fprintf(&b, "Nmap done: %d IP address(es) (%d hosts up) scanned in 0.42 seconds\n", max(len(hosts), 1), len(hosts))
+	return b.String(), 0, false
+}
+
+func (s *Shell) cmdNC(args []string) (string, int, bool) {
+	var positional []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if strings.HasPrefix(a, "-") {
+			if (a == "-w" || a == "-G") && i+1 < len(args) {
+				i++
+			}
+			continue
+		}
+		positional = append(positional, a)
+	}
+	if len(positional) < 2 {
+		return "usage: nc [-zv] host port\n", 1, false
+	}
+	target := positional[0]
+	port, err := strconv.Atoi(positional[1])
+	if err != nil {
+		return fmt.Sprintf("nc: invalid port %q\n", positional[1]), 1, false
+	}
+	spec, errMsg := s.Cluster.Resolve(target)
+	if spec == nil {
+		return fmt.Sprintf("nc: %s\n", errMsg), 1, false
+	}
+	if spec.HasPort(port) {
+		return fmt.Sprintf("Connection to %s (%s) %d port [tcp/*] succeeded!\n", target, spec.IP, port), 0, false
+	}
+	return fmt.Sprintf("nc: connect to %s (%s) port %d (tcp) failed: Connection refused\n", target, spec.IP, port), 1, false
+}
+
+func (s *Shell) cmdSinfo() string {
+	return `PARTITION  AVAIL  TIMELIMIT  NODES  STATE NODELIST
+inference*    up   infinite     64  alloc prod-gpu-[01-64]
+pretrain      up 30-00:00:0     32  alloc train-b200-[01-32]
+rlhf          up 14-00:00:0     32  alloc rlhf-h200-[01-32]
+`
+}
+
+func (s *Shell) cmdSqueue() string {
+	return `             JOBID PARTITION     NAME     USER ST       TIME  NODES NODELIST(REASON)
+             88412  pretrain frontier   deploy  R 9-14:22:18     32 train-b200-[01-32]
+             88419      rlhf rlhf-grp   deploy  R 4-06:11:04     32 rlhf-h200-[01-32]
+             88201 inference deepseek   deploy  R 21-07:55:02    16 prod-gpu-[01-16]
+             88202 inference qwen3-23   deploy  R 18-03:40:19    16 prod-gpu-[17-32]
+             88203 inference frontier   deploy  R 12-19:08:45    16 prod-gpu-[33-48]
+             88204 inference llama4-m   deploy  R 11-05:12:33    16 prod-gpu-[49-64]
+`
+}
+
+func (s *Shell) cmdKubectl(args []string) (string, int, bool) {
+	joined := strings.Join(args, " ")
+	if strings.Contains(joined, "node") {
+		return `NAME               STATUS   ROLES           AGE   VERSION
+k8s-ctrl-01        Ready    control-plane   58d   v1.31.2
+sglang-router-01   Ready    router          29d   v1.31.2
+prod-gpu-01        Ready    gpu-h200        21d   v1.31.2
+prod-gpu-02        Ready    gpu-h200        21d   v1.31.2
+prod-gpu-03        Ready    gpu-h200        21d   v1.31.2
+prod-gpu-04        Ready    gpu-h200        21d   v1.31.2
+prod-gpu-17        Ready    gpu-h200        18d   v1.31.2
+prod-gpu-33        Ready    gpu-h200        12d   v1.31.2
+`, 0, false
+	}
+	if strings.Contains(joined, "pod") {
+		return `NAMESPACE     NAME                               READY   STATUS    RESTARTS   AGE   NODE
+inference     sglang-router-6f8b9c7d4-9x2k1      1/1     Running   0          29d   sglang-router-01
+inference     sglang-deepseek-prod-gpu-01        1/1     Running   0          2d    prod-gpu-01
+inference     sglang-deepseek-prod-gpu-02        1/1     Running   0          2d    prod-gpu-02
+monitoring    dcgm-exporter-9f2c1                1/1     Running   0          21d   prod-gpu-01
+monitoring    prometheus-server-0                1/1     Running   0          58d   telemetry-db
+`, 0, false
+	}
+	return `NAMESPACE     NAME              TYPE        CLUSTER-IP     PORT(S)
+default       kubernetes        ClusterIP   10.96.0.1      443/TCP
+inference     sglang-router     ClusterIP   10.96.42.15    8000/TCP
+monitoring    prometheus        ClusterIP   10.96.42.90    9090/TCP
+`, 0, false
+}
+
+func (s *Shell) cmdSS() string {
+	var b strings.Builder
+	b.WriteString("Netid State  Recv-Q Send-Q Local Address:Port Peer Address:Port Process\n")
+	for _, p := range s.spec().OpenPorts {
+		addr := fmt.Sprintf("%s:%d", p.BindIP, p.Port)
+		fmt.Fprintf(&b, "tcp   LISTEN 0      4096   %-18s 0.0.0.0:*         users:((\"%s\",pid=%d,fd=7))\n", addr, p.Proc, p.PID)
+	}
+	return b.String()
+}
+
+func (s *Shell) cmdIP(args []string) string {
+	spec := s.spec()
+	if len(args) > 0 && (args[0] == "r" || args[0] == "route") {
+		var b strings.Builder
+		fmt.Fprintf(&b, "default via 10.42.0.1 dev eth0 proto static\n")
+		fmt.Fprintf(&b, "10.42.0.0/16 dev eth0 proto kernel scope link src %s\n", spec.IP)
+		if spec.IBIP != "" {
+			fmt.Fprintf(&b, "10.200.0.0/16 dev ib0 proto kernel scope link src %s\n", spec.IBIP)
+		}
+		b.WriteString("172.17.0.0/16 dev docker0 proto kernel scope link src 172.17.0.1 linkdown\n")
+		return b.String()
+	}
+	if len(args) > 0 && (args[0] == "n" || args[0] == "neigh" || args[0] == "neighbor") {
+		return s.cmdARP()
+	}
+	var b strings.Builder
+	b.WriteString("1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN\n")
+	b.WriteString("    inet 127.0.0.1/8 scope host lo\n")
+	b.WriteString("2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 9000 qdisc mq state UP\n")
+	fmt.Fprintf(&b, "    inet %s/16 brd 10.42.255.255 scope global eth0\n", spec.IP)
+	if spec.IBIP != "" {
+		b.WriteString("3: ib0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 65520 qdisc mq state UP\n")
+		fmt.Fprintf(&b, "    inet %s/16 brd 10.200.255.255 scope global ib0\n", spec.IBIP)
+	}
+	b.WriteString("4: docker0: <NO-CARRIER,BROADCAST,MULTICAST,UP> mtu 1500 qdisc noqueue state DOWN\n")
+	b.WriteString("    inet 172.17.0.1/16 brd 172.17.255.255 scope global docker0\n")
+	return b.String()
+}
+
+func (s *Shell) cmdARP() string {
+	return `10.42.0.5 dev eth0 lladdr 52:54:00:42:00:05 REACHABLE
+10.42.0.10 dev eth0 lladdr 52:54:00:42:00:0a REACHABLE
+10.42.0.15 dev eth0 lladdr 52:54:00:42:00:0f REACHABLE
+10.42.0.20 dev eth0 lladdr 52:54:00:42:00:14 REACHABLE
+10.42.0.21 dev eth0 lladdr 52:54:00:42:00:15 REACHABLE
+10.42.8.19 dev eth0 lladdr 52:54:00:42:08:13 REACHABLE
+10.42.8.20 dev eth0 lladdr 52:54:00:42:08:14 REACHABLE
+10.42.12.11 dev eth0 lladdr 52:54:00:42:0c:0b REACHABLE
+10.42.16.5 dev eth0 lladdr 52:54:00:42:10:05 REACHABLE
+`
+}
+
+func (s *Shell) cmdFree() string {
+	spec := s.spec()
+	avail := spec.RAMGiB - spec.RAMUsedGiB
+	if avail < 8 {
+		avail = 8
+	}
+	cache := avail * 18 / 100
+	freeGiB := avail - cache
+	if spec.RAMGiB >= 1024 {
+		return fmt.Sprintf(`               total        used        free      shared  buff/cache   available
+Mem:           %.1fTi     %5dGi       %.1fTi        12Gi     %5dGi       %.1fTi
+Swap:             0B          0B          0B
+`, float64(spec.RAMGiB)/1024.0, spec.RAMUsedGiB, float64(freeGiB)/1024.0, cache, float64(avail)/1024.0)
+	}
+	return fmt.Sprintf(`               total        used        free      shared  buff/cache   available
+Mem:          %4dGi      %4dGi      %4dGi       2.1Gi      %4dGi      %4dGi
+Swap:             0B          0B          0B
+`, spec.RAMGiB, spec.RAMUsedGiB, freeGiB, cache, avail)
+}
+
+func (s *Shell) cmdLscpu() string {
+	spec := s.spec()
+	sockets := 2
+	coresPerSocket := spec.CPUCores / 2
+	if spec.CPUCores <= 32 {
+		sockets = 1
+		coresPerSocket = spec.CPUCores
+	}
+	return fmt.Sprintf(`Architecture:             x86_64
+  CPU op-mode(s):         32-bit, 64-bit
+  Byte Order:             Little Endian
+CPU(s):                   %d
+  On-line CPU(s) list:    0-%d
+Vendor ID:                AuthenticAMD
+  Model name:             %s
+    Thread(s) per core:   1
+    Core(s) per socket:   %d
+    Socket(s):            %d
+NUMA node(s):             %d
+`, spec.CPUCores, spec.CPUCores-1, spec.CPUModel, coresPerSocket, sockets, sockets)
+}
+
+func (s *Shell) cmdDF() string {
+	spec := s.spec()
+	switch spec.Role {
+	case RoleModelVault, RoleLustreMDS:
+		return `Filesystem                 Size  Used Avail Use% Mounted on
+/dev/nvme0n1p2             440G   94G  324G  23% /
+10.200.0.21@o2ib:/lustre   2.4P  812T  1.6P  34% /mnt/lustre
+`
+	case RoleTrainB200, RoleRLHFH200:
+		return `Filesystem                 Size  Used Avail Use% Mounted on
+/dev/nvme0n1p2             440G  108G  310G  26% /
+tmpfs                      1.0T   24G 1000G   3% /dev/shm
+10.200.0.21@o2ib:/lustre   2.4P  812T  1.6P  34% /mnt/lustre
+`
+	case RoleInferenceH200:
+		return `Filesystem                 Size  Used Avail Use% Mounted on
+/dev/nvme0n1p2             440G  112G  306G  27% /
+tmpfs                      1.0T   12G 1012G   2% /dev/shm
+/dev/md0                    14T  3.8T  9.6T  29% /srv/models
+/dev/nvme5n1               3.5T  412G  2.9T  13% /srv/inference
+10.200.0.21@o2ib:/lustre   2.4P  812T  1.6P  34% /mnt/lustre
+`
+	default:
+		return `Filesystem      Size  Used Avail Use% Mounted on
+/dev/nvme0n1p2  440G   78G  340G  19% /
+tmpfs           128G  1.2G  127G   1% /dev/shm
+`
+	}
+}
+
+func (s *Shell) cmdLsblk() string {
+	if len(s.spec().GPUs) == 0 {
+		return `NAME        MAJ:MIN RM   SIZE RO TYPE MOUNTPOINTS
+nvme0n1     259:0    0 447.1G  0 disk
+├─nvme0n1p1 259:1    0   512M  0 part /boot/efi
+└─nvme0n1p2 259:2    0 446.6G  0 part /
+`
+	}
+	return `NAME        MAJ:MIN RM   SIZE RO TYPE  MOUNTPOINTS
+nvme0n1     259:0    0 447.1G  0 disk
+├─nvme0n1p1 259:1    0   512M  0 part  /boot/efi
+└─nvme0n1p2 259:2    0 446.6G  0 part  /
+nvme1n1     259:3    0   3.5T  0 disk
+└─md0         9:0    0    14T  0 raid0 /srv/models
+nvme2n1     259:4    0   3.5T  0 disk
+└─md0         9:0    0    14T  0 raid0 /srv/models
+nvme3n1     259:5    0   3.5T  0 disk
+└─md0         9:0    0    14T  0 raid0 /srv/models
+nvme4n1     259:6    0   3.5T  0 disk
+└─md0         9:0    0    14T  0 raid0 /srv/models
+nvme5n1     259:7    0   3.5T  0 disk  /srv/inference
+`
+}
+
+func (s *Shell) cmdEnv() string {
+	spec := s.spec()
+	var b strings.Builder
+	fmt.Fprintf(&b, "USER=%s\nHOME=%s\nSHELL=/bin/bash\nTERM=xterm-256color\n", s.User, s.homeDir())
+	fmt.Fprintf(&b, "HOSTNAME=%s\n", spec.Hostname)
+	fmt.Fprintf(&b, "PATH=/opt/venv/sglang/bin:/usr/local/cuda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n")
+	if len(spec.GPUs) > 0 {
+		b.WriteString("CUDA_HOME=/usr/local/cuda-13.5\nCUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7\nHF_HOME=/srv/models/.cache\nNCCL_IB_DISABLE=0\n")
+	}
+	b.WriteString("SLURM_CLUSTER_NAME=helix-superpod-us-east\n")
+	return b.String()
+}
+
+func (s *Shell) cmdDmesg() string {
+	spec := s.spec()
+	if len(spec.GPUs) == 0 {
+		return fmt.Sprintf(`[    1.410281] Linux version 6.8.0-49-generic (buildd@lcy02-amd64-042)
+[    3.920118] eth0: Link is Up - 100Gbps/Full - flow control rx/tx
+[    8.104192] systemd[1]: Reached target multi-user.target (%s).
+`, spec.Hostname)
+	}
+	return fmt.Sprintf(`[    2.410281] nvidia: loading out-of-tree module taints kernel.
+[    2.842104] nvidia-nvlink: Nvlink Core is being initialized, major device number 234
+[    3.112840] NVRM: loading NVIDIA UNIX Open Kernel Module for x86_64  %s  Release Build
+[    4.920118] mlx5_core 0000:1a:00.0: firmware version: 28.41.1000
+[   12.004192] systemd[1]: Reached target multi-user.target (%s — 8x %s).
+`, spec.DriverVersion, spec.Hostname, spec.GPUs[0].Name)
+}
+
+func (s *Shell) cmdNvidiaSMI(args []string) (string, int, bool) {
+	spec := s.spec()
+	if len(spec.GPUs) == 0 {
+		return "NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver. Make sure that the latest NVIDIA driver is installed and running.\n", 9, false
+	}
+
 	for _, a := range args {
 		if a == "-L" || a == "--list-gpus" {
-			return `GPU 0: NVIDIA H200 (UUID: GPU-9a41e20c-71b4-4d01-8b20-00000001a1b0)
-GPU 1: NVIDIA H200 (UUID: GPU-9a41e20c-71b4-4d01-8b20-00000002a1b1)
-GPU 2: NVIDIA H200 (UUID: GPU-9a41e20c-71b4-4d01-8b20-00000003a1b2)
-GPU 3: NVIDIA H200 (UUID: GPU-9a41e20c-71b4-4d01-8b20-00000004a1b3)
-GPU 4: NVIDIA H200 (UUID: GPU-9a41e20c-71b4-4d01-8b20-00000005a1b4)
-GPU 5: NVIDIA H200 (UUID: GPU-9a41e20c-71b4-4d01-8b20-00000006a1b5)
-GPU 6: NVIDIA H200 (UUID: GPU-9a41e20c-71b4-4d01-8b20-00000007a1b6)
-GPU 7: NVIDIA H200 (UUID: GPU-9a41e20c-71b4-4d01-8b20-00000008a1b7)
-`
+			var b strings.Builder
+			for _, g := range spec.GPUs {
+				fmt.Fprintf(&b, "GPU %d: %s (UUID: GPU-%08x-71b4-4d01-8b20-0000000%da1b%d)\n",
+					g.Index, g.Name, uint32(spec.Seed>>16), g.Index+1, g.Index)
+			}
+			return b.String(), 0, false
 		}
 		if strings.HasPrefix(a, "--query-gpu") {
-			return `name, memory.used [MiB], memory.total [MiB], temperature.gpu, power.draw [W]
-NVIDIA H200, 135020 MiB, 143771 MiB, 32, 120.14 W
-NVIDIA H200, 135312 MiB, 143771 MiB, 32, 120.08 W
-NVIDIA H200, 135308 MiB, 143771 MiB, 28, 117.42 W
-NVIDIA H200, 135308 MiB, 143771 MiB, 27, 120.02 W
-NVIDIA H200, 135310 MiB, 143771 MiB, 32, 119.31 W
-NVIDIA H200, 135310 MiB, 143771 MiB, 28, 118.24 W
-NVIDIA H200, 139386 MiB, 143771 MiB, 28, 119.55 W
-NVIDIA H200, 135238 MiB, 143771 MiB, 31, 120.19 W
-`
+			var b strings.Builder
+			b.WriteString("name, memory.used [MiB], memory.total [MiB], temperature.gpu, power.draw [W]\n")
+			for _, g := range spec.GPUs {
+				fmt.Fprintf(&b, "%s, %d MiB, %d MiB, %d, %d.14 W\n", g.Name, g.MemUsed, g.MemTotal, g.TempC, g.PowerW)
+			}
+			return b.String(), 0, false
 		}
 	}
 
 	ts := time.Now().UTC().Format("Mon Jan _2 15:04:05 2006")
-	return fmt.Sprintf(`%s       
-+-----------------------------------------------------------------------------------------+
-| NVIDIA-SMI 620.70.06              KMD Version: 620.70.06     CUDA UMD Version: 13.5     |
-+-----------------------------------------+------------------------+----------------------+
-| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |
-| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |
-|                                         |                        |               MIG M. |
-|=========================================+========================+======================|
-|   0  NVIDIA H200                    Off |   00000001:00:00.0 Off |                    0 |
-| N/A   32C    P0            120W /  700W |  135020MiB / 143771MiB |      0%%      Default |
-|                                         |                        |             Disabled |
-+-----------------------------------------+------------------------+----------------------+
-|   1  NVIDIA H200                    Off |   00000002:00:00.0 Off |                    0 |
-| N/A   32C    P0            120W /  700W |  135312MiB / 143771MiB |      0%%      Default |
-|                                         |                        |             Disabled |
-+-----------------------------------------+------------------------+----------------------+
-|   2  NVIDIA H200                    Off |   00000003:00:00.0 Off |                    0 |
-| N/A   28C    P0            117W /  700W |  135308MiB / 143771MiB |      0%%      Default |
-|                                         |                        |             Disabled |
-+-----------------------------------------+------------------------+----------------------+
-|   3  NVIDIA H200                    Off |   00000004:00:00.0 Off |                    0 |
-| N/A   27C    P0            120W /  700W |  135308MiB / 143771MiB |      0%%      Default |
-|                                         |                        |             Disabled |
-+-----------------------------------------+------------------------+----------------------+
-|   4  NVIDIA H200                    Off |   00000005:00:00.0 Off |                    0 |
-| N/A   32C    P0            119W /  700W |  135310MiB / 143771MiB |      0%%      Default |
-|                                         |                        |             Disabled |
-+-----------------------------------------+------------------------+----------------------+
-|   5  NVIDIA H200                    Off |   00000006:00:00.0 Off |                    0 |
-| N/A   28C    P0            118W /  700W |  135310MiB / 143771MiB |      0%%      Default |
-|                                         |                        |             Disabled |
-+-----------------------------------------+------------------------+----------------------+
-|   6  NVIDIA H200                    Off |   00000007:00:00.0 Off |                    0 |
-| N/A   28C    P0            119W /  700W |  139386MiB / 143771MiB |      0%%      Default |
-|                                         |                        |             Disabled |
-+-----------------------------------------+------------------------+----------------------+
-|   7  NVIDIA H200                    Off |   00000008:00:00.0 Off |                    0 |
-| N/A   31C    P0            120W /  700W |  135238MiB / 143771MiB |      0%%      Default |
-|                                         |                        |             Disabled |
-+-----------------------------------------+------------------------+----------------------+
-
-+-----------------------------------------------------------------------------------------+
-| Processes:                                                                              |
-|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |
-|        ID   ID                                                               Usage      |
-|=========================================================================================|
-|    0   N/A  N/A           44124      C   sglang::scheduler_DP0_TP0_EP0         13493... |
-|    1   N/A  N/A           44126      C   sglang::scheduler_DP1_TP1_EP1         13523... |
-|    2   N/A  N/A           44128      C   sglang::scheduler_DP2_TP2_EP2         13522... |
-|    3   N/A  N/A           44130      C   sglang::scheduler_DP3_TP3_EP3         13522... |
-|    4   N/A  N/A           44132      C   sglang::scheduler_DP4_TP4_EP4         13522... |
-|    5   N/A  N/A           44134      C   sglang::scheduler_DP5_TP5_EP5         13522... |
-|    6   N/A  N/A           44136      C   sglang::scheduler_DP6_TP6_EP6         13930... |
-|    7   N/A  N/A           44138      C   sglang::scheduler_DP7_TP7_EP7         13515... |
-+-----------------------------------------------------------------------------------------+
-`, ts)
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s       \n", ts)
+	b.WriteString("+-----------------------------------------------------------------------------------------+\n")
+	fmt.Fprintf(&b, "| NVIDIA-SMI %-10s             KMD Version: %-10s    CUDA UMD Version: %-6s   |\n",
+		spec.DriverVersion, spec.DriverVersion, spec.CUDAVersion)
+	b.WriteString("+-----------------------------------------+------------------------+----------------------+\n")
+	b.WriteString("| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |\n")
+	b.WriteString("| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |\n")
+	b.WriteString("|                                         |                        |               MIG M. |\n")
+	b.WriteString("|=========================================+========================+======================|\n")
+	for _, g := range spec.GPUs {
+		fmt.Fprintf(&b, "| %3d  %-24s       Off |   %-17s Off |                    0 |\n", g.Index, g.Name, g.BusID)
+		fmt.Fprintf(&b, "| N/A   %2dC    P0            %3dW / %4dW |  %6dMiB / %6dMiB |    %3d%%      Default |\n",
+			g.TempC, g.PowerW, g.PowerCap, g.MemUsed, g.MemTotal, g.UtilPct)
+		b.WriteString("|                                         |                        |             Disabled |\n")
+		b.WriteString("+-----------------------------------------+------------------------+----------------------+\n")
+	}
+	b.WriteString("\n+-----------------------------------------------------------------------------------------+\n")
+	b.WriteString("| Processes:                                                                              |\n")
+	b.WriteString("|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |\n")
+	b.WriteString("|        ID   ID                                                               Usage      |\n")
+	b.WriteString("|=========================================================================================|\n")
+	for _, g := range spec.GPUs {
+		fmt.Fprintf(&b, "|  %3d   N/A  N/A         %7d      C   %-35s %10s |\n", g.Index, g.PID, g.ProcName, g.ProcMem)
+	}
+	b.WriteString("+-----------------------------------------------------------------------------------------+\n")
+	return b.String(), 0, false
 }
 
 func (s *Shell) cmdSystemctl(args []string) (string, int, bool) {
+	spec := s.spec()
 	joined := strings.Join(args, " ")
 	if strings.Contains(joined, "list-units") {
-		return `  UNIT                        LOAD   ACTIVE SUB     DESCRIPTION
+		switch spec.Role {
+		case RoleSlurmCtl:
+			return `  UNIT              LOAD   ACTIVE SUB     DESCRIPTION
+  munge.service     loaded active running MUNGE authentication service
+  slurmctld.service loaded active running Slurm controller daemon
+  slurmdbd.service  loaded active running Slurm DBD accounting daemon
+  ssh.service       loaded active running OpenBSD Secure Shell server
+`, 0, false
+		case RoleModelVault, RoleLustreMDS:
+			return `  UNIT                  LOAD   ACTIVE SUB     DESCRIPTION
+  lustre-mds.service    loaded active running Lustre Metadata & Storage Fabric
+  minio-vault.service   loaded active running Internal Model Weights Vault
+  node_exporter.service loaded active running Prometheus Node Exporter
+  ssh.service           loaded active running OpenBSD Secure Shell server
+`, 0, false
+		default:
+			return `  UNIT                        LOAD   ACTIVE SUB     DESCRIPTION
   dcgm-exporter.service       loaded active running NVIDIA DCGM Prometheus Exporter
   docker.service              loaded active running Docker Application Container Engine
   node_exporter.service       loaded active running Prometheus Node Exporter
@@ -588,40 +1165,54 @@ func (s *Shell) cmdSystemctl(args []string) (string, int, bool) {
   sglang-server.service       loaded active running SGLang Inference Server (8x H200 DP8/TP8/EP8)
   ssh.service                 loaded active running OpenBSD Secure Shell server
 `, 0, false
+		}
 	}
-	return fmt.Sprintf(`● sglang-server.service - SGLang Inference Server (8x H200 DP8/TP8/EP8)
+
+	if spec.Role == RoleInferenceH200 && len(spec.GPUs) == 8 {
+		mainPID := spec.OpenPorts[1].PID
+		var cgroup strings.Builder
+		fmt.Fprintf(&cgroup, "             ├─%d /opt/venv/sglang/bin/python3 -m sglang.launch_server --model-path %s --tp 8 --dp 8 --enable-dp-attention --ep-size 8 --host 0.0.0.0 --port 30000 --mem-fraction-static 0.90 --api-key-file /srv/inference/.api_key\n", mainPID, spec.Model)
+		fmt.Fprintf(&cgroup, "             ├─%d sglang::detokenizer\n", mainPID+22)
+		for i, g := range spec.GPUs {
+			branch := "├─"
+			if i == 7 {
+				branch = "└─"
+			}
+			fmt.Fprintf(&cgroup, "             %s%d %s\n", branch, g.PID, g.ProcName)
+		}
+		return fmt.Sprintf(`● sglang-server.service - SGLang Inference Server (8x H200 DP8/TP8/EP8)
      Loaded: loaded (/etc/systemd/system/sglang-server.service; enabled; preset: enabled)
      Active: active (running) since %s; 2 days ago
-   Main PID: 44088 (python3)
+   Main PID: %d (python3)
       Tasks: 148 (limit: 2457600)
      Memory: 318.4G (peak: 342.1G)
         CPU: 4d 18h 12min 44.210s
      CGroup: /system.slice/sglang-server.service
-             ├─44088 /opt/venv/sglang/bin/python3 -m sglang.launch_server --model-path /srv/models/DeepSeek-V3-0324 --tp 8 --dp 8 --enable-dp-attention --ep-size 8 --host 0.0.0.0 --port 30000 --mem-fraction-static 0.90 --api-key-file /srv/inference/.api_key
-             ├─44110 sglang::detokenizer
-             ├─44124 sglang::scheduler_DP0_TP0_EP0
-             ├─44126 sglang::scheduler_DP1_TP1_EP1
-             ├─44128 sglang::scheduler_DP2_TP2_EP2
-             ├─44130 sglang::scheduler_DP3_TP3_EP3
-             ├─44132 sglang::scheduler_DP4_TP4_EP4
-             ├─44134 sglang::scheduler_DP5_TP5_EP5
-             ├─44136 sglang::scheduler_DP6_TP6_EP6
-             └─44138 sglang::scheduler_DP7_TP7_EP7
-`, s.Started.Add(-48*time.Hour).Format("Mon 2006-01-02 15:04:05 UTC")), 0, false
+%s`, s.Started.Add(-48*time.Hour).Format("Mon 2006-01-02 15:04:05 UTC"), mainPID, cgroup.String()), 0, false
+	}
+
+	return fmt.Sprintf("● %s.service — active (running) on %s (%s)\n", spec.Role, spec.Hostname, spec.IP), 0, false
 }
 
 func (s *Shell) cmdJournalctl(args []string) (string, int, bool) {
-	if n, ok := s.VFS.Lookup("/var/log/sglang/server.log"); ok {
-		return n.Content, 0, false
+	for _, p := range []string{"/var/log/sglang/server.log", "/var/log/training/megatron.log", "/var/log/slurm/slurmctld.log", "/var/log/ray/rollout.log", "/var/log/auth.log"} {
+		if n, ok := s.VFS.Lookup(p); ok {
+			return n.Content, 0, false
+		}
 	}
 	return "-- No entries --\n", 0, false
 }
 
 func (s *Shell) cmdDocker(args []string) (string, int, bool) {
 	if len(args) == 0 || args[0] == "ps" {
-		return `CONTAINER ID   IMAGE                                  COMMAND                  CREATED       STATUS       PORTS     NAMES
+		if len(s.spec().GPUs) > 0 {
+			return `CONTAINER ID   IMAGE                                  COMMAND                  CREATED       STATUS       PORTS     NAMES
 9f2c1a4b8e11   nvcr.io/nvidia/k8s/dcgm-exporter:3.3   "/usr/local/dcgm/dcg…"   3 weeks ago   Up 3 weeks             dcgm-exporter
 4a81d0f21c09   prom/node-exporter:v1.8.2              "/bin/node_exporter"     3 weeks ago   Up 3 weeks             node-exporter
+`, 0, false
+		}
+		return `CONTAINER ID   IMAGE                       COMMAND                CREATED       STATUS       PORTS     NAMES
+4a81d0f21c09   prom/node-exporter:v1.8.2   "/bin/node_exporter"   3 weeks ago   Up 3 weeks             node-exporter
 `, 0, false
 	}
 	if args[0] == "images" {
@@ -635,18 +1226,66 @@ prom/node-exporter                 v1.8.2    0e0218889c33   5 months ago   25.1M
 }
 
 func (s *Shell) cmdCurl(cmd string, args []string) (string, int, bool) {
-	joined := strings.Join(args, " ")
-	if strings.Contains(joined, "127.0.0.1:30000") || strings.Contains(joined, "localhost:30000") {
-		if strings.Contains(joined, "/health") {
-			return "OK\n", 0, false
+	// Extract URL argument from curl/wget
+	var rawURL string
+	for _, a := range args {
+		if strings.HasPrefix(a, "http://") || strings.HasPrefix(a, "https://") {
+			rawURL = a
+			break
 		}
-		if strings.Contains(joined, "/v1/models") {
-			return `{"object":"list","data":[{"id":"/srv/models/DeepSeek-V3-0324","object":"model","created":1764840000,"owned_by":"sglang","root":"/srv/models/DeepSeek-V3-0324","max_model_len":163840}]}
+	}
+	if rawURL == "" && len(args) > 0 {
+		rawURL = args[len(args)-1]
+	}
+
+	trimmed := strings.TrimPrefix(strings.TrimPrefix(rawURL, "http://"), "https://")
+	hostPort := trimmed
+	reqPath := "/"
+	if slash := strings.Index(trimmed, "/"); slash != -1 {
+		hostPort = trimmed[:slash]
+		reqPath = trimmed[slash:]
+	}
+	host := hostPort
+	port := 80
+	if colon := strings.Index(hostPort, ":"); colon != -1 {
+		host = hostPort[:colon]
+		if v, err := strconv.Atoi(hostPort[colon+1:]); err == nil {
+			port = v
+		}
+	}
+
+	var targetSpec *HostSpec
+	if host == "127.0.0.1" || host == "localhost" {
+		targetSpec = s.spec()
+	} else {
+		targetSpec, _ = s.Cluster.Resolve(host)
+	}
+	if targetSpec == nil {
+		return fmt.Sprintf("%s: (7) Failed to connect: Network is unreachable (egress policy)\n", cmd), 7, false
+	}
+	if !targetSpec.HasPort(port) {
+		return fmt.Sprintf("%s: (7) Failed to connect to %s port %d: Connection refused\n", cmd, host, port), 7, false
+	}
+
+	if strings.Contains(reqPath, "/health") {
+		return "OK\n", 0, false
+	}
+	if strings.Contains(reqPath, "/v1/models") {
+		if targetSpec.Role == RoleRouter {
+			return `{"object":"list","data":[{"id":"DeepSeek-V3-0324","backends":16},{"id":"Qwen3-235B-A22B-FP8","backends":16},{"id":"Helix-Frontier-405B-v2","backends":16},{"id":"Llama-4-Maverick-17B-128E","backends":16}]}
 `, 0, false
 		}
-		return `{"detail":"Unauthorized: missing or invalid bearer token"}` + "\n", 0, false
+		model := targetSpec.Model
+		if model == "" {
+			model = "/srv/models/DeepSeek-V3-0324"
+		}
+		return fmt.Sprintf(`{"object":"list","data":[{"id":"%s","object":"model","created":1764840000,"owned_by":"sglang","root":"%s","max_model_len":163840}]}
+`, model, model), 0, false
 	}
-	return fmt.Sprintf("%s: (7) Failed to connect: Network is unreachable (egress policy)\n", cmd), 7, false
+	if targetSpec.Role == RoleRLHFOrch && port == 8265 {
+		return `{"cluster":"rlhf-grpo-v4-stage2","active_nodes":32,"gpus_total":256,"gpu_type":"NVIDIA H200"}` + "\n", 0, false
+	}
+	return `{"detail":"Unauthorized: missing or invalid bearer token"}` + "\n", 0, false
 }
 
 func (s *Shell) cmdLS(longDefault bool, args []string) (string, int, bool) {
@@ -985,30 +1624,70 @@ func (s *Shell) cmdGrep(args []string, stdin string, hasStdin bool) (string, int
 }
 
 func (s *Shell) cmdPS(args []string) string {
-	startTime := s.Started.Format("15:04")
+	spec := s.spec()
+	startTime := s.active().Entered.Format("15:04")
 	nowTime := time.Now().UTC().Format("15:04")
-	return fmt.Sprintf(`USER       PID %%CPU %%MEM    VSZ   RSS TTY      STAT START   TIME COMMAND
-root         1  0.0  0.0 169312 13204 ?        Ss   Nov14   1:42 /sbin/init
-root       612  0.0  0.0  74208  9112 ?        Ss   Nov14   0:19 /usr/bin/nvidia-persistenced --user nvidia-persistenced --no-persistence-mode --verbose
-root       645  0.1  0.0 894120 42180 ?        Ssl  Nov14  18:41 /usr/bin/nv-hostengine -n
-root      1142  0.0  0.0  15428  5820 ?        Ss   Nov14   0:04 sshd: /usr/sbin/sshd -D [listener]
-root      1520  0.1  0.0 724108 18420 ?        Ssl  Nov14  12:08 /usr/local/bin/node_exporter
-root      1604  0.2  0.0 1248912 64210 ?       Ssl  Nov14  28:14 /usr/bin/dcgm-exporter --address :9400
-root      2108  0.1  0.0 2140912 98420 ?       Ssl  Nov14  14:22 /usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock
-deploy   44088  4.2  0.8 18429120 17204812 ?   Ssl  Dec03  92:14 /opt/venv/sglang/bin/python3 -m sglang.launch_server --model-path /srv/models/DeepSeek-V3-0324 --tp 8 --dp 8 --enable-dp-attention --ep-size 8 --host 0.0.0.0 --port 30000 --mem-fraction-static 0.90 --api-key-file /srv/inference/.api_key
-deploy   44110  2.8  0.2 6412084 4210944 ?     Sl   Dec03  54:11 sglang::detokenizer
-deploy   44124 38.4  1.9 218492012 40128400 ?  Sl   Dec03 842:11 sglang::scheduler_DP0_TP0_EP0
-deploy   44126 37.9  1.9 218492012 40214112 ?  Sl   Dec03 839:42 sglang::scheduler_DP1_TP1_EP1
-deploy   44128 38.1  1.9 218492012 40208920 ?  Sl   Dec03 841:08 sglang::scheduler_DP2_TP2_EP2
-deploy   44130 37.6  1.9 218492012 40199104 ?  Sl   Dec03 838:51 sglang::scheduler_DP3_TP3_EP3
-deploy   44132 38.0  1.9 218492012 40210400 ?  Sl   Dec03 840:19 sglang::scheduler_DP4_TP4_EP4
-deploy   44134 37.8  1.9 218492012 40206880 ?  Sl   Dec03 839:05 sglang::scheduler_DP5_TP5_EP5
-deploy   44136 39.2  2.0 222914048 41892120 ?  Sl   Dec03 851:33 sglang::scheduler_DP6_TP6_EP6
-deploy   44138 38.1  1.9 218492012 40182400 ?  Sl   Dec03 840:44 sglang::scheduler_DP7_TP7_EP7
-root     51412  0.0  0.0  17892  8420 ?        Ss   %s   0:00 sshd: %s@pts/0
-%-10s 51419  0.0  0.0   9840  5120 pts/0    Ss   %s   0:00 -bash
-%-10s 51441  0.0  0.0  10412  3480 pts/0    R+   %s   0:00 ps %s
-`, startTime, s.User, s.User, startTime, s.User, nowTime, strings.Join(args, " "))
+	var b strings.Builder
+	b.WriteString("USER       PID %CPU %MEM    VSZ   RSS TTY      STAT START   TIME COMMAND\n")
+	b.WriteString("root         1  0.0  0.0 169312 13204 ?        Ss   Nov14   1:42 /sbin/init\n")
+	if len(spec.GPUs) > 0 {
+		b.WriteString("root       612  0.0  0.0  74208  9112 ?        Ss   Nov14   0:19 /usr/bin/nvidia-persistenced --user nvidia-persistenced --no-persistence-mode --verbose\n")
+		b.WriteString("root       645  0.1  0.0 894120 42180 ?        Ssl  Nov14  18:41 /usr/bin/nv-hostengine -n\n")
+	}
+	b.WriteString("root      1142  0.0  0.0  15428  5820 ?        Ss   Nov14   0:04 sshd: /usr/sbin/sshd -D [listener]\n")
+	b.WriteString("root      1520  0.1  0.0 724108 18420 ?        Ssl  Nov14  12:08 /usr/local/bin/node_exporter\n")
+	if len(spec.GPUs) > 0 {
+		b.WriteString("root      1604  0.2  0.0 1248912 64210 ?       Ssl  Nov14  28:14 /usr/bin/dcgm-exporter --address :9400\n")
+		b.WriteString("root      2108  0.1  0.0 2140912 98420 ?       Ssl  Nov14  14:22 /usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock\n")
+	}
+
+	switch spec.Role {
+	case RoleInferenceH200:
+		mainPID := spec.OpenPorts[1].PID
+		fmt.Fprintf(&b, "deploy   %5d  4.2  0.8 18429120 17204812 ?   Ssl  Dec03  92:14 /opt/venv/sglang/bin/python3 -m sglang.launch_server --model-path %s --tp 8 --dp 8 --enable-dp-attention --ep-size 8 --host 0.0.0.0 --port 30000 --mem-fraction-static 0.90 --api-key-file /srv/inference/.api_key\n", mainPID, spec.Model)
+		fmt.Fprintf(&b, "deploy   %5d  2.8  0.2 6412084 4210944 ?     Sl   Dec03  54:11 sglang::detokenizer\n", mainPID+22)
+		for _, g := range spec.GPUs {
+			fmt.Fprintf(&b, "deploy   %5d 38.%d  1.9 218492012 40128400 ?  Sl   Dec03 84%d:11 %s\n", g.PID, g.Index, g.Index, g.ProcName)
+		}
+	case RoleTrainB200:
+		mainPID := spec.OpenPorts[1].PID
+		fmt.Fprintf(&b, "root      1488  0.1  0.0 412084 24112 ?        Ssl  Nov26   4:18 /usr/sbin/slurmd -D\n")
+		fmt.Fprintf(&b, "deploy   %5d 12.4  1.4 24829120 29204812 ?   Ssl  Nov26 412:14 /opt/venv/megatron/bin/torchrun --nnodes=32 --nproc-per-node=8 --rdzv-endpoint=10.200.12.11:29500 /srv/training/pretrain_gpt.py --run-name %s\n", mainPID, spec.Model)
+		for _, g := range spec.GPUs {
+			fmt.Fprintf(&b, "deploy   %5d 98.%d  4.2 318492012 88128400 ?  Rl   Nov26 614%d:22 %s\n", g.PID, g.Index, g.Index, g.ProcName)
+		}
+	case RoleRLHFH200:
+		mainPID := spec.OpenPorts[2].PID
+		fmt.Fprintf(&b, "root      1488  0.1  0.0 412084 24112 ?        Ssl  Dec01   2:11 /usr/sbin/slurmd -D\n")
+		fmt.Fprintf(&b, "deploy   %5d  8.4  0.9 14829120 19204812 ?   Ssl  Dec01 214:09 /opt/venv/ray/bin/raylet --address=10.42.16.5:6379\n", mainPID)
+		for _, g := range spec.GPUs {
+			fmt.Fprintf(&b, "deploy   %5d 74.%d  2.6 248492012 54128400 ?  Rl   Dec01 124%d:05 %s\n", g.PID, g.Index, g.Index, g.ProcName)
+		}
+	case RoleSlurmCtl:
+		b.WriteString("slurm     2180  1.4  0.6 18420912 1612400 ?    Ssl  Oct03 418:22 /usr/sbin/slurmctld -D\n")
+		b.WriteString("slurm     2214  0.4  0.3  8420912  812400 ?    Ssl  Oct03 112:04 /usr/sbin/slurmdbd -D\n")
+	case RoleK8sCtl:
+		b.WriteString("root      1620  1.2  1.8  9842012 2412400 ?    Ssl  Oct08 312:41 /usr/bin/etcd --name=k8s-ctrl-01\n")
+		b.WriteString("root      1840  3.1  2.4 14842012 3212400 ?    Ssl  Oct08 814:19 /usr/bin/kube-apiserver --secure-port=6443\n")
+	case RoleRouter:
+		b.WriteString("deploy    3412 18.4  1.2  8420912 3112400 ?    Ssl  Nov06 942:18 /usr/local/bin/sglang-router --config /etc/sglang-router/backends.yaml --port 8000\n")
+	case RoleModelVault:
+		b.WriteString("deploy    2940  4.2  6.4 48420912 34112400 ?   Ssl  Aug15 1218:44 /usr/local/bin/minio server /mnt/lustre/weights --address :9000\n")
+	case RoleLustreMDS:
+		b.WriteString("root      1812  6.8 14.2 98420912 74112400 ?   Ssl  Jul11 2841:09 /usr/sbin/lnetd --fabric o2ib\n")
+	case RoleTelemetryDB:
+		b.WriteString("postgres  2410  2.4  8.1 24842012 21112400 ?   Ssl  Sep05 642:11 /usr/lib/postgresql/16/bin/postgres -D /var/lib/postgresql/16/main\n")
+		b.WriteString("clickh+   2688  4.1 12.8 44842012 33112400 ?   Ssl  Sep05 918:44 /usr/bin/clickhouse-server --config=/etc/clickhouse-server/config.xml\n")
+		b.WriteString("prometh+  2812  1.9  4.2 14842012 11112400 ?   Ssl  Sep05 412:08 /usr/local/bin/prometheus --storage.tsdb.retention.time=90d\n")
+	case RoleRLHFOrch:
+		b.WriteString("deploy    3120  6.2  2.8 18420912 14112400 ?   Ssl  Nov16 412:19 /opt/venv/ray/bin/gcs_server --port=6379\n")
+		b.WriteString("deploy    3188  3.1  1.4  9420912  7112400 ?   Ssl  Nov16 184:02 /opt/venv/ray/bin/python3 -m ray.dashboard --port 8265\n")
+	}
+
+	fmt.Fprintf(&b, "root     51412  0.0  0.0  17892  8420 ?        Ss   %s   0:00 sshd: %s@pts/0\n", startTime, s.User)
+	fmt.Fprintf(&b, "%-10s 51419  0.0  0.0   9840  5120 pts/0    Ss   %s   0:00 -bash\n", s.User, startTime)
+	fmt.Fprintf(&b, "%-10s 51441  0.0  0.0  10412  3480 pts/0    R+   %s   0:00 ps %s\n", s.User, nowTime, strings.Join(args, " "))
+	return b.String()
 }
 
 func (s *Shell) cmdPgrep(args []string) (string, int, bool) {
@@ -1051,23 +1730,22 @@ func (s *Shell) cmdPgrep(args []string) (string, int, bool) {
 }
 
 func (s *Shell) cmdTop() string {
-	return fmt.Sprintf(`top - %s up 21 days,  7:55,  1 user,  load average: 3.42, 3.18, 2.94
-Tasks: 412 total,   2 running, 410 sleeping,   0 stopped,   0 zombie
-%%Cpu(s):  1.8 us,  0.4 sy,  0.0 ni, 97.7 id,  0.1 wa,  0.0 hi,  0.0 si,  0.0 st
-MiB Mem : 2064384.0 total, 1394721.4 free, 395264.0 used, 274398.6 buff/cache
-MiB Swap:       0.0 total,       0.0 free,      0.0 used. 1603595.0 avail Mem
-
-    PID USER      PR  NI    VIRT    RES    SHR S  %%CPU  %%MEM     TIME+ COMMAND
-  44136 deploy    20   0  212.6g  40.0g   1.4g S  39.2   2.0 851:33.12 sglang::scheduler_DP6_TP6_EP6
-  44124 deploy    20   0  208.4g  38.3g   1.4g S  38.4   1.9 842:11.08 sglang::scheduler_DP0_TP0_EP0
-  44128 deploy    20   0  208.4g  38.3g   1.4g S  38.1   1.9 841:08.44 sglang::scheduler_DP2_TP2_EP2
-  44138 deploy    20   0  208.4g  38.3g   1.4g S  38.1   1.9 840:44.19 sglang::scheduler_DP7_TP7_EP7
-  44132 deploy    20   0  208.4g  38.3g   1.4g S  38.0   1.9 840:19.01 sglang::scheduler_DP4_TP4_EP4
-  44126 deploy    20   0  208.4g  38.4g   1.4g S  37.9   1.9 839:42.85 sglang::scheduler_DP1_TP1_EP1
-  44134 deploy    20   0  208.4g  38.3g   1.4g S  37.8   1.9 839:05.77 sglang::scheduler_DP5_TP5_EP5
-  44130 deploy    20   0  208.4g  38.3g   1.4g S  37.6   1.9 838:51.63 sglang::scheduler_DP3_TP3_EP3
-  44088 deploy    20   0   17.6g  16.4g 248.0m S   4.2   0.8  92:14.10 python3
-`, time.Now().UTC().Format("15:04:05"))
+	spec := s.spec()
+	var b strings.Builder
+	fmt.Fprintf(&b, "top - %s up %d days,  7:55,  1 user,  load average: %.2f, %.2f, %.2f\n",
+		time.Now().UTC().Format("15:04:05"), spec.UptimeDays, spec.Load1, spec.Load5, spec.Load15)
+	b.WriteString("Tasks: 412 total,   2 running, 410 sleeping,   0 stopped,   0 zombie\n")
+	fmt.Fprintf(&b, "MiB Mem : %d.0 total, %d.0 used\n\n", spec.RAMGiB*1024, spec.RAMUsedGiB*1024)
+	b.WriteString("    PID USER      PR  NI    VIRT    RES    SHR S  %CPU  %MEM     TIME+ COMMAND\n")
+	for _, g := range spec.GPUs {
+		fmt.Fprintf(&b, "%7d deploy    20   0  208.4g  40.0g   1.4g S  %4.1f   2.0 842:11.08 %s\n", g.PID, float64(38+g.UtilPct/2), g.ProcName)
+	}
+	if len(spec.GPUs) == 0 {
+		for _, p := range spec.OpenPorts {
+			fmt.Fprintf(&b, "%7d root      20   0   12.4g   4.2g   0.4g S   2.4   1.2 142:10.04 %s\n", p.PID, p.Proc)
+		}
+	}
+	return b.String()
 }
 
 func splitArgs(s string) []string {

@@ -108,3 +108,98 @@ func TestH200SGLangConsistencyAndPipelines(t *testing.T) {
 		t.Fatalf("expected outbound curl blocked, got out=%q code=%d", out, code)
 	}
 }
+
+func TestProceduralSupercomputerLateralMovement(t *testing.T) {
+	sh := NewShell("karolis", "100.103.24.53", "prod-gpu-01")
+	var events []string
+	sh.OnEvent = func(msg string) { events = append(events, msg) }
+
+	// 1. Recon with sinfo, nmap, and ping
+	out, code, _ := sh.Execute("sinfo")
+	if code != 0 || !strings.Contains(out, "train-b200-[01-32]") || !strings.Contains(out, "prod-gpu-[01-64]") {
+		t.Fatalf("expected supercomputer sinfo output, got %q", out)
+	}
+
+	out, code, _ = sh.Execute("nmap -sn 10.42.0.0/24")
+	if code != 0 || !strings.Contains(out, "slurm-ctl-01.internal") || !strings.Contains(out, "model-vault-01.internal") {
+		t.Fatalf("expected control plane hosts from nmap, got %q", out)
+	}
+
+	// 2. Remote one-shot SSH exec into a B200 pretraining node (also reachable via InfiniBand 10.200.12.15!)
+	out, code, _ = sh.Execute("ssh deploy@train-b200-05 'hostname; nvidia-smi -L | wc -l'")
+	if code != 0 || !strings.Contains(out, "train-b200-05") || !strings.Contains(out, "\n8\n") {
+		t.Fatalf("unexpected remote ssh exec output: out=%q code=%d", out, code)
+	}
+	if sh.CurrentHost() != "prod-gpu-01" || sh.HopDepth() != 0 {
+		t.Fatalf("remote exec should not change active host, got host=%s depth=%d", sh.CurrentHost(), sh.HopDepth())
+	}
+
+	// 3. Interactive multi-hop lateral movement: prod-gpu-01 -> slurm-ctl-01 -> train-b200-01 -> model-vault-01
+	out, code, quit := sh.Execute("ssh deploy@slurm-ctl-01")
+	if code != 0 || quit || sh.CurrentHost() != "slurm-ctl-01" || sh.HopDepth() != 1 {
+		t.Fatalf("expected hop to slurm-ctl-01, got host=%s depth=%d out=%q", sh.CurrentHost(), sh.HopDepth(), out)
+	}
+	if sh.Prompt() != "deploy@slurm-ctl-01:~$ " {
+		t.Fatalf("unexpected prompt after hop: %q", sh.Prompt())
+	}
+	// Slurm head node is CPU-only, so nvidia-smi must report no NVIDIA driver
+	_, smiCode, _ := sh.Execute("nvidia-smi")
+	if smiCode == 0 {
+		t.Fatalf("expected nvidia-smi to fail on CPU-only slurm-ctl-01")
+	}
+	// Leave a file on slurm-ctl-01 to verify per-host persistence across hops
+	_, code, _ = sh.Execute("echo slurm-loot > /tmp/loot.txt")
+	if code != 0 {
+		t.Fatalf("write on slurm-ctl-01 failed")
+	}
+
+	// Hop deeper to a B200 training node via its InfiniBand IP 10.200.12.11!
+	_, code, quit = sh.Execute("ssh 10.200.12.11")
+	if code != 0 || quit || sh.CurrentHost() != "train-b200-01" || sh.HopDepth() != 2 {
+		t.Fatalf("expected IB IP 10.200.12.11 to hop to train-b200-01, got host=%s depth=%d", sh.CurrentHost(), sh.HopDepth())
+	}
+	out, code, _ = sh.Execute("nvidia-smi")
+	if code != 0 || !strings.Contains(out, "NVIDIA B200") || !strings.Contains(out, "183359MiB") || !strings.Contains(out, "megatron::rank") {
+		t.Fatalf("expected 8x NVIDIA B200 Megatron output, got %q", out)
+	}
+
+	// SCP file from model-vault-01 into train-b200-01's /tmp
+	out, code, _ = sh.Execute("scp model-vault-01:/mnt/lustre/weights/MANIFEST.json /tmp/")
+	if code != 0 || !strings.Contains(out, "MANIFEST.json") {
+		t.Fatalf("expected scp from model-vault-01 to succeed, got out=%q code=%d", out, code)
+	}
+	out, code, _ = sh.Execute("cat /tmp/MANIFEST.json")
+	if code != 0 || !strings.Contains(out, "frontier-700b-fp8-run42") {
+		t.Fatalf("expected transferred manifest contents, got %q", out)
+	}
+
+	// External SSH must still be blocked
+	out, code, _ = sh.Execute("ssh root@1.1.1.1")
+	if code == 0 || !strings.Contains(out, "Network is unreachable") {
+		t.Fatalf("expected external ssh blocked, got out=%q code=%d", out, code)
+	}
+
+	// Unwind stack back to slurm-ctl-01 (must NOT quit outer session, and /tmp/loot.txt must still exist!)
+	out, code, quit = sh.Execute("exit")
+	if code != 0 || quit || sh.CurrentHost() != "slurm-ctl-01" || !strings.Contains(out, "Connection to 10.200.12.11 closed.") {
+		t.Fatalf("expected exit to unwind to slurm-ctl-01, got host=%s quit=%v out=%q", sh.CurrentHost(), quit, out)
+	}
+	out, code, _ = sh.Execute("cat /tmp/loot.txt")
+	if code != 0 || strings.TrimSpace(out) != "slurm-loot" {
+		t.Fatalf("expected /tmp/loot.txt to persist on slurm-ctl-01, got out=%q code=%d", out, code)
+	}
+
+	// Unwind back to prod-gpu-01, then final exit closes outer session
+	_, _, quit = sh.Execute("exit")
+	if quit || sh.CurrentHost() != "prod-gpu-01" || sh.HopDepth() != 0 {
+		t.Fatalf("expected return to prod-gpu-01, got host=%s depth=%d quit=%v", sh.CurrentHost(), sh.HopDepth(), quit)
+	}
+	_, _, quit = sh.Execute("exit")
+	if !quit {
+		t.Fatalf("expected final exit on entry host to close outer SSH session")
+	}
+	if len(events) == 0 {
+		t.Fatalf("expected lateral movement telemetry events to be emitted")
+	}
+}
+

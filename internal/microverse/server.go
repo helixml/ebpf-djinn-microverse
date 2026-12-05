@@ -156,6 +156,9 @@ func (s *Server) handleConn(raw net.Conn) {
 		host = remote
 	}
 	sh := NewShell(sshConn.User(), host, s.Hostname)
+	sh.OnEvent = func(msg string) {
+		s.Logger.Printf("[microverse] %s remote=%s", msg, remote)
+	}
 
 	for newChan := range chans {
 		if newChan.ChannelType() != "session" {
@@ -190,7 +193,7 @@ func (s *Server) handleSession(ch ssh.Channel, requests <-chan *ssh.Request, sh 
 			}
 			cmdLine := string(req.Payload[4 : 4+cmdLen])
 			_ = req.Reply(true, nil)
-			s.Logger.Printf("[microverse] exec remote=%s user=%s cmd=%q", remote, sh.User, cmdLine)
+			s.Logger.Printf("[microverse] exec remote=%s host=%s user=%s cmd=%q", remote, sh.CurrentHost(), sh.User, cmdLine)
 			out, code, _ := sh.Execute(cmdLine)
 			_, _ = io.WriteString(ch, out)
 			sendExitStatus(ch, uint32(code))
@@ -215,13 +218,19 @@ func (s *Server) runInteractive(ch ssh.Channel, sh *Shell, remote string) {
 		t.SetPrompt(sh.Prompt())
 		line, err := t.ReadLine()
 		if err != nil {
+			if errors.Is(err, io.EOF) && sh.HopDepth() > 0 {
+				if msg, popped := sh.PopHop(); popped {
+					_, _ = io.WriteString(t, msg)
+					continue
+				}
+			}
 			if !errors.Is(err, io.EOF) {
 				s.Logger.Printf("[microverse] shell closed remote=%s err=%v", remote, err)
 			}
 			sendExitStatus(ch, 0)
 			return
 		}
-		s.Logger.Printf("[microverse] shell remote=%s user=%s cwd=%s cmd=%q", remote, sh.User, sh.Cwd, line)
+		s.Logger.Printf("[microverse] shell remote=%s host=%s user=%s cwd=%s cmd=%q", remote, sh.CurrentHost(), sh.User, sh.Cwd, line)
 		out, code, quit := sh.Execute(line)
 		if out != "" {
 			_, _ = io.WriteString(t, out)
