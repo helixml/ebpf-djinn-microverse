@@ -306,7 +306,8 @@ func TestIngestGeoDateFilteringAndLeaderboard(t *testing.T) {
 		"https://helix.ml/blog/capturing-the-djinn-ebpf-microverse",
 		"https://helix.ml/cyber",
 		"Global Attacking Agent Origins",
-		"d2-modal",
+		`<dialog class="d2-modal" id="d2-modal"`,
+		`id="d2-close"`,
 		"Infra Map",
 		"/api/djinn/agents/",
 		"M", // injected SVG path
@@ -454,8 +455,11 @@ func TestAgentAutomapAndRichTelemetry(t *testing.T) {
 	if strings.Contains(rawBody, "198.51.100.42") {
 		t.Fatalf("agent map leaked raw attacker IP")
 	}
-	if m1.ActTitle != "Stage 4 · Egress & Persistence" {
-		t.Fatalf("expected Stage 4 title, got %q", m1.ActTitle)
+	if m1.ActTitle != "Persistence & egress" {
+		t.Fatalf("expected Persistence & egress title, got %q", m1.ActTitle)
+	}
+	if m1.ExploredHosts != 4 || m1.EntryPoints != 2 {
+		t.Fatalf("expected 4 explored hosts and 2 entry points, got hosts=%d entries=%d", m1.ExploredHosts, m1.EntryPoints)
 	}
 	if m1.Seed == "" || m1.Seed != m2.Seed {
 		t.Fatalf("expected deterministic non-empty seed, got %q vs %q", m1.Seed, m2.Seed)
@@ -468,6 +472,9 @@ func TestAgentAutomapAndRichTelemetry(t *testing.T) {
 	occupied := map[[2]int]string{}
 	for idx, rm := range m1.Rooms {
 		roomByID[rm.ID] = rm
+		if rm.State == "shrouded" && strings.Contains(strings.ToLower(rm.Lore), "discovered via internal subnet scan") {
+			t.Fatalf("shrouded host %s must not claim nmap discovery without per-host proof: %q", rm.ID, rm.Lore)
+		}
 		if idx < len(m2.Rooms) && (m2.Rooms[idx].ID != rm.ID || m2.Rooms[idx].GridX != rm.GridX || m2.Rooms[idx].GridY != rm.GridY) {
 			t.Fatalf("non-deterministic room layout for %s: (%d,%d) vs (%d,%d)", rm.ID, rm.GridX, rm.GridY, m2.Rooms[idx].GridX, m2.Rooms[idx].GridY)
 		}
@@ -505,6 +512,9 @@ func TestAgentAutomapAndRichTelemetry(t *testing.T) {
 	if !roomByID["host:model-vault-01"].HasCanary {
 		t.Fatalf("expected host:model-vault-01 to have HasCanary=true")
 	}
+	if roomByID["portal:ssh"].EntryTarget != "prod-gpu-01" {
+		t.Fatalf("expected portal:ssh entry_target=prod-gpu-01, got %q", roomByID["portal:ssh"].EntryTarget)
+	}
 
 	// Every corridor must point to existing rooms.
 	if len(m1.Corridors) == 0 {
@@ -531,6 +541,29 @@ func TestAgentAutomapAndRichTelemetry(t *testing.T) {
 	handler.ServeHTTP(notFoundRec, notFoundReq)
 	if notFoundRec.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 for unknown agent, got %d", notFoundRec.Code)
+	}
+}
+
+func TestCollapseNoiseTimeline(t *testing.T) {
+	in := []dungeonEvent{
+		{At: "2026-12-05T19:27:00Z", RoomID: "host:prod-gpu-01", Kind: "session", Category: "jupyter-terminal", User: "root", Severity: "info", DurationSeconds: 0, Commands: 0, Summary: "root session (0s, 0 cmds)"},
+		{At: "2026-12-05T19:26:00Z", RoomID: "host:prod-gpu-01", Kind: "session", Category: "jupyter-terminal", User: "root", Severity: "info", DurationSeconds: 1, Commands: 0, Summary: "root session (1s, 0 cmds)"},
+		{At: "2026-12-05T19:25:00Z", RoomID: "host:prod-gpu-01", Kind: "session", Category: "jupyter-terminal", User: "root", Severity: "info", DurationSeconds: 0, Commands: 0, Summary: "root session (0s, 0 cmds)"},
+		{At: "2026-12-05T19:20:00Z", RoomID: "host:prod-gpu-01", Kind: "session", Category: "jupyter-kernel", User: "root", Severity: "info", DurationSeconds: 300, Commands: 3, Summary: "root session (5m 0s, 3 cmds)"},
+		{At: "2026-12-05T19:10:00Z", RoomID: "host:prod-gpu-01", Kind: "session", Category: "docker", User: "root", Severity: "info", DurationSeconds: 0, Commands: 0, Summary: "root session (0s, 0 cmds)"},
+	}
+	got := collapseNoiseTimeline(in)
+	if len(got) != 3 {
+		t.Fatalf("expected 3 collapsed events, got %d: %+v", len(got), got)
+	}
+	if got[0].Count != 3 || got[0].Severity != "noise" || !strings.Contains(got[0].Summary, "3 short jupyter-terminal sessions") {
+		t.Fatalf("expected first event to group 3 short sessions, got %+v", got[0])
+	}
+	if got[1].Commands != 3 || got[1].Severity != "info" {
+		t.Fatalf("expected substantive session preserved, got %+v", got[1])
+	}
+	if got[2].Severity != "noise" || got[2].Category != "docker" {
+		t.Fatalf("expected lone short session marked noise, got %+v", got[2])
 	}
 }
 
