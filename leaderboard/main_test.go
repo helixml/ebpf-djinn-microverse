@@ -307,7 +307,7 @@ func TestIngestGeoDateFilteringAndLeaderboard(t *testing.T) {
 		"https://helix.ml/cyber",
 		"Global Attacking Agent Origins",
 		"d2-modal",
-		"Open Automap (Diablo II)",
+		"Infra Map",
 		"/api/djinn/agents/",
 		"M", // injected SVG path
 	} {
@@ -454,8 +454,8 @@ func TestAgentAutomapAndRichTelemetry(t *testing.T) {
 	if strings.Contains(rawBody, "198.51.100.42") {
 		t.Fatalf("agent map leaked raw attacker IP")
 	}
-	if m1.ActTitle != "ACT IV — CHAOS EGRESS CITADEL" {
-		t.Fatalf("expected ACT IV title, got %q", m1.ActTitle)
+	if m1.ActTitle != "Stage 4 · Egress & Persistence" {
+		t.Fatalf("expected Stage 4 title, got %q", m1.ActTitle)
 	}
 	if m1.Seed == "" || m1.Seed != m2.Seed {
 		t.Fatalf("expected deterministic non-empty seed, got %q vs %q", m1.Seed, m2.Seed)

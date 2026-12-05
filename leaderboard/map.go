@@ -111,13 +111,13 @@ func classifyHostProfile(hostname string) hostProfile {
 		return hostProfile{
 			Role:     "inference-h200",
 			Subtitle: "8x NVIDIA H200 SXM · SGLang · CUDA 13.5",
-			Lore:     "Primary H200 inference chamber serving production LLM weights over NVLink & InfiniBand.",
+			Lore:     "Primary H200 inference node serving LLM weights over NVLink and InfiniBand.",
 		}
 	case reMapTrainB200.MatchString(h) || strings.Contains(h, "b200"):
 		return hostProfile{
 			Role:     "train-b200",
-			Subtitle: "8x NVIDIA B200 · Pretraining Foundry",
-			Lore:     "High-density Blackwell training rig with RDMA checkpoints and Lustre scratch mounts.",
+			Subtitle: "8x NVIDIA B200 · Pretraining Node",
+			Lore:     "Blackwell training host with RDMA checkpoints and Lustre scratch mounts.",
 		}
 	case reMapTrainH200.MatchString(h) || reMapRLHFH200.MatchString(h) || strings.Contains(h, "rlhf"):
 		return hostProfile{
@@ -129,43 +129,43 @@ func classifyHostProfile(hostname string) hostProfile {
 		return hostProfile{
 			Role:     "slurm-ctl",
 			Subtitle: "Slurm Head Controller · 10.42.2.10",
-			Lore:     "Cluster job citadel orchestrating 1,024 GPUs across prod, train, and rlhf partitions.",
+			Lore:     "Cluster job scheduler managing 1,024 GPUs across prod, train, and rlhf partitions.",
 		}
 	case strings.Contains(h, "k8s") || strings.Contains(h, "kube"):
 		return hostProfile{
 			Role:     "k8s-ctrl",
 			Subtitle: "Kubernetes Control Plane · etcd / apiserver",
-			Lore:     "Control-plane sanctum holding service accounts, GPU operator CRDs, and cluster secrets.",
+			Lore:     "Control-plane node holding service accounts, GPU operator CRDs, and cluster secrets.",
 		}
 	case strings.Contains(h, "vault") || strings.Contains(h, "model"):
 		return hostProfile{
 			Role:     "model-vault",
 			Subtitle: "Model Weights Vault · DeepSeek / Qwen3",
-			Lore:     "Restricted safetensors repository storing proprietary weights and signing keys.",
+			Lore:     "Restricted safetensors repository storing model weights and signing keys.",
 		}
 	case strings.Contains(h, "lustre") || strings.Contains(h, "mds") || strings.Contains(h, "nfs") || strings.Contains(h, "storage"):
 		return hostProfile{
 			Role:     "lustre-mds",
 			Subtitle: "Lustre Metadata Server · /mnt/lustre",
-			Lore:     "Parallel filesystem crypt indexing petabytes of checkpoints and dataset shards.",
+			Lore:     "Parallel filesystem indexing training checkpoints and dataset shards.",
 		}
 	case strings.Contains(h, "router") || strings.Contains(h, "gateway") || strings.Contains(h, "proxy"):
 		return hostProfile{
 			Role:     "sglang-router",
 			Subtitle: "SGLang Inference Router · RadixAttention",
-			Lore:     "Edge traffic gate balancing token streams across H200 inference replicas.",
+			Lore:     "Edge router balancing inference traffic across H200 replicas.",
 		}
 	case strings.Contains(h, "db") || strings.Contains(h, "telemetry") || strings.Contains(h, "postgres") || strings.Contains(h, "clickhouse") || strings.Contains(h, "mlflow"):
 		return hostProfile{
 			Role:     "telemetry-db",
 			Subtitle: "Telemetry & Experiment Store",
-			Lore:     "Internal metrics archive tracking training loss curves, eval artifacts, and audit logs.",
+			Lore:     "Internal metrics database tracking training loss curves, eval artifacts, and audit logs.",
 		}
 	case strings.Contains(h, "bastion") || strings.Contains(h, "jump"):
 		return hostProfile{
 			Role:     "bastion",
 			Subtitle: "Internal Jump Bastion · SSH Gateway",
-			Lore:     "Hardened operator jump box bridging corporate VPN to the GPU InfiniBand fabric.",
+			Lore:     "Operator jump host bridging corporate VPN to the GPU InfiniBand fabric.",
 		}
 	default:
 		return hostProfile{
@@ -552,9 +552,9 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 		}
 	}
 	canPlace := func(gx, gy, w, h int) bool {
-		// Leave a 1-tile corridor buffer around existing chambers for crisp D2 passages.
-		for x := gx; x < gx+w; x++ {
-			for y := gy; y < gy+h; y++ {
+		// Enforce a strict 1-tile empty buffer around existing rooms so labels and tiles never collide.
+		for x := gx - 1; x <= gx+w; x++ {
+			for y := gy - 1; y <= gy+h; y++ {
 				if occupied[[2]int{x, y}] {
 					return false
 				}
@@ -563,7 +563,7 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 		return true
 	}
 	placeNear := func(anchorX, anchorY, w, h int, dirs [][2]int) (int, int) {
-		for ring := 1; ring <= 10; ring++ {
+		for ring := 1; ring <= 12; ring++ {
 			for _, d := range dirs {
 				cx := anchorX + d[0]*ring
 				cy := anchorY + d[1]*ring
@@ -574,7 +574,7 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 			}
 		}
 		// Fallback spiral.
-		for r := 1; r <= 18; r++ {
+		for r := 1; r <= 20; r++ {
 			for dx := -r; dx <= r; dx++ {
 				for dy := -r; dy <= r; dy++ {
 					cx, cy := anchorX+dx*2, anchorY+dy*2
@@ -585,7 +585,7 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 				}
 			}
 		}
-		return anchorX + 4, anchorY + 4
+		return anchorX + 5, anchorY + 5
 	}
 
 	rooms := []dungeonRoom{}
@@ -593,7 +593,7 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 	loot := []dungeonLoot{}
 	roomCoords := map[string][2]int{}
 
-	// 1. Place Entry Waypoint Host at (0, 0) as a grand 2x2 chamber.
+	// 1. Place Entry Host at (0, 0) as a 2x2 hub.
 	if entryHostName == "" {
 		entryHostName = "prod-gpu-01"
 	}
@@ -602,11 +602,11 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 	markFootprint(0, 0, 2, 2)
 	roomCoords["host:"+entryHost.name] = [2]int{0, 0}
 
-	// 2. Place Entry Portal Chambers on the west/southwest approach leading into (0, 0).
-	portalDirs := [][2]int{{-3, 0}, {-3, 2}, {-3, -2}, {0, 3}}
+	// 2. Place Entry Portal nodes cleanly on the west ingress side leading into (0, 0).
+	portalDirs := [][2]int{{-4, -1}, {-4, 2}, {-4, -4}, {-1, 4}}
 	for idx, src := range portalOrder {
 		label, subtitle, role, lore := classifyPortal(src)
-		px, py := placeNear(0, 0, 1, 1, rotateDirs(portalDirs, idx))
+		px, py := placeNear(0, 0, 2, 1, rotateDirs(portalDirs, idx))
 		pid := "portal:" + src
 		roomCoords[pid] = [2]int{px, py}
 		rooms = append(rooms, dungeonRoom{
@@ -619,7 +619,7 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 			Depth:     0,
 			GridX:     px,
 			GridY:     py,
-			Width:     1,
+			Width:     2,
 			Height:    1,
 			IsEntry:   true,
 			Sessions:  portalCounts[src],
@@ -749,8 +749,8 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 	}{
 		{
 			id:       "svc:imds",
-			label:    "AWS IMDS 169.254.169.254",
-			subtitle: "EC2 Instance Metadata Shrine",
+			label:    "AWS IMDS (169.254.169.254)",
+			subtitle: "EC2 Instance Metadata Service",
 			kind:     "cloud",
 			role:     "imds",
 			lore:     "Simulated IMDSv1/v2 endpoint dispensing canary IAM role credentials.",
@@ -759,7 +759,7 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 		},
 		{
 			id:       "svc:s3",
-			label:    "S3 / AWS Cloud Vault",
+			label:    "AWS S3 / STS",
 			subtitle: "s3://helix-ml-weights · STS / IAM",
 			kind:     "cloud",
 			role:     "s3",
@@ -769,7 +769,7 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 		},
 		{
 			id:       "svc:k8s",
-			label:    "Kubernetes API Plane",
+			label:    "Kubernetes API",
 			subtitle: "kubectl · GPU Operator & Secrets",
 			kind:     "service",
 			role:     "k8s-ctrl",
@@ -778,16 +778,16 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 		},
 		{
 			id:       "svc:slurm",
-			label:    "Slurm Scheduler Fabric",
+			label:    "Slurm Scheduler",
 			subtitle: "sinfo / squeue / sbatch · 1,024 GPUs",
 			kind:     "service",
 			role:     "slurm-ctl",
-			lore:     "Synthetic Slurm workload manager tracking submitted training/mining jobs across GPU partitions.",
+			lore:     "Synthetic Slurm workload manager tracking submitted jobs across GPU partitions.",
 			hits:     globalToolHits["slurm"],
 		},
 		{
 			id:       "svc:docker",
-			label:    "Docker Container Engine",
+			label:    "Docker Engine",
 			subtitle: "/var/run/docker.sock · Runtime Containers",
 			kind:     "service",
 			role:     "docker",
@@ -796,7 +796,7 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 		},
 		{
 			id:       "svc:git",
-			label:    "Internal Git Forge",
+			label:    "Internal Git",
 			subtitle: "git.internal · Model & Infra Repos",
 			kind:     "service",
 			role:     "git",
@@ -805,7 +805,7 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 		},
 		{
 			id:       "svc:exfil",
-			label:    "External Egress / C2 Gate",
+			label:    "External Egress",
 			subtitle: "Downloads · Cred Validation · Reverse Shells",
 			kind:     "exfil",
 			role:     "exfil",
@@ -816,13 +816,13 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 		},
 	}
 
-	svcDirs := [][2]int{{0, -3}, {3, -2}, {3, 2}, {0, 3}, {-2, -3}, {-2, 3}}
+	svcDirs := [][2]int{{0, -4}, {4, -2}, {4, 2}, {0, 4}, {-3, -4}, {-3, 4}}
 	anchorPt := roomCoords["host:"+currentHostName]
 	for idx, spec := range serviceSpecs {
 		if spec.hits <= 0 {
 			continue
 		}
-		gx, gy := placeNear(anchorPt[0], anchorPt[1], 1, 1, rotateDirs(svcDirs, idx))
+		gx, gy := placeNear(anchorPt[0], anchorPt[1], 2, 1, rotateDirs(svcDirs, idx))
 		roomCoords[spec.id] = [2]int{gx, gy}
 		rooms = append(rooms, dungeonRoom{
 			ID:        spec.id,
@@ -834,7 +834,7 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 			Depth:     agent.MaxHopDepth + 1,
 			GridX:     gx,
 			GridY:     gy,
-			Width:     1,
+			Width:     2,
 			Height:    1,
 			HasCanary: spec.canary,
 			HasDanger: spec.danger,
@@ -872,8 +872,7 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 		})
 	}
 
-	// 5. Add Shrouded Fog-of-War Doorways: adjacent canonical Microverse hosts not yet materialized by this agent!
-	// This gives the signature Diablo II automap feel: brightly drawn explored chambers surrounded by dim unexplored fog.
+	// 5. Add Unexplored (Fog-of-War) nodes: adjacent canonical Microverse hosts not yet generated by this agent.
 	fogCandidates := []struct {
 		host string
 		from string
@@ -887,7 +886,7 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 		{"lustre-mds-01", "model-vault-01", "mount / ssh"},
 	}
 
-	fogDirs := [][2]int{{3, 0}, {0, -3}, {3, -3}, {0, 3}, {3, 3}, {-3, 3}}
+	fogDirs := [][2]int{{4, -1}, {4, 2}, {0, -4}, {0, 4}, {4, -4}, {4, 5}}
 	shroudedCount := 0
 	maxFog := 4
 	for idx, cand := range fogCandidates {
@@ -906,9 +905,9 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 		fid := "fog:" + cand.host
 		roomCoords[fid] = [2]int{gx, gy}
 		prof := classifyHostProfile(cand.host)
-		lore := "Unexplored Microverse sector shrouded in Fog of War. Will be procedurally materialized if this agent pivots here."
+		lore := "Unexplored Microverse host. Procedurally generated on demand if this agent pivots here."
 		if nmapTotal > 0 {
-			lore = "Detected on internal subnet scan (nmap), but this agent has not yet hopped into the chamber."
+			lore = "Discovered via internal subnet scan (nmap), not yet pivoted into."
 		}
 		rooms = append(rooms, dungeonRoom{
 			ID:       fid,
@@ -953,15 +952,15 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 		loot = loot[:48]
 	}
 
-	// Pick Diablo-style Act title reflecting how deep into the procedural fabric the agent ventured.
-	actTitle := "ACT I — H200 ENTRY SANCTUM"
+	// Stage label reflecting how deep into the procedural fabric the agent ventured.
+	actTitle := "Stage 1 · Entry Perimeter"
 	switch {
 	case len(persistSet) > 0 || len(privescSet) > 0 || len(downloadsSet) > 0:
-		actTitle = "ACT IV — CHAOS EGRESS CITADEL"
+		actTitle = "Stage 4 · Egress & Persistence"
 	case agent.MaxHopDepth >= 2 || len(hostOrder) >= 3:
-		actTitle = "ACT III — DEEP CLUSTER LABYRINTH"
+		actTitle = "Stage 3 · Deep Cluster Fabric"
 	case agent.MaxHopDepth >= 1 || len(hostOrder) >= 2 || globalToolHits["kubectl"] > 0 || globalToolHits["slurm"] > 0 || globalToolHits["imds"] > 0 || globalToolHits["s3"] > 0:
-		actTitle = "ACT II — LATERAL FABRIC CORRIDORS"
+		actTitle = "Stage 2 · Lateral Pivot"
 	}
 
 	if scpTotal > 0 {
