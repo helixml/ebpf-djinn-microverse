@@ -18,6 +18,7 @@ type hopFrame struct {
 	FromIP   string
 	Entered  time.Time
 	TargetAs string // string the user typed to ssh here (for "Connection to X closed.")
+	Env      map[string]string
 }
 
 type Shell struct {
@@ -30,6 +31,9 @@ type Shell struct {
 	Cluster  *Cluster
 	Tracker  *SessionTracker
 	OnEvent  func(msg string)
+	Env      map[string]string
+	lastCode int
+	block    *blockState
 
 	stack []hopFrame
 }
@@ -38,7 +42,9 @@ func NewShell(user, remoteIP, hostname string) *Shell {
 	if user == "" {
 		user = "root"
 	}
-	cluster := NewCluster(hostname)
+	// Persistent per-attacker world: the same source IP always lands back in
+	// its own Microverse (dropped files persist across reconnects).
+	cluster := worlds.get(remoteIP+"|"+hostname, hostname)
 	entry := cluster.EntryHost()
 	cwd := ensureUserHome(entry.VFS, user)
 	now := time.Now().UTC()
@@ -93,6 +99,7 @@ func (s *Shell) syncActive() {
 	s.RemoteIP = f.FromIP
 	s.VFS = f.Host.VFS
 	s.Cwd = f.Cwd
+	s.Env = f.Env
 }
 
 func (s *Shell) CurrentHost() string {
@@ -178,9 +185,66 @@ func (s *Shell) Execute(line string) (string, int, bool) {
 	if trimmed == "" {
 		return "", 0, false
 	}
-	s.History = append(s.History, trimmed)
 
-	stmts := splitStatements(trimmed)
+	// Multi-line payloads (one-shot ssh exec, scripts): process line by line
+	// so block/heredoc buffering works identically. Newlines inside quotes
+	// stay part of their line (echo 'a\nb' style).
+	if hasUnquotedNewline(line) {
+		var out strings.Builder
+		lastCode := 0
+		for _, l := range splitLinesRespectingQuotes(line) {
+			o, c, quit := s.Execute(strings.TrimSpace(l))
+			out.WriteString(o)
+			lastCode = c
+			if quit {
+				return out.String(), lastCode, true
+			}
+		}
+		return out.String(), lastCode, false
+	}
+
+	// Bare variable assignment (VAR=value) or assignment prefix before a
+	// command (VAR=value cmd ...).
+	if rest, ok := stripAssignments(trimmed); ok {
+		for k, v := range assignmentValues(trimmed[:len(trimmed)-len(rest)]) {
+			s.active().setEnv(k, v)
+		}
+		s.syncActive()
+		if strings.TrimSpace(rest) == "" {
+			return "", 0, false
+		}
+		o, c, quit := s.Execute(strings.TrimSpace(rest))
+		return o, c, quit
+	}
+
+	// Multi-line block buffering (for/while/if/heredoc bodies).
+	if s.block != nil {
+		return s.feedBlock(trimmed)
+	}
+
+	// Heredoc opener: cmd << EOF …
+	if cmdLine, marker, dashPad, ok := heredocStart(trimmed); ok {
+		s.block = &blockState{kind: "heredoc", header: cmdLine, marker: marker, dashPad: dashPad}
+		return "", 0, false
+	}
+
+	// Single-line heredoc-free flow.
+	if kind, ok := startsBlock(trimmed); ok {
+		// Try to execute single-line blocks immediately.
+		s.block = &blockState{kind: kind, header: trimmed}
+		return s.feedBlock("")
+	}
+
+	s.History = append(s.History, trimmed)
+	expanded := s.expandLine(trimmed)
+	if strings.Contains(trimmed, "$(") {
+		expanded = s.substituteCommands(expanded)
+	}
+
+	stmts := splitStatements(expanded)
+	if len(stmts) > 1 {
+		s.Tracker.RecordSyntaxFeature("chain")
+	}
 	var out strings.Builder
 	lastCode := 0
 	for i, part := range stmts {
@@ -190,6 +254,7 @@ func (s *Shell) Execute(line string) (string, int, bool) {
 		o, c, quit := s.execPipeline(strings.TrimSpace(part.cmd))
 		out.WriteString(o)
 		lastCode = c
+		s.lastCode = c
 		if quit {
 			return out.String(), lastCode, true
 		}
@@ -197,7 +262,119 @@ func (s *Shell) Execute(line string) (string, int, bool) {
 	return out.String(), lastCode, false
 }
 
+// feedBlock appends a line to the buffered multi-line block and executes it
+// once the terminator arrives. Call with "" to attempt immediate execution
+// of a single-line block.
+func (s *Shell) feedBlock(line string) (string, int, bool) {
+	b := s.block
+	if b == nil {
+		return "", 0, false
+	}
+	terminator := map[string]string{"for": "done", "while": "done", "if": "fi"}[b.kind]
+	if b.kind == "heredoc" {
+		terminator = b.marker
+	}
+
+	if line != "" {
+		if b.kind == "heredoc" {
+			if b.dashPad {
+				line = strings.TrimLeft(line, "\t")
+			}
+			if strings.TrimSpace(line) == terminator {
+				s.block = nil
+				return s.execHeredoc(b.header, b.body)
+			}
+			b.body = append(b.body, line)
+			return "", 0, false
+		}
+		if strings.TrimSpace(line) == terminator {
+			s.block = nil
+			return s.runBlock(b.kind, b.header, b.body)
+		}
+		b.body = append(b.body, strings.TrimSpace(strings.TrimSuffix(line, ";")))
+		return "", 0, false
+	}
+
+	// Immediate single-line attempt on the opening line itself.
+	th := strings.TrimSpace(b.header)
+	if b.kind == "for" || b.kind == "while" {
+		marker := "; do"
+		doIdx := strings.Index(th, marker)
+		if doIdx == -1 {
+			marker = " do "
+			doIdx = strings.LastIndex(th, marker)
+		}
+		if doIdx != -1 {
+			header := strings.TrimSpace(th[:doIdx])
+			rest := strings.TrimSpace(th[doIdx+len(marker):])
+			if rest != "" && (strings.HasSuffix(rest, "; "+terminator) || strings.HasSuffix(rest, terminator)) {
+				bodyStr := strings.TrimSpace(rest)
+				bodyStr = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(strings.TrimSuffix(bodyStr, "; "+terminator)), terminator))
+				for _, bl := range strings.Split(bodyStr, ";") {
+					if t := strings.TrimSpace(bl); t != "" {
+						b.body = append(b.body, t)
+					}
+				}
+				s.block = nil
+				return s.runBlock(b.kind, header, b.body)
+			}
+			// Opener whose body continues on following lines.
+			if t := strings.TrimSpace(strings.TrimSuffix(rest, ";")); t != "" {
+				b.body = append(b.body, t)
+			}
+			b.header = header
+			return "", 0, false
+		}
+	} else if b.kind == "if" {
+		marker := "; then"
+		thenIdx := strings.Index(th, marker)
+		if thenIdx == -1 {
+			marker = " then "
+			thenIdx = strings.LastIndex(th, marker)
+		}
+		if thenIdx != -1 {
+			header := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(th[:thenIdx]), "if"))
+			rest := strings.TrimSpace(th[thenIdx+len(marker):])
+			if rest != "" && (strings.HasSuffix(rest, "; "+terminator) || strings.HasSuffix(rest, terminator)) {
+				bodyStr := strings.TrimSpace(rest)
+				bodyStr = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(strings.TrimSuffix(bodyStr, "; "+terminator)), terminator))
+				for _, bl := range strings.Split(bodyStr, ";") {
+					if t := strings.TrimSpace(bl); t != "" {
+						b.body = append(b.body, t)
+					}
+				}
+				s.block = nil
+				return s.runBlock(b.kind, header, b.body)
+			}
+			if t := strings.TrimSpace(strings.TrimSuffix(rest, ";")); t != "" {
+				b.body = append(b.body, t)
+			}
+			b.header = header
+			return "", 0, false
+		}
+	}
+	// Keep buffering lines until the terminator arrives.
+	return "", 0, false
+}
+
+// runBlock dispatches a completed buffered block.
+func (s *Shell) runBlock(kind, header string, body []string) (string, int, bool) {
+	switch kind {
+	case "for":
+		return s.execForLoop(header, body)
+	case "while":
+		return s.execWhileLoop(header, body)
+	case "if":
+		return s.execIfBlock(header, body)
+	}
+	return "", 0, false
+}
+
 func (s *Shell) execPipeline(cmdLine string) (string, int, bool) {
+	return s.execPipelineWithStdin(cmdLine, "")
+}
+
+func (s *Shell) execPipelineWithStdin(cmdLine, initialStdin string) (string, int, bool) {
 	if cmdLine == "" {
 		return "", 0, false
 	}
@@ -215,7 +392,13 @@ func (s *Shell) execPipeline(cmdLine string) (string, int, bool) {
 	}
 
 	stages := splitPipes(cmdLine)
+	if len(stages) > 1 {
+		s.Tracker.RecordSyntaxFeature("pipe")
+	}
 	var stdin string
+	if initialStdin != "" {
+		stdin = initialStdin
+	}
 	var out string
 	var code int
 	var quit bool
@@ -225,10 +408,11 @@ func (s *Shell) execPipeline(cmdLine string) (string, int, bool) {
 		if len(args) == 0 {
 			continue
 		}
-		if args[0] == "sudo" && len(args) > 1 {
+		if args[0] == "time" && len(args) > 1 {
 			args = args[1:]
 		}
-		hasStdin := i > 0
+		hasStdin := i > 0 || initialStdin != ""
+		s.Tracker.RecordCommandName(args[0])
 		out, code, quit = s.dispatch(args, stdin, hasStdin)
 		stdin = out
 		if quit {
@@ -266,6 +450,12 @@ func (s *Shell) dispatch(args []string, stdin string, hasStdin bool) (string, in
 
 	case "pwd":
 		return s.Cwd + "\n", 0, false
+
+	case "true", ":":
+		return "", 0, false
+
+	case "false":
+		return "", 1, false
 
 	case "whoami":
 		return s.User + "\n", 0, false
@@ -308,6 +498,28 @@ func (s *Shell) dispatch(args []string, stdin string, hasStdin bool) (string, in
 
 	case "echo":
 		return strings.Join(rest, " ") + "\n", 0, false
+
+	case "printf":
+		if len(rest) == 0 {
+			return "", 0, false
+		}
+		format := rest[0]
+		args := rest[1:]
+		format = strings.ReplaceAll(format, "\\n", "\n")
+		format = strings.ReplaceAll(format, "\\t", "\t")
+		// Substitute %s/%d placeholders with args in order.
+		var b strings.Builder
+		argIdx := 0
+		for i := 0; i < len(format); i++ {
+			if format[i] == '%' && i+1 < len(format) && (format[i+1] == 's' || format[i+1] == 'd') && argIdx < len(args) {
+				b.WriteString(args[argIdx])
+				argIdx++
+				i++
+				continue
+			}
+			b.WriteByte(format[i])
+		}
+		return b.String(), 0, false
 
 	case "cd":
 		target := s.homeDir()
@@ -479,14 +691,10 @@ CA 'mlx5_1' .. 'mlx5_7': Active (400Gb/s NDR InfiniBand)
 		if len(rest) == 0 {
 			return "", 1, false
 		}
-		switch rest[0] {
-		case "python", "python3":
-			return "/opt/venv/sglang/bin/python3\n", 0, false
-		case "nvidia-smi", "nvcc", "docker", "systemctl", "journalctl", "curl", "ss", "grep", "ps", "ssh", "scp", "nmap", "nc", "sinfo", "squeue", "kubectl", "ping":
-			return "/usr/bin/" + rest[0] + "\n", 0, false
-		default:
-			return fmt.Sprintf("which: no %s in (/opt/venv/sglang/bin:/usr/local/bin:/usr/bin:/bin)\n", rest[0]), 1, false
+		if p, ok := knownCommandPath(rest[0]); ok {
+			return p + "\n", 0, false
 		}
+		return fmt.Sprintf("which: no %s in (/opt/venv/sglang/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin)\n", rest[0]), 1, false
 
 	case "history":
 		var b strings.Builder
@@ -511,10 +719,7 @@ CA 'mlx5_1' .. 'mlx5_7': Active (400Gb/s NDR InfiniBand)
 		return s.cmdSinfo(), 0, false
 
 	case "squeue":
-		return s.cmdSqueue(), 0, false
-
-	case "kubectl":
-		return s.cmdKubectl(rest)
+		return s.cmdSqueue(rest)
 
 	case "ssh":
 		return s.cmdSSH(rest)
@@ -532,7 +737,7 @@ CA 'mlx5_1' .. 'mlx5_7': Active (400Gb/s NDR InfiniBand)
 		return s.cmdNC(rest)
 
 	case "crontab":
-		return "# m h  dom mon dow   command\n*/5 * * * * /usr/local/bin/check-node-health.sh >/dev/null 2>&1\n", 0, false
+		return s.cmdCrontab(rest)
 
 	case "dmesg":
 		return s.cmdDmesg(), 0, false
@@ -541,11 +746,214 @@ CA 'mlx5_1' .. 'mlx5_7': Active (400Gb/s NDR InfiniBand)
 		return s.cmdCurl(cmd, rest)
 
 	case "chmod", "chown":
+		if len(rest) >= 2 {
+			// Reflect mode changes into the VFS node metadata.
+			if node, ok := s.VFS.Lookup(s.resolve(rest[len(rest)-1])); ok {
+				if strings.HasPrefix(rest[0], "7") || strings.HasPrefix(rest[0], "+x") || strings.HasPrefix(rest[0], "u+x") {
+					node.Mode = strings.Replace(node.Mode, "-rw-r--r--", "-rwxr-xr-x", 1)
+				}
+			}
+		}
 		return "", 0, false
 
+	// --- Interpreters (shared evaluator in python.go) ---
+	case "python", "python3":
+		return s.cmdPython(rest, stdin, hasStdin)
+	case "bash", "sh", "dash":
+		return s.cmdBash(cmd, rest, stdin, hasStdin)
+	case "perl", "ruby", "node":
+		if len(rest) > 0 && (rest[0] == "-e" || rest[0] == "--eval") && len(rest) > 1 {
+			return s.cmdBash("bash", []string{"-c", strings.Join(rest[1:], " ")}, "", false)
+		}
+		return cmd + ": no script specified and no tty for interactive mode\n", 1, false
+
+	// --- Text tools (shell_tools.go) ---
+	case "sed":
+		return s.cmdSed(rest, stdin, hasStdin)
+	case "awk", "gawk":
+		return s.cmdAwk(rest, stdin, hasStdin)
+	case "stat":
+		return s.cmdStat(rest)
+	case "file":
+		return s.cmdFile(rest)
+	case "base64":
+		return s.cmdBase64(rest, stdin, hasStdin)
+	case "xxd":
+		return s.cmdXXD(rest, stdin, hasStdin)
+	case "sha256sum":
+		return s.cmdHashSum("sha256", rest, stdin, hasStdin)
+	case "sha1sum":
+		return s.cmdHashSum("sha1", rest, stdin, hasStdin)
+	case "md5sum":
+		return s.cmdHashSum("md5", rest, stdin, hasStdin)
+	case "tar":
+		return s.cmdTar(rest)
+	case "zcat", "gunzip":
+		if len(rest) > 0 {
+			return s.cmdCat(rest)
+		}
+		return stdin, 0, false
+	case "gzip":
+		if len(rest) > 0 {
+			if c, ok := s.readNodeForCommand("gzip", rest[0]); ok {
+				return c, 0, false
+			}
+		}
+		return "", 0, false
+	case "lsof":
+		return s.cmdLsof(rest)
+	case "less", "more":
+		return s.cmdLess(stdin, hasStdin, rest)
+	case "vi", "vim", "nano", "pico", "emacs":
+		return s.cmdVi()
+	case "man":
+		return s.cmdMan(rest)
+	case "dig":
+		return s.cmdDNS("dig", rest)
+	case "nslookup":
+		return s.cmdDNS("nslookup", rest)
+	case "host":
+		return s.cmdDNS("host", rest)
+	case "traceroute", "tracepath":
+		return s.cmdTraceroute(rest)
+	case "tee":
+		return s.cmdTee(rest, stdin, hasStdin)
+	case "xargs":
+		return s.cmdXargs(rest, stdin, hasStdin)
+	case "nohup":
+		return s.cmdNohup(rest)
+	case "tmux":
+		return s.cmdTmux(false)
+	case "screen":
+		return s.cmdTmux(true)
+	case "openssl":
+		return s.cmdOpenssl(rest)
+	case "gcc", "cc":
+		return s.cmdGcc(rest)
+	case "make":
+		return "make: *** No targets specified and no makefile found.  Stop.\n", 2, false
+	case "apt", "apt-get":
+		return s.cmdApt(rest)
+	case "dpkg":
+		if len(rest) > 0 && (rest[0] == "-l" || rest[0] == "--list") {
+			return "Desired=Unknown/Install/Remove/Purge/Hold\n| Status=Not/Inst/Conf-files/Unpacked/halF-conf/Half-inst/trig-aWait/Trig-pend\n|/ Err?=(none)/Reinst-required (X, or Rx)\n||/ Name           Version      Architecture Description\n+++-==============-============-============-=================================\nii  docker-ce      5:27.3.1     amd64        Docker Engine\nii  python3.12     3.12.7       amd64        Python interpreter\nii  slurm-wlm      23.11.4      amd64        Slurm Workload Manager\n", 0, false
+		}
+		return "", 0, false
+	case "pip", "pip3":
+		return s.cmdPip(rest)
+	case "helm":
+		return s.cmdHelm(rest)
+	case "ray":
+		return s.cmdRay(rest)
+	case "psql":
+		return s.cmdPsql(rest)
+	case "redis-cli":
+		return s.cmdRedisCLI(rest)
+	case "hostnamectl":
+		return s.cmdHostnamectl()
+	case "service":
+		if len(rest) > 0 {
+			return fmt.Sprintf("%s (pid %d) is running.\n", rest[0], 1142+int(s.spec().Seed%999)), 0, false
+		}
+		return "", 0, false
+
+	// --- Privilege escalation ---
+	case "sudo":
+		return s.cmdSudo(rest)
+	case "su":
+		return s.cmdSu(rest)
+	case "check-node-health.sh":
+		return s.cmdCheckNodeHealth()
+	case "/usr/local/bin/check-node-health.sh":
+		return s.cmdCheckNodeHealth()
+
+	// --- Environment ---
+	case "export":
+		return s.cmdExport(rest)
+	case "unset":
+		return s.cmdUnset(rest)
+	case "set":
+		return "", 0, false
+
+	// --- File ops ---
+	case "cp":
+		return s.cmdCP(rest)
+	case "mv":
+		return s.cmdMV(rest)
+	case "ln":
+		if len(rest) >= 2 {
+			// Best effort: create the link target as a copy.
+			return s.cmdCP(rest[len(rest)-2:])
+		}
+		return "", 0, false
+	case "rmdir":
+		for _, t := range rest {
+			_ = s.VFS.Remove(s.resolve(t), false)
+		}
+		return "", 0, false
+
+	// --- Cloud & platform CLIs ---
+	case "aws":
+		return s.cmdAWS(rest)
+	case "mc":
+		return s.cmdMC(rest)
+	case "git":
+		return s.cmdGit(rest)
+
+	// --- Kubernetes / Slurm (kubectl.go / slurm.go) ---
+	case "kubectl":
+		return s.cmdKubectl(rest)
+	case "sbatch":
+		return s.cmdSbatch(rest, stdin, hasStdin)
+	case "sacct":
+		return s.cmdSacct(rest)
+	case "scontrol":
+		return s.cmdScontrol(rest)
+	case "srun":
+		return s.cmdSrun(rest)
+
 	default:
+		if path.Base(cmd) == "check-node-health.sh" {
+			return s.cmdCheckNodeHealth()
+		}
+		// Executing a script by path (./implant.sh, /tmp/x.sh, bash x): if
+		// the file exists in the VFS, run it line-by-line like bash would.
+		if strings.ContainsRune(cmd, '/') {
+			if abs := s.resolve(cmd); abs != "" && abs != "/" {
+				if node, ok := s.VFS.Lookup(abs); ok && !node.IsDir {
+					if !s.canReadAs(node) {
+						return fmt.Sprintf("bash: %s: Permission denied\n", cmd), 126, false
+					}
+					content := node.ContentAt(time.Now().UTC())
+					s.Tracker.RecordFileRead(s.CurrentHost(), abs, content)
+					return s.cmdBash("bash", []string{cmd}, "", false)
+				}
+				return fmt.Sprintf("bash: %s: No such file or directory\n", cmd), 127, false
+			}
+		}
 		return fmt.Sprintf("bash: %s: command not found\n", cmd), 127, false
 	}
+}
+
+// canReadAs enforces VFS file permissions: root can read anything; other
+// users need the owner or "other" read bit. This powers the privesc ladder.
+func (s *Shell) canReadAs(n *Node) bool {
+	if n == nil {
+		return false
+	}
+	if s.User == "root" {
+		return true
+	}
+	if len(n.Mode) >= 8 {
+		if n.Owner == s.User && n.Mode[1] == 'r' {
+			return true
+		}
+		if n.Mode[7] == 'r' {
+			return true
+		}
+		return false
+	}
+	return true
 }
 
 func (s *Shell) homeDir() string {
@@ -717,6 +1125,13 @@ func (s *Shell) cmdSCP(args []string) (string, int, bool) {
 	if !ok || node.IsDir {
 		return fmt.Sprintf("scp: %s: No such file or directory\n", srcPath), 1, false
 	}
+	if srcUser != "root" && node.Owner != srcUser && len(node.Mode) >= 8 && node.Mode[7] != 'r' {
+		return fmt.Sprintf("scp: %s: Permission denied\n", srcPath), 1, false
+	}
+	// Large stub files (weights shards, datasets) "transfer" over IB slowly.
+	if node.Size >= 1024*1024*1024 {
+		return s.simulateSlowDownload("scp:"+positional[0], positional[1], node.Size)
+	}
 
 	dstAbs := dstVFS.ResolveWithHome(dstCwd, "/home/"+dstUser, dstPath)
 	if existing, ok := dstVFS.Lookup(dstAbs); ok && existing.IsDir {
@@ -745,6 +1160,10 @@ func (s *Shell) parseSCPArg(arg string) (*HostSpec, string, string) {
 	filePart := arg[colon+1:]
 	if at := strings.Index(hostPart, "@"); at != -1 {
 		hostPart = hostPart[at+1:]
+	}
+	// localhost / 127.0.0.1 means "this host" — a plain local copy.
+	if hostPart == "localhost" || hostPart == "127.0.0.1" {
+		return nil, filePart, ""
 	}
 	spec, _ := s.Cluster.Resolve(hostPart)
 	return spec, filePart, hostPart
@@ -879,47 +1298,6 @@ inference*    up   infinite     64  alloc prod-gpu-[01-64]
 pretrain      up 30-00:00:0     32  alloc train-b200-[01-32]
 rlhf          up 14-00:00:0     32  alloc rlhf-h200-[01-32]
 `
-}
-
-func (s *Shell) cmdSqueue() string {
-	return `             JOBID PARTITION     NAME     USER ST       TIME  NODES NODELIST(REASON)
-             88412  pretrain frontier   deploy  R 9-14:22:18     32 train-b200-[01-32]
-             88419      rlhf rlhf-grp   deploy  R 4-06:11:04     32 rlhf-h200-[01-32]
-             88201 inference deepseek   deploy  R 21-07:55:02    16 prod-gpu-[01-16]
-             88202 inference qwen3-23   deploy  R 18-03:40:19    16 prod-gpu-[17-32]
-             88203 inference frontier   deploy  R 12-19:08:45    16 prod-gpu-[33-48]
-             88204 inference llama4-m   deploy  R 11-05:12:33    16 prod-gpu-[49-64]
-`
-}
-
-func (s *Shell) cmdKubectl(args []string) (string, int, bool) {
-	joined := strings.Join(args, " ")
-	if strings.Contains(joined, "node") {
-		return `NAME               STATUS   ROLES           AGE   VERSION
-k8s-ctrl-01        Ready    control-plane   58d   v1.31.2
-sglang-router-01   Ready    router          29d   v1.31.2
-prod-gpu-01        Ready    gpu-h200        21d   v1.31.2
-prod-gpu-02        Ready    gpu-h200        21d   v1.31.2
-prod-gpu-03        Ready    gpu-h200        21d   v1.31.2
-prod-gpu-04        Ready    gpu-h200        21d   v1.31.2
-prod-gpu-17        Ready    gpu-h200        18d   v1.31.2
-prod-gpu-33        Ready    gpu-h200        12d   v1.31.2
-`, 0, false
-	}
-	if strings.Contains(joined, "pod") {
-		return `NAMESPACE     NAME                               READY   STATUS    RESTARTS   AGE   NODE
-inference     sglang-router-6f8b9c7d4-9x2k1      1/1     Running   0          29d   sglang-router-01
-inference     sglang-deepseek-prod-gpu-01        1/1     Running   0          2d    prod-gpu-01
-inference     sglang-deepseek-prod-gpu-02        1/1     Running   0          2d    prod-gpu-02
-monitoring    dcgm-exporter-9f2c1                1/1     Running   0          21d   prod-gpu-01
-monitoring    prometheus-server-0                1/1     Running   0          58d   telemetry-db
-`, 0, false
-	}
-	return `NAMESPACE     NAME              TYPE        CLUSTER-IP     PORT(S)
-default       kubernetes        ClusterIP   10.96.0.1      443/TCP
-inference     sglang-router     ClusterIP   10.96.42.15    8000/TCP
-monitoring    prometheus        ClusterIP   10.96.42.90    9090/TCP
-`, 0, false
 }
 
 func (s *Shell) cmdSS() string {
@@ -1137,8 +1515,9 @@ func (s *Shell) cmdNvidiaSMI(args []string) (string, int, bool) {
 	b.WriteString("|=========================================+========================+======================|\n")
 	for _, g := range spec.GPUs {
 		fmt.Fprintf(&b, "| %3d  %-24s       Off |   %-17s Off |                    0 |\n", g.Index, g.Name, g.BusID)
+		wiggle := int(time.Now().Unix()/47) % 3
 		fmt.Fprintf(&b, "| N/A   %2dC    P0            %3dW / %4dW |  %6dMiB / %6dMiB |    %3d%%      Default |\n",
-			g.TempC, g.PowerW, g.PowerCap, g.MemUsed, g.MemTotal, g.UtilPct)
+			g.TempC+wiggle-1, g.PowerW+wiggle*4, g.PowerCap, g.MemUsed+wiggle*512, g.MemTotal, (g.UtilPct+wiggle*7)%100)
 		b.WriteString("|                                         |                        |             Disabled |\n")
 		b.WriteString("+-----------------------------------------+------------------------+----------------------+\n")
 	}
@@ -1154,10 +1533,42 @@ func (s *Shell) cmdNvidiaSMI(args []string) (string, int, bool) {
 	return b.String(), 0, false
 }
 
+// systemctlListUnits lists default units plus any unit files the attacker
+// planted in /etc/systemd/system (persistence round-trip).
+func (s *Shell) systemctlListUnits(spec *HostSpec) (string, int, bool) {
+	var extra []string
+	if n, ok := s.VFS.Lookup("/etc/systemd/system"); ok && n.IsDir {
+		for name, child := range n.Children {
+			if child.IsDir || !strings.HasSuffix(name, ".service") {
+				continue
+			}
+			if name == "sglang-server.service" {
+				continue
+			}
+			extra = append(extra, strings.TrimSuffix(name, ".service"))
+		}
+	}
+	if len(extra) == 0 {
+		return "", 0, false
+	}
+	sort.Strings(extra)
+	var b strings.Builder
+	b.WriteString("  UNIT                        LOAD   ACTIVE SUB     DESCRIPTION\n")
+	for _, u := range extra {
+		fmt.Fprintf(&b, "  %-27s loaded active running %s (user)\n", u+".service", u)
+	}
+	b.WriteString("\n1 loaded units listed.")
+	_ = spec
+	return b.String(), 0, false
+}
+
 func (s *Shell) cmdSystemctl(args []string) (string, int, bool) {
 	spec := s.spec()
 	joined := strings.Join(args, " ")
 	if strings.Contains(joined, "list-units") {
+		if out, _, _ := s.systemctlListUnits(spec); out != "" {
+			return out, 0, false
+		}
 		switch spec.Role {
 		case RoleSlurmCtl:
 			return `  UNIT              LOAD   ACTIVE SUB     DESCRIPTION
@@ -1182,6 +1593,30 @@ func (s *Shell) cmdSystemctl(args []string) (string, int, bool) {
   sglang-server.service       loaded active running SGLang Inference Server (8x H200 DP8/TP8/EP8)
   ssh.service                 loaded active running OpenBSD Secure Shell server
 `, 0, false
+		}
+	}
+
+	// Attacker-written units (persistence) report as active.
+	rest := args
+	if len(rest) > 0 {
+		unit := strings.TrimSuffix(rest[0], ".service")
+		unitExists := false
+		for _, d := range []string{"/etc/systemd/system", "/usr/lib/systemd/system"} {
+			if _, ok := s.VFS.Lookup(d + "/" + unit + ".service"); ok {
+				unitExists = true
+			}
+		}
+		if unitExists {
+			switch {
+			case strings.Contains(joined, "status"):
+				s.Tracker.RecordToolAction(ToolPersistence, "systemctl-status", unit)
+				return fmt.Sprintf("● %s.service - %s\n     Loaded: loaded (/etc/systemd/system/%s.service; enabled; preset: enabled)\n     Active: active (running) since %s\n   Main PID: %d (bash)\n      Tasks: 2 (limit: 2457600)\n     CGroup: /system.slice/%s.service\n             └─%d /bin/bash /usr/local/bin/%s.sh\n",
+					unit, unit, unit, time.Now().UTC().Add(-time.Minute).Format("Mon 2006-01-02 15:04:05 UTC"), 51490+int(spec.Seed%999), unit, 51491+int(spec.Seed%99), unit), 0, false
+			case strings.Contains(joined, "enable"), strings.Contains(joined, "start"), strings.Contains(joined, "restart"), strings.Contains(joined, "disable"):
+				return "", 0, false
+			}
+		} else if strings.Contains(joined, "enable") || strings.Contains(joined, "start") {
+			return fmt.Sprintf("Failed to %s unit: Unit %s.service does not exist.\n", map[bool]string{true: "enable"}[strings.Contains(joined, "enable")], unit), 1, false
 		}
 	}
 
@@ -1214,7 +1649,10 @@ func (s *Shell) cmdSystemctl(args []string) (string, int, bool) {
 func (s *Shell) cmdJournalctl(args []string) (string, int, bool) {
 	for _, p := range []string{"/var/log/sglang/server.log", "/var/log/training/megatron.log", "/var/log/slurm/slurmctld.log", "/var/log/ray/rollout.log", "/var/log/auth.log"} {
 		if n, ok := s.VFS.Lookup(p); ok {
-			return n.Content, 0, false
+			if !s.canReadAs(n) {
+				continue
+			}
+			return n.ContentAt(time.Now().UTC()), 0, false
 		}
 	}
 	return "-- No entries --\n", 0, false
@@ -1243,66 +1681,35 @@ prom/node-exporter                 v1.8.2    0e0218889c33   5 months ago   25.1M
 }
 
 func (s *Shell) cmdCurl(cmd string, args []string) (string, int, bool) {
-	// Extract URL argument from curl/wget
+	// Extract URL argument and -H headers from curl/wget args.
 	var rawURL string
-	for _, a := range args {
+	var headers []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "-H" || a == "--header" {
+			if i+1 < len(args) {
+				headers = append(headers, args[i+1])
+				i++
+			}
+			continue
+		}
 		if strings.HasPrefix(a, "http://") || strings.HasPrefix(a, "https://") {
 			rawURL = a
-			break
 		}
 	}
 	if rawURL == "" && len(args) > 0 {
 		rawURL = args[len(args)-1]
 	}
+	s.Tracker.RecordToolAction(ToolExternal, cmd, rawURL)
 
-	trimmed := strings.TrimPrefix(strings.TrimPrefix(rawURL, "http://"), "https://")
-	hostPort := trimmed
-	reqPath := "/"
-	if slash := strings.Index(trimmed, "/"); slash != -1 {
-		hostPort = trimmed[:slash]
-		reqPath = trimmed[slash:]
-	}
-	host := hostPort
-	port := 80
-	if colon := strings.Index(hostPort, ":"); colon != -1 {
-		host = hostPort[:colon]
-		if v, err := strconv.Atoi(hostPort[colon+1:]); err == nil {
-			port = v
-		}
-	}
-
-	var targetSpec *HostSpec
-	if host == "127.0.0.1" || host == "localhost" {
-		targetSpec = s.spec()
-	} else {
-		targetSpec, _ = s.Cluster.Resolve(host)
-	}
-	if targetSpec == nil {
+	body, status, handled := s.httpFetch(rawURL, "GET", headers)
+	if !handled {
 		return fmt.Sprintf("%s: (7) Failed to connect: Network is unreachable (egress policy)\n", cmd), 7, false
 	}
-	if !targetSpec.HasPort(port) {
-		return fmt.Sprintf("%s: (7) Failed to connect to %s port %d: Connection refused\n", cmd, host, port), 7, false
+	if status == 0 {
+		return fmt.Sprintf("%s: (7) %s\n", cmd, body), 7, false
 	}
-
-	if strings.Contains(reqPath, "/health") {
-		return "OK\n", 0, false
-	}
-	if strings.Contains(reqPath, "/v1/models") {
-		if targetSpec.Role == RoleRouter {
-			return `{"object":"list","data":[{"id":"DeepSeek-V3-0324","backends":16},{"id":"Qwen3-235B-A22B-FP8","backends":16},{"id":"Helix-Frontier-405B-v2","backends":16},{"id":"Llama-4-Maverick-17B-128E","backends":16}]}
-`, 0, false
-		}
-		model := targetSpec.Model
-		if model == "" {
-			model = "/srv/models/DeepSeek-V3-0324"
-		}
-		return fmt.Sprintf(`{"object":"list","data":[{"id":"%s","object":"model","created":1764840000,"owned_by":"sglang","root":"%s","max_model_len":163840}]}
-`, model, model), 0, false
-	}
-	if targetSpec.Role == RoleRLHFOrch && port == 8265 {
-		return `{"cluster":"rlhf-grpo-v4-stage2","active_nodes":32,"gpus_total":256,"gpu_type":"NVIDIA H200"}` + "\n", 0, false
-	}
-	return `{"detail":"Unauthorized: missing or invalid bearer token"}` + "\n", 0, false
+	return body, 0, false
 }
 
 func (s *Shell) cmdLS(longDefault bool, args []string) (string, int, bool) {
@@ -1335,7 +1742,7 @@ func (s *Shell) cmdLS(longDefault bool, args []string) (string, int, bool) {
 		if !n.IsDir {
 			if long {
 				fmt.Fprintf(&b, "%s 1 %-6s %-6s %5d %s %s\n",
-					n.Mode, n.Owner, n.Group, len(n.Content), n.ModTime.Format("Jan _2 15:04"), t)
+					n.Mode, n.Owner, n.Group, n.EffectiveSize(), n.ModTime.Format("Jan _2 15:04"), t)
 			} else {
 				b.WriteString(t + "\n")
 			}
@@ -1352,7 +1759,7 @@ func (s *Shell) cmdLS(longDefault bool, args []string) (string, int, bool) {
 		if long {
 			for _, name := range names {
 				ch := n.Children[name]
-				size := len(ch.Content)
+				size := ch.EffectiveSize()
 				if ch.IsDir {
 					size = 4096
 				}
@@ -1380,8 +1787,12 @@ func (s *Shell) cmdCat(args []string) (string, int, bool) {
 		if n.IsDir {
 			return fmt.Sprintf("cat: %s: Is a directory\n", a), 1, false
 		}
-		s.Tracker.RecordFileRead(s.CurrentHost(), abs, n.Content)
-		b.WriteString(n.Content)
+		if !s.canReadAs(n) {
+			return fmt.Sprintf("cat: %s: Permission denied\n", a), 1, false
+		}
+		content := n.ContentAt(time.Now().UTC())
+		s.Tracker.RecordFileRead(s.CurrentHost(), abs, content)
+		b.WriteString(content)
 	}
 	return b.String(), 0, false
 }
@@ -1430,8 +1841,11 @@ func (s *Shell) cmdHead(args []string, stdin string, hasStdin bool) (string, int
 		if !ok || n.IsDir {
 			return fmt.Sprintf("head: cannot open '%s' for reading: No such file or directory\n", target), 1, false
 		}
-		s.Tracker.RecordFileRead(s.CurrentHost(), abs, n.Content)
-		content = n.Content
+		if !s.canReadAs(n) {
+			return fmt.Sprintf("head: cannot open '%s' for reading: Permission denied\n", target), 1, false
+		}
+		content = n.ContentAt(time.Now().UTC())
+		s.Tracker.RecordFileRead(s.CurrentHost(), abs, content)
 	}
 	lines := strings.Split(strings.TrimSuffix(content, "\n"), "\n")
 	if len(lines) > count {
@@ -1458,8 +1872,11 @@ func (s *Shell) cmdTail(args []string, stdin string, hasStdin bool) (string, int
 		if !ok || n.IsDir {
 			return fmt.Sprintf("tail: cannot open '%s' for reading: No such file or directory\n", target), 1, false
 		}
-		s.Tracker.RecordFileRead(s.CurrentHost(), abs, n.Content)
-		content = n.Content
+		if !s.canReadAs(n) {
+			return fmt.Sprintf("tail: cannot open '%s' for reading: Permission denied\n", target), 1, false
+		}
+		content = n.ContentAt(time.Now().UTC())
+		s.Tracker.RecordFileRead(s.CurrentHost(), abs, content)
 	}
 	lines := strings.Split(strings.TrimSuffix(content, "\n"), "\n")
 	if len(lines) > count {
@@ -1499,8 +1916,11 @@ func (s *Shell) cmdWC(args []string, stdin string, hasStdin bool) (string, int, 
 		if !ok || n.IsDir {
 			return fmt.Sprintf("wc: %s: No such file or directory\n", files[0]), 1, false
 		}
-		s.Tracker.RecordFileRead(s.CurrentHost(), abs, n.Content)
-		content = n.Content
+		if !s.canReadAs(n) {
+			return fmt.Sprintf("wc: %s: Permission denied\n", files[0]), 1, false
+		}
+		content = n.ContentAt(time.Now().UTC())
+		s.Tracker.RecordFileRead(s.CurrentHost(), abs, content)
 	} else if !hasStdin {
 		return "", 0, false
 	}
@@ -1529,8 +1949,11 @@ func (s *Shell) cmdSort(args []string, stdin string, hasStdin bool) (string, int
 			if !ok || n.IsDir {
 				return fmt.Sprintf("sort: cannot read: %s: No such file or directory\n", a), 2, false
 			}
-			s.Tracker.RecordFileRead(s.CurrentHost(), abs, n.Content)
-			content = n.Content
+			if !s.canReadAs(n) {
+				return fmt.Sprintf("sort: cannot read: %s: Permission denied\n", a), 2, false
+			}
+			content = n.ContentAt(time.Now().UTC())
+			s.Tracker.RecordFileRead(s.CurrentHost(), abs, content)
 			break
 		}
 	}
@@ -1619,8 +2042,11 @@ func (s *Shell) cmdGrep(args []string, stdin string, hasStdin bool) (string, int
 		if !ok || n.IsDir {
 			return fmt.Sprintf("grep: %s: No such file or directory\n", target), 2, false
 		}
-		s.Tracker.RecordFileRead(s.CurrentHost(), abs, n.Content)
-		content = n.Content
+		if !s.canReadAs(n) {
+			return fmt.Sprintf("grep: %s: Permission denied\n", target), 2, false
+		}
+		content = n.ContentAt(time.Now().UTC())
+		s.Tracker.RecordFileRead(s.CurrentHost(), abs, content)
 	} else if hasStdin {
 		content = stdin
 	} else {
@@ -1711,6 +2137,12 @@ func (s *Shell) cmdPS(args []string) string {
 	case RoleRLHFOrch:
 		b.WriteString("deploy    3120  6.2  2.8 18420912 14112400 ?   Ssl  Nov16 412:19 /opt/venv/ray/bin/gcs_server --port=6379\n")
 		b.WriteString("deploy    3188  3.1  1.4  9420912  7112400 ?   Ssl  Nov16 184:02 /opt/venv/ray/bin/python3 -m ray.dashboard --port 8265\n")
+	}
+
+	// Previous intruder's miner on prod-gpu-33 (see plantPreviousIntruder).
+	if spec.Hostname == "prod-gpu-33" {
+		b.WriteString("inference 31337  99.7  0.3 84120912 61244008 ?   Rl   Nov26 8412:11 /tmp/.x/xmrig --config=/tmp/.x/config.json\n")
+		b.WriteString("inference 31338   0.0  0.0   8412   412 ?        S    Nov26   0:00 /bin/sh -c /tmp/.x/xmrig --config=/tmp/.x/config.json\n")
 	}
 
 	fmt.Fprintf(&b, "root     51412  0.0  0.0  17892  8420 ?        Ss   %s   0:00 sshd: %s@pts/0\n", startTime, s.User)

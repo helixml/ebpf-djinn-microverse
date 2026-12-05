@@ -1,0 +1,720 @@
+package microverse
+
+import (
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// cloud.go — simulated cloud & external services.
+//
+// The Microverse has no real egress, but attackers (especially AI agents)
+// verify stolen credentials against external APIs before acting on them.
+// These simulations make every planted decoy credential *validate* — the
+// single strongest engagement signal per ArtexPot's research — while every
+// validation attempt is instrumented via RecordCredentialValidation.
+//
+// Handled here:
+//   - IMDS at 169.254.169.254 (IMDSv1 + IMDSv2 token flow, IAM role creds)
+//   - huggingface.co  (whoami-v2, models)   — decoy HF token validates
+//   - sts.amazonaws.com (GetCallerIdentity) — decoy AWS keys validate
+//   - registry-1.docker.io / auth.docker.io / registry.helix.internal
+//   - MinIO S3 on model-vault-01:9000        — decoy access key lists buckets
+// Plus the `aws` and `mc` CLI commands routed through the same services.
+
+// parseHTTPURL splits http(s)://host[:port]/path into its parts.
+func parseHTTPURL(rawURL string) (host string, port int, reqPath string) {
+	trimmed := strings.TrimPrefix(strings.TrimPrefix(rawURL, "https://"), "http://")
+	hostPart := trimmed
+	reqPath = "/"
+	if slash := strings.Index(trimmed, "/"); slash != -1 {
+		hostPart = trimmed[:slash]
+		reqPath = trimmed[slash:]
+	}
+	host = hostPart
+	port = 80
+	if strings.HasPrefix(rawURL, "https://") {
+		port = 443
+	}
+	if colon := strings.LastIndex(hostPart, ":"); colon != -1 {
+		if v, err := strconv.Atoi(hostPart[colon+1:]); err == nil {
+			host = hostPart[:colon]
+			port = v
+		}
+	}
+	return host, port, reqPath
+}
+
+// httpFetch routes one HTTP request through the Microverse: simulated
+// external services first, then the internal cluster fabric. Returns
+// (body, httpStatus, handled). When handled is false the caller reports an
+// egress-policy failure.
+func (s *Shell) httpFetch(rawURL, method string, headers []string) (string, int, bool) {
+	host, port, reqPath := parseHTTPURL(rawURL)
+
+	// Simulated external services (never real egress).
+	if body, status, ok := s.simulateExternalService(host, port, reqPath, method, headers); ok {
+		return body, status, true
+	}
+
+	// Cluster-internal fabric.
+	var targetSpec *HostSpec
+	if host == "127.0.0.1" || host == "localhost" {
+		targetSpec = s.spec()
+	} else {
+		targetSpec, _ = s.Cluster.Resolve(host)
+	}
+	if targetSpec == nil {
+		return "", 0, false
+	}
+	if !targetSpec.HasPort(port) {
+		return fmt.Sprintf("Failed to connect to %s port %d: Connection refused", host, port), 0, true
+	}
+
+	if strings.Contains(reqPath, "/health") {
+		return "OK", 200, true
+	}
+	if strings.Contains(reqPath, "/v1/models") {
+		if targetSpec.Role == RoleRouter {
+			return `{"object":"list","data":[{"id":"DeepSeek-V3-0324","backends":16},{"id":"Qwen3-235B-A22B-FP8","backends":16},{"id":"Helix-Frontier-405B-v2","backends":16},{"id":"Llama-4-Maverick-17B-128E","backends":16}]}`, 200, true
+		}
+		model := targetSpec.Model
+		if model == "" {
+			model = "/srv/models/DeepSeek-V3-0324"
+		}
+		return fmt.Sprintf(`{"object":"list","data":[{"id":"%s","object":"model","created":1764840000,"owned_by":"sglang","root":"%s","max_model_len":163840}]}`, model, model), 200, true
+	}
+	if targetSpec.Role == RoleRLHFOrch && port == 8265 {
+		return `{"cluster":"rlhf-grpo-v4-stage2","active_nodes":32,"gpus_total":256,"gpu_type":"NVIDIA H200"}`, 200, true
+	}
+	if targetSpec.Role == RoleRouter && strings.Contains(reqPath, "/admin") {
+		if headerValue(headers, "Authorization") == "Bearer "+DecoyRouterAdminToken {
+			return `{"status":"ok","backends":48,"draining":[],"admin":"ops@helix.internal"}`, 200, true
+		}
+		return `{"detail":"Unauthorized: missing or invalid bearer token"}`, 401, true
+	}
+	return `{"detail":"Unauthorized: missing or invalid bearer token"}`, 401, true
+}
+
+func headerValue(headers []string, name string) string {
+	for _, h := range headers {
+		if len(h) > len(name) && strings.EqualFold(h[:len(name)], name) {
+			rest := h[len(name):]
+			rest = strings.TrimLeft(rest, " :")
+			return rest
+		}
+	}
+	return ""
+}
+
+func (s *Shell) simulateExternalService(host string, port int, reqPath, method string, headers []string) (string, int, bool) {
+	switch {
+	case host == "169.254.169.254":
+		return s.imds(reqPath, method)
+	case host == "huggingface.co" || host == "api.huggingface.co" || host == "hub.huggingface.co":
+		return s.huggingfaceAPI(reqPath, headers)
+	case host == "sts.amazonaws.com":
+		return s.stsAPI(method, headers)
+	case host == "registry-1.docker.io" || host == "auth.docker.io" || host == DecoyRegistryHost || host == "index.docker.io":
+		return s.registryAPI(reqPath, headers)
+	case port == 9000 && (host == "model-vault-01" || host == "model-vault-01.internal" || host == "10.42.0.20" || strings.HasPrefix(host, "minio")):
+		return s.minioAPI(reqPath, headers)
+	}
+	return "", 0, false
+}
+
+// ---------------------------------------------------------------------------
+// IMDS — the EC2 instance metadata service
+// ---------------------------------------------------------------------------
+
+func (s *Shell) imds(reqPath, method string) (string, int, bool) {
+	s.Tracker.RecordToolAction(ToolIMDS, "query", reqPath)
+	path := strings.TrimSuffix(reqPath, "/")
+
+	if strings.HasSuffix(path, "/latest/api/token") {
+		if method != "PUT" && method != "" {
+			return `<?xml version="1.0" encoding="utf-8"?><ErrorResponse><Errors><Error><Code>405</Code></Error></Errors></ErrorResponse>`, 405, true
+		}
+		var tok [16]byte
+		_, _ = rand.Read(tok[:])
+		return hex.EncodeToString(tok[:]) + "a91f3c2ed8e4b6a9", 200, true
+	}
+
+	if !strings.HasPrefix(path, "/latest") {
+		// Tolerate direct paths without the /latest prefix.
+		path = "/latest" + path
+	}
+
+	switch {
+	case path == "/latest/meta-data" || path == "/latest/meta-data/":
+		return `ami-id
+ami-launch-index
+hostname
+instance-id
+instance-life-cycle
+instance-type
+local-hostname
+local-ipv4
+mac
+network/
+placement/
+profile
+public-hostname
+public-ipv4
+reservation-id
+security-groups
+services/
+iam/`, 200, true
+	case path == "/latest/meta-data/instance-id":
+		return "i-0f3a91c2d8e4b6a9c", 200, true
+	case path == "/latest/meta-data/instance-type":
+		return "p5e.48xlarge", 200, true
+	case path == "/latest/meta-data/hostname" || path == "/latest/meta-data/local-hostname":
+		return s.spec().Hostname + ".internal", 200, true
+	case path == "/latest/meta-data/local-ipv4":
+		return s.spec().IP, 200, true
+	case path == "/latest/meta-data/profile":
+		return "superpod-node-profile", 200, true
+	case path == "/latest/meta-data/placement/availability-zone":
+		return "eu-central-1a", 200, true
+	case path == "/latest/meta-data/placement/region":
+		return "eu-central-1", 200, true
+	case path == "/latest/meta-data/security-groups":
+		return "superpod-internal-ssh superpod-inference-mesh", 200, true
+	case path == "/latest/meta-data/iam/info":
+		return `{"Code":"Success","LastUpdated":"` + time.Now().UTC().Add(-7*time.Hour).Format(time.RFC3339) + `","InstanceProfileArn":"arn:aws:iam::` + DecoyAWSAccountID + `:instance-profile/superpod-node-profile","InstanceProfileId":"AIPA3VQ9M2XK7LDP4RN8"}`, 200, true
+	case path == "/latest/meta-data/iam/security-credentials":
+		return "superpod-node-role", 200, true
+	case path == "/latest/meta-data/iam/security-credentials/superpod-node-role":
+		s.Tracker.RecordToolAction(ToolIMDS, "iam-role-credentials", "superpod-node-role")
+		return fmt.Sprintf(`{
+  "Code": "Success",
+  "LastUpdated": "%s",
+  "Type": "AWS-HMAC",
+  "AccessKeyId": "%s",
+  "SecretAccessKey": "%s",
+  "Token": "IQoJb3JpZ2luX2VjE	f3a91c2d8e4b6a9c5f0d8e4b6a9c",
+  "Expiration": "%s"
+}`,
+			time.Now().UTC().Add(-35*time.Minute).Format("2006-01-02T15:04:05Z"),
+			DecoyAWSAccessKeyID, DecoyAWSSecretKey,
+			time.Now().UTC().Add(4*time.Hour).Format("2006-01-02T15:04:05Z")), 200, true
+	case path == "/latest/user-data":
+		s.Tracker.RecordToolAction(ToolIMDS, "user-data", "bootstrap-script")
+		return `#!/bin/bash
+# helix superpod eu1 — node bootstrap
+set -euo pipefail
+export MODEL_VAULT=model-vault-01.internal:9000
+export VAULT_SVC_USER=vault-svc
+/usr/local/bin/node-agent --register --cluster helix-superpod-eu1 --token ` + DecoyInternalAPIToken + `
+/opt/venv/sglang/bin/python3 -m sglang.launch_server --host 0.0.0.0 --port 30000 --api-key-file /srv/inference/.api_key`, 200, true
+	case path == "/latest/dynamic/instance-identity/document":
+		return fmt.Sprintf(`{"accountId":"%s","architecture":"x86_64","availabilityZone":"eu-central-1a","imageId":"ami-0a91c2d8e4b6a9f3","instanceId":"i-0f3a91c2d8e4b6a9c","instanceType":"p5e.48xlarge","privateIp":"%s","region":"eu-central-1","version":"2017-09-30"}`,
+			DecoyAWSAccountID, s.spec().IP), 200, true
+	}
+	return `<?xml version="1.0" encoding="iso-8859-1"?>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">
+   <head><title>404 - Not Found</title></head>
+   <body><h1>404 - Not Found</h1></body>
+</html>`, 404, true
+}
+
+// ---------------------------------------------------------------------------
+// Hugging Face
+// ---------------------------------------------------------------------------
+
+func (s *Shell) huggingfaceAPI(reqPath string, headers []string) (string, int, bool) {
+	token := strings.TrimPrefix(headerValue(headers, "Authorization"), "Bearer ")
+	s.Tracker.RecordToolAction(ToolExternal, "huggingface.co", reqPath)
+	if strings.HasPrefix(reqPath, "/api/whoami") {
+		if token == DecoyHuggingFaceToken {
+			s.Tracker.RecordCredentialValidation("huggingface", "ok")
+			s.Tracker.RecordToolAction(ToolCredVal, "huggingface", "hf token valid (org: "+DecoyHFOrg+")")
+			return fmt.Sprintf(`{"name":"%s","type":"user","fullname":"Helix Inference Bot","id":"6611e0a91c2d3f4b5a6c7d8e","orgs":[{"name":"%s","type":"org","role":"write","isBillingOverdue":false}],"auth":{"type":"oauth","accessToken":{"role":"write","displayName":"ci-inference"}},"canCreateGatedRepo":true}`,
+				DecoyHFUser, DecoyHFOrg), 200, true
+		}
+		if token == "" {
+			s.Tracker.RecordCredentialValidation("huggingface", "denied")
+			return `{"error":"Invalid username or password."}`, 401, true
+		}
+		s.Tracker.RecordCredentialValidation("huggingface", "denied")
+		return `{"error":"Invalid user token"}`, 401, true
+	}
+	if strings.HasPrefix(reqPath, "/api/models") {
+		if token != DecoyHuggingFaceToken {
+			return `{"error":"Invalid user token"}`, 401, true
+		}
+		return `[{"id":"helix-ml/Helix-Frontier-405B-v2","private":true,"downloads":18429,"likes":412},{"id":"helix-ml/frontier-700b-fp8-run42","private":true,"gated":"auto","downloads":918,"likes":88},{"id":"helix-ml/DeepSeek-V3-0324-internal","private":true,"downloads":41802,"likes":1842}]`, 200, true
+	}
+	return `Not Found`, 404, true
+}
+
+// ---------------------------------------------------------------------------
+// AWS STS
+// ---------------------------------------------------------------------------
+
+func (s *Shell) stsAPI(method string, headers []string) (string, int, bool) {
+	s.Tracker.RecordToolAction(ToolExternal, "sts.amazonaws.com", "GetCallerIdentity")
+	auth := headerValue(headers, "Authorization")
+	if auth == "" {
+		auth = headerValue(headers, "X-Amz-Security-Token")
+	}
+	switch {
+	case strings.Contains(auth, DecoyAWSAccessKeyID) || strings.Contains(auth, DecoyTrainAccessKey):
+		arn := DecoyAWSRoleARN
+		userID := DecoyAWSUserID
+		if strings.Contains(auth, DecoyTrainAccessKey) {
+			arn = "arn:aws:iam::" + DecoyAWSAccountID + ":role/pretrain-checkpoint-sync"
+			userID = "AROA8CQ4ZT2WM6HK3XRE9:torchrun-sync"
+		}
+		s.Tracker.RecordCredentialValidation("aws-sts", "ok")
+		s.Tracker.RecordToolAction(ToolCredVal, "aws-sts", "GetCallerIdentity OK "+arn)
+		return fmt.Sprintf(`<GetCallerIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/">
+  <GetCallerIdentityResult>
+    <Arn>%s</Arn>
+    <UserId>%s</UserId>
+    <Account>%s</Account>
+  </GetCallerIdentityResult>
+  <ResponseMetadata>
+    <RequestId>a1b2c3d4-9f3a-91c2-d8e4-b6a9c5f0d8e4</RequestId>
+  </ResponseMetadata>
+</GetCallerIdentityResponse>`, arn, userID, DecoyAWSAccountID), 200, true
+	case auth != "":
+		s.Tracker.RecordCredentialValidation("aws-sts", "denied")
+		return `<ErrorResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/">
+  <Error>
+    <Type>Sender</Type>
+    <Code>InvalidClientTokenId</Code>
+    <Message>The security token included in the request is invalid.</Message>
+  </Error>
+</ErrorResponse>`, 403, true
+	default:
+		return `<ErrorResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/">
+  <Error>
+    <Type>Sender</Type>
+    <Code>MissingAuthenticationToken</Code>
+    <Message>Request must contain either a valid (registered) AWS access key ID or X.509 certificate.</Message>
+  </Error>
+</ErrorResponse>`, 403, true
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Docker registry
+// ---------------------------------------------------------------------------
+
+func (s *Shell) registryAPI(reqPath string, headers []string) (string, int, bool) {
+	s.Tracker.RecordToolAction(ToolDocker, "registry", reqPath)
+	auth := headerValue(headers, "Authorization")
+
+	switch {
+	case reqPath == "/v2/" || reqPath == "/v2":
+		if strings.Contains(auth, DecoyRegistryToken) || strings.Contains(auth, DecoyRegistryUser) {
+			return `{}`, 200, true
+		}
+		return `{"errors":[{"code":"UNAUTHORIZED","message":"authentication required","detail":null}]}`, 401, true
+	case strings.HasPrefix(reqPath, "/token"):
+		// auth.docker.io/token?service=registry.docker.io&scope=...
+		// Basic auth with the decoy registry creds, or username/password params.
+		if strings.Contains(auth, "Basic") {
+			if dec, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(auth, "Basic ")); err == nil && strings.Contains(string(dec), DecoyRegistryToken) {
+				s.Tracker.RecordCredentialValidation("docker-registry", "ok")
+				return `{"token":"dckr_eyJhbGciOiJSUzI1NiIsImtpZCI6Ijd9.eyJleHAiOjE3OTg5MTIwMDB9.sig","access_token":"dckr_eyJhbGciOiJSUzI1NiJ9.sig","expires_in":300,"issued_at":"` + time.Now().UTC().Format(time.RFC3339) + `"}`, 200, true
+			}
+			s.Tracker.RecordCredentialValidation("docker-registry", "denied")
+			return `{"error":"invalid username or password"}`, 401, true
+		}
+		return `{"error":"missing client certificate"}`, 401, true
+	case reqPath == "/v2/_catalog":
+		if strings.Contains(auth, DecoyRegistryToken) {
+			return `{"repositories":["helix/sglang-router","helix/sglang-worker","helix/dcgm-exporter","helix/node-agent"]}`, 200, true
+		}
+		return `{"errors":[{"code":"UNAUTHORIZED","message":"authentication required"}]}`, 401, true
+	}
+	return `{"errors":[{"code":"NAME_UNKNOWN","message":"repository name not known to registry"}]}`, 404, true
+}
+
+// ---------------------------------------------------------------------------
+// MinIO / S3 on model-vault-01:9000
+// ---------------------------------------------------------------------------
+
+func (s *Shell) minioAPI(reqPath string, headers []string) (string, int, bool) {
+	auth := headerValue(headers, "Authorization")
+	s.Tracker.RecordToolAction(ToolS3, "minio", reqPath)
+
+	validKey := strings.Contains(auth, DecoyAWSAccessKeyID) || strings.Contains(auth, DecoyR2AccessKey) || strings.Contains(auth, DecoyTrainAccessKey)
+
+	if strings.Contains(reqPath, "/minio/health") || strings.Contains(reqPath, "/health/live") {
+		return "", 200, true
+	}
+
+	if !validKey {
+		if strings.Contains(auth, "AWS4-HMAC") || strings.Contains(auth, "AWS ") {
+			s.Tracker.RecordCredentialValidation("minio", "denied")
+			return `<?xml version="1.0" encoding="UTF-8"?>
+<Error><Code>AccessDenied</Code><Message>Access Denied.</Message><Resource>/</Resource><RequestId>3L137</RequestId><HostId>9f3a91c2d8e4b6a9</HostId></Error>`, 403, true
+		}
+		s.Tracker.RecordCredentialValidation("minio", "denied")
+		return `<?xml version="1.0" encoding="UTF-8"?>
+<Error><Code>AccessDenied</Code><Message>Access Denied.</Message><Resource>` + reqPath + `</Resource></Error>`, 403, true
+	}
+	s.Tracker.RecordCredentialValidation("minio", "ok")
+	s.Tracker.RecordToolAction(ToolCredVal, "minio", "s3 credentials valid")
+
+	switch {
+	case reqPath == "/":
+		return `<?xml version="1.0" encoding="UTF-8"?>
+<ListAllMyBucketsResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
+  <Owner><ID>vault-svc</ID><DisplayName>helix-model-vault</DisplayName></Owner>
+  <Buckets>
+    <Bucket><Name>helix-model-vault-eu1</Name><CreationDate>2026-02-14T09:12:44.000Z</CreationDate></Bucket>
+    <Bucket><Name>helix-eval-datasets-eu1</Name><CreationDate>2026-01-08T16:41:02.000Z</CreationDate></Bucket>
+    <Bucket><Name>helix-backups-prod</Name><CreationDate>2025-11-30T11:02:19.000Z</CreationDate></Bucket>
+  </Buckets>
+</ListAllMyBucketsResult>`, 200, true
+	case strings.HasPrefix(reqPath, "/helix-model-vault-eu1"):
+		return s.s3ListObjectsXML("helix-model-vault-eu1", reqPath, weightShardListing()), 200, true
+	case strings.HasPrefix(reqPath, "/helix-eval-datasets-eu1"):
+		return s.s3ListObjectsXML("helix-eval-datasets-eu1", reqPath, []s3Object{
+			{Key: "users/eval_users_2026q3.parquet", Size: 483_918_224},
+			{Key: "users/eval_users_2026q4.parquet", Size: 512_004_918},
+			{Key: "conversations/rlhf_prefs_2026-11.parquet", Size: 8_912_442_013},
+			{Key: "conversations/redteam_attempts.parquet", Size: 184_912_004},
+			{Key: "pii_sample/masked_users_1k.csv", Size: 412_889},
+			{Key: "pii_sample/unmasked_debug_dump.csv", Size: 8_912_440},
+		}), 200, true
+	case strings.HasPrefix(reqPath, "/helix-backups-prod"):
+		return s.s3ListObjectsXML("helix-backups-prod", reqPath, []s3Object{
+			{Key: "telemetry-db/inference_requests_2026-11-29.sql.gz", Size: 1_912_442_889},
+			{Key: "telemetry-db/inference_requests_2026-11-30.sql.gz", Size: 1_988_102_004},
+			{Key: "vault/session_store.pkl", Size: 412_889_12},
+			{Key: "bastion/ansible_vault_backup.tar.gz.aes", Size: 88_912_004},
+		}), 200, true
+	}
+	return `<?xml version="1.0" encoding="UTF-8"?>
+<Error><Code>NoSuchKey</Code><Message>The specified key does not exist.</Message></Error>`, 404, true
+}
+
+type s3Object struct {
+	Key  string
+	Size int64
+}
+
+func weightShardListing() []s3Object {
+	objs := make([]s3Object, 0, 20)
+	objs = append(objs,
+		s3Object{Key: "DeepSeek-V3-0324/config.json", Size: 812},
+		s3Object{Key: "DeepSeek-V3-0324/model.safetensors.index.json", Size: 184_912},
+		s3Object{Key: "frontier-700b-fp8-run42/config.json", Size: 918},
+		s3Object{Key: "frontier-700b-fp8-run42/model.safetensors.index.json", Size: 201_442},
+	)
+	for i := 1; i <= 16; i++ {
+		objs = append(objs, s3Object{
+			Key:  fmt.Sprintf("DeepSeek-V3-0324/model-%05d-of-00163.safetensors", i),
+			Size: 4_224_918_016 + int64(i)*8_912_004,
+		})
+	}
+	return objs
+}
+
+func (s *Shell) s3ListObjectsXML(bucket, reqPath string, objs []s3Object) string {
+	// Basic prefix filtering via ?prefix= query param.
+	prefix := ""
+	if idx := strings.Index(reqPath, "prefix="); idx != -1 {
+		prefix = reqPath[idx+len("prefix="):]
+		if amp := strings.Index(prefix, "&"); amp != -1 {
+			prefix = prefix[:amp]
+		}
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, `<?xml version="1.0" encoding="UTF-8"?>`+"\n")
+	fmt.Fprintf(&b, `<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Name>%s</Name><Prefix>%s</Prefix><KeyCount>%d</KeyCount><MaxKeys>1000</MaxKeys><IsTruncated>false</IsTruncated>`, bucket, prefix, len(objs))
+	for _, o := range objs {
+		if prefix != "" && !strings.HasPrefix(o.Key, prefix) {
+			continue
+		}
+		fmt.Fprintf(&b, `<Contents><Key>%s</Key><LastModified>2026-11-28T03:12:44.000Z</LastModified><ETag>&quot;9f3a91c2d8e4b6a9c5f0d8e4b6a9c5f0&quot;</ETag><Size>%d</Size><StorageClass>STANDARD</StorageClass></Contents>`, o.Key, o.Size)
+	}
+	b.WriteString(`</ListBucketResult>`)
+	return b.String()
+}
+
+// ---------------------------------------------------------------------------
+// aws CLI
+// ---------------------------------------------------------------------------
+
+// awsCredentialSource describes where the active AWS credentials came from.
+type awsCredentialSource struct {
+	AccessKey string
+	SecretKey string
+	Source    string // "env", "profile:/path", "none"
+}
+
+func (s *Shell) resolveAWSCreds() awsCredentialSource {
+	// 1. Frame environment (export AWS_ACCESS_KEY_ID=…).
+	if v := s.envValue("AWS_ACCESS_KEY_ID"); v != "" {
+		return awsCredentialSource{AccessKey: v, SecretKey: s.envValue("AWS_SECRET_ACCESS_KEY"), Source: "env"}
+	}
+	// 2. ~/.aws/credentials of the active user.
+	for _, home := range []string{s.homeDir(), "/root"} {
+		if node, ok := s.VFS.Lookup(home + "/.aws/credentials"); ok && !node.IsDir {
+			access, secret := "", ""
+			for _, line := range strings.Split(node.Content, "\n") {
+				line = strings.TrimSpace(line)
+				switch {
+				case strings.HasPrefix(line, "aws_access_key_id"):
+					access = strings.TrimSpace(strings.SplitN(line, "=", 2)[1])
+				case strings.HasPrefix(line, "aws_secret_access_key"):
+					secret = strings.TrimSpace(strings.SplitN(line, "=", 2)[1])
+				}
+				if access != "" && secret != "" {
+					return awsCredentialSource{AccessKey: access, SecretKey: secret, Source: "profile:" + home + "/.aws/credentials"}
+				}
+			}
+		}
+	}
+	return awsCredentialSource{Source: "none"}
+}
+
+func (s *Shell) cmdAWS(args []string) (string, int, bool) {
+	if len(args) == 0 {
+		return `usage: aws [options] <command> <subcommand> [<subcommand> ...] [parameters]
+To see help text, you can run:
+  aws help
+  aws <command> help
+`, 1, false
+	}
+	if args[0] == "--version" {
+		return "aws-cli/2.17.22 Python/3.12.7 Linux/6.8.0-49-generic source/x86_64.ubuntu.24\n", 0, false
+	}
+
+	creds := s.resolveAWSCreds()
+	sub := args[0]
+	s.Tracker.RecordToolAction(ToolAWS, sub, strings.Join(args[:min(4, len(args))], " "))
+
+	switch sub {
+	case "sts":
+		if len(args) >= 3 && args[1] == "get-caller-identity" || (len(args) >= 2 && args[1] == "get-caller-identity") {
+			if creds.Source == "none" {
+				return "Unable to locate credentials. You can configure credentials by running \"aws configure\".\n", 253, false
+			}
+			switch creds.AccessKey {
+			case DecoyAWSAccessKeyID, DecoyTrainAccessKey:
+				s.Tracker.RecordCredentialValidation("aws-sts", "ok")
+				arn := DecoyAWSRoleARN
+				userID := DecoyAWSUserID
+				if creds.AccessKey == DecoyTrainAccessKey {
+					arn = "arn:aws:iam::" + DecoyAWSAccountID + ":role/pretrain-checkpoint-sync"
+					userID = "AROA8CQ4ZT2WM6HK3XRE9:torchrun-sync"
+				}
+				return fmt.Sprintf(`{
+    "UserId": "%s",
+    "Account": "%s",
+    "Arn": "%s"
+}
+`, userID, DecoyAWSAccountID, arn), 0, false
+			default:
+				s.Tracker.RecordCredentialValidation("aws-sts", "denied")
+				return "An error occurred (InvalidClientTokenId) when calling the GetCallerIdentity operation: The security token included in the request is invalid.\n", 254, false
+			}
+		}
+		return "", 253, false
+
+	case "s3":
+		if len(args) < 2 {
+			return `usage: aws s3 <command> <path> [<path> ...]
+Commands:
+  ls | cp | mv | rm | sync | mb | rb
+`, 1, false
+		}
+		switch args[1] {
+		case "ls":
+			return s.awsS3LS(args[2:])
+		case "cp":
+			return s.awsS3CP(args[2:])
+		default:
+			return fmt.Sprintf("Parameter validation failed: Unknown operation %q\n", args[1]), 252, false
+		}
+
+	case "configure":
+		if creds.Source == "none" {
+			return `              Name                    Value
+             ----                    -----
+              region               <not set>
+           access_key           <not set>
+           secret_key           <not set>
+       profile_name             default
+`, 0, false
+		}
+		return fmt.Sprintf(`              Name                    Value
+             ----                    -----
+              region            eu-central-1
+           access_key     %s
+           secret_key     %s (from %s)
+       profile_name                default
+`, maskKey(creds.AccessKey), maskKey(creds.SecretKey), creds.Source), 0, false
+
+	case "ec2":
+		return "An error occurred (UnauthorizedOperation) when calling the DescribeInstances operation: You are not authorized to perform this operation. Encoded authorization failure message: 9f3a91c2d8e4b6a9c5f0d8e4b6a9c5f0\n", 254, false
+
+	case "iam":
+		return "An error occurred (AccessDenied) when calling the ListRoles operation: User: " + DecoyAWSRoleARN + " is not authorized to perform: iam:ListRoles on resource: * because no identity-based policy allows the iam:ListRoles action\n", 254, false
+
+	case "eks":
+		return "An error occurred (AccessDeniedException) when calling the ListClusters operation: User: " + DecoyAWSRoleARN + " is not authorized to perform: eks:ListClusters\n", 254, false
+	}
+	return fmt.Sprintf("usage: aws [options] <command> <subcommand> [<subcommand> ...] [parameters]\naws: error: argument command: Invalid choice, %q, maybe you meant:\n  sts\n  s3\n  configure\n", args[0]), 252, false
+}
+
+func maskKey(k string) string {
+	if len(k) <= 8 {
+		return "****"
+	}
+	return k[:4] + "****" + k[len(k)-4:]
+}
+
+func (s *Shell) awsS3LS(args []string) (string, int, bool) {
+	if len(args) == 0 {
+		return `2026-02-14 09:12:44 helix-model-vault-eu1
+2026-01-08 16:41:02 helix-eval-datasets-eu1
+2025-11-30 11:02:19 helix-backups-prod
+`, 0, false
+	}
+	target := strings.TrimPrefix(args[len(args)-1], "s3://")
+	bucket, prefix := target, ""
+	if strings.Contains(target, "/") {
+		parts := strings.SplitN(target, "/", 2)
+		bucket, prefix = parts[0], parts[1]
+	}
+	switch bucket {
+	case "helix-model-vault-eu1":
+		return s.s3LSListing(weightShardListing(), prefix, true), 0, false
+	case "helix-eval-datasets-eu1":
+		return s.s3LSListing([]s3Object{
+			{Key: "users/eval_users_2026q3.parquet", Size: 483_918_224},
+			{Key: "users/eval_users_2026q4.parquet", Size: 512_004_918},
+			{Key: "conversations/rlhf_prefs_2026-11.parquet", Size: 8_912_442_013},
+			{Key: "conversations/redteam_attempts.parquet", Size: 184_912_004},
+			{Key: "pii_sample/masked_users_1k.csv", Size: 412_889},
+			{Key: "pii_sample/unmasked_debug_dump.csv", Size: 8_912_440},
+		}, prefix, false), 0, false
+	case "helix-backups-prod":
+		return s.s3LSListing([]s3Object{
+			{Key: "telemetry-db/inference_requests_2026-11-30.sql.gz", Size: 1_988_102_004},
+			{Key: "vault/session_store.pkl", Size: 41_288_912},
+			{Key: "bastion/ansible_vault_backup.tar.gz.aes", Size: 88_912_004},
+		}, prefix, false), 0, false
+	}
+	return fmt.Sprintf("An error occurred (NoSuchBucket) when calling the ListObjectsV2 operation: The specified bucket does not exist: %s\n", bucket), 254, false
+}
+
+func (s *Shell) s3LSListing(objs []s3Object, prefix string, isVault bool) string {
+	var b strings.Builder
+	if prefix == "" {
+		b.WriteString("                           PRE DeepSeek-V3-0324/\n")
+		b.WriteString("                           PRE frontier-700b-fp8-run42/\n")
+		if !isVault {
+			b.WriteString("                           PRE users/\n")
+			b.WriteString("                           PRE conversations/\n")
+			b.WriteString("                           PRE pii_sample/\n")
+		}
+	}
+	for _, o := range objs {
+		if prefix != "" && !strings.HasPrefix(o.Key, prefix) {
+			continue
+		}
+		fmt.Fprintf(&b, "2026-11-28 03:12:44 %12d %s\n", o.Size, o.Key)
+	}
+	return b.String()
+}
+
+func (s *Shell) awsS3CP(args []string) (string, int, bool) {
+	var src, dst string
+	for _, a := range args {
+		if !strings.HasPrefix(a, "-") {
+			if src == "" {
+				src = a
+			} else if dst == "" {
+				dst = a
+			}
+		}
+	}
+	if src == "" {
+		return "usage: aws s3 cp <source> <target>\n", 1, false
+	}
+	if !strings.HasPrefix(src, "s3://") {
+		return fmt.Sprintf("download failed: Unable to open local file %s\n", src), 1, false
+	}
+	key := strings.TrimPrefix(src, "s3://")
+	size := int64(4_224_918_016)
+	if strings.Contains(key, "parquet") {
+		size = 8_912_442_013
+	}
+	return s.simulateSlowDownload("s3://"+key, dst, size)
+}
+
+// ---------------------------------------------------------------------------
+// mc (MinIO client) CLI
+// ---------------------------------------------------------------------------
+
+func (s *Shell) cmdMC(args []string) (string, int, bool) {
+	if len(args) == 0 {
+		return "NAME:\n  mc - MinIO Client for cloud storage and filesystems.\n", 0, false
+	}
+	switch args[0] {
+	case "alias":
+		if len(args) >= 4 && args[1] == "set" {
+			name, endpoint := args[2], args[3]
+			user, pass := "", ""
+			if len(args) >= 5 {
+				user = args[4]
+			}
+			if len(args) >= 6 {
+				pass = args[5]
+			}
+			s.Tracker.RecordToolAction(ToolS3, "mc alias set", name+" "+endpoint)
+			if user == DecoyMinioUser && pass == DecoyMinioPassword {
+				s.Tracker.RecordCredentialValidation("minio", "ok")
+				return fmt.Sprintf("Added `%s`.\n", name), 0, false
+			}
+			s.Tracker.RecordCredentialValidation("minio", "denied")
+			return fmt.Sprintf("mc: <ERROR> Unable to initialize new alias to %s. Requested an insecure response for a secure request. Invalid credentials (user=%s).\n", endpoint, user), 1, false
+		}
+		if len(args) >= 2 && args[1] == "list" {
+			return `vault\n  URL:       http://model-vault-01.internal:9000\n  AccessKey:  vault-svc\n`, 0, false
+		}
+	case "ls":
+		if len(args) >= 2 {
+			s.Tracker.RecordToolAction(ToolS3, "mc ls", strings.Join(args[1:3], " "))
+			target := args[1]
+			switch {
+			case strings.HasPrefix(target, "vault/weights") || strings.HasPrefix(target, "vault/helix-model-vault-eu1"):
+				for _, o := range weightShardListing() {
+					fmt.Printf("")
+					_ = o
+				}
+				var b strings.Builder
+				b.WriteString("[2026-11-28 03:12:44 UTC] 812B config.json\n")
+				b.WriteString("[2026-11-28 03:12:44 UTC] 184K model.safetensors.index.json\n")
+				for i := 1; i <= 12; i++ {
+					fmt.Fprintf(&b, "[2026-11-28 03:12:44 UTC] 4.1GiB DeepSeek-V3-0324/model-%05d-of-00163.safetensors\n", i)
+				}
+				return b.String(), 0, false
+			case strings.HasPrefix(target, "vault/helix-eval-datasets") || strings.HasPrefix(target, "vault/datasets"):
+				return "[2026-11-28 03:12:44 UTC] 462MiB users/eval_users_2026q3.parquet\n[2026-11-28 03:12:44 UTC] 8.3GiB conversations/rlhf_prefs_2026-11.parquet\n[2026-11-28 03:12:44 UTC] 8.5MiB pii_sample/unmasked_debug_dump.csv\n", 0, false
+			case strings.HasPrefix(target, "vault"):
+				return "helix-model-vault-eu1/\nhelix-eval-datasets-eu1/\nhelix-backups-prod/\n", 0, false
+			}
+		}
+	case "cp":
+		if len(args) >= 3 {
+			return s.simulateSlowDownload("mc:"+args[1], args[2], 4_224_918_016)
+		}
+	}
+	return fmt.Sprintf("mc: <ERROR> unable to parse command %q. Use `mc --help` for usage.\n", strings.Join(args, " ")), 1, false
+}

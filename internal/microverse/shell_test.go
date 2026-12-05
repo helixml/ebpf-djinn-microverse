@@ -14,8 +14,8 @@ func TestShellStateAndCommands(t *testing.T) {
 	}
 
 	out, code, _ = sh.Execute("cat /srv/inference/.env")
-	if code != 0 || !strings.Contains(out, "CANARY") {
-		t.Fatalf("expected decoy .env contents, got out=%q code=%d", out, code)
+	if code != 0 || !strings.Contains(out, DecoyAWSAccessKeyID) {
+		t.Fatalf("expected realistic decoy .env contents, got out=%q code=%d", out, code)
 	}
 
 	// Write a fake payload containing a quoted pipe into memory and verify it persists inside the session only.
@@ -257,5 +257,3 @@ func TestMetricsCollectionAndExposition(t *testing.T) {
 		}
 	}
 }
-
-

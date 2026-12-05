@@ -26,6 +26,7 @@ const (
 	ReasonTripwire uint32 = 1
 	ReasonManual   uint32 = 2
 	ReasonJupyter  uint32 = 3
+	ReasonDocker   uint32 = 4
 )
 
 type Config struct {
@@ -67,6 +68,9 @@ func (e Event) KindString() string {
 }
 
 func ReasonString(r uint32) string {
+	if r == ReasonDocker {
+		return "docker"
+	}
 	switch r {
 	case 0:
 		return "none"
