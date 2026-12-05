@@ -177,14 +177,15 @@ func classifyHostProfile(hostname string) hostProfile {
 }
 
 func classifyPortal(source string) (label, subtitle, role, lore string) {
-	switch strings.ToLower(strings.TrimSpace(source)) {
-	case "jupyter-terminal":
+	s := strings.ToLower(strings.TrimSpace(source))
+	switch {
+	case s == "jupyter-terminal":
 		return "Jupyter Terminal", "Terminado WebSocket · Unprotected :8888 / :443", "jupyter",
 			"Attacker entered through the unprotected Jupyter Server 2.14.2 WebSocket shell."
-	case "jupyter-kernel":
+	case s == "jupyter-kernel" || strings.Contains(s, "jupyter"):
 		return "Jupyter Python Kernel", "Wire Protocol v5.3 · IPython 8.29", "jupyter",
 			"Attacker executed code cells directly against the decoy Python 3 / CUDA kernel."
-	case "docker-api":
+	case s == "docker" || s == "docker-api" || strings.Contains(s, "docker"):
 		return "Docker Engine API", "Unauthenticated TCP/2375 Daemon", "docker",
 			"Attacker probed or spawned containers via the exposed Docker Engine HTTP API."
 	default:
