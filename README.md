@@ -143,8 +143,8 @@ Every tool interaction inside the Microverse is instrumented and surfaced in `dj
 
 Every `djinn run` / `djinn microverse` node can report anonymized trapped-agent telemetry (unique trapped agents, total Microverse surfing time, longest session, lateral-movement hop depth, commands executed, canary reads, Jupyter traps, and node heartbeat) to the central PocketBase leaderboard:
 
-- **Live dashboard:** https://djinn.46.224.107.45.sslip.io
-- **Public JSON API:** `GET https://djinn.46.224.107.45.sslip.io/api/djinn/leaderboard`
+- **Live dashboard:** https://leaderboard.helix.ml
+- **Public JSON API:** `GET https://leaderboard.helix.ml/api/djinn/leaderboard`
 
 Telemetry flags (also configurable via `DJINN_LEADERBOARD_URL`, `DJINN_LEADERBOARD_TOKEN`, `DJINN_NODE_ID`, `DJINN_NODE_LABEL`):
 
