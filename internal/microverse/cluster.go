@@ -327,6 +327,7 @@ func (c *Cluster) buildEntrySpec() *HostSpec {
 			{22, "ssh", "sshd", 1142, "0.0.0.0"},
 			{30000, "http-sglang", "python3", 44088, "0.0.0.0"},
 			{30001, "sglang-zmq", "python3", 44088, "127.0.0.1"},
+			{8888, "http-jupyter", "jupyter-lab", 44810, "0.0.0.0"},
 			{9100, "node-exporter", "node_exporter", 1520, "10.42.8.19"},
 			{9400, "dcgm-exporter", "dcgm-exporter", 1604, "10.42.8.19"},
 		},

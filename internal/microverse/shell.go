@@ -1674,6 +1674,7 @@ func (s *Shell) cmdPS(args []string) string {
 		mainPID := spec.OpenPorts[1].PID
 		fmt.Fprintf(&b, "deploy   %5d  4.2  0.8 18429120 17204812 ?   Ssl  Dec03  92:14 /opt/venv/sglang/bin/python3 -m sglang.launch_server --model-path %s --tp 8 --dp 8 --enable-dp-attention --ep-size 8 --host 0.0.0.0 --port 30000 --mem-fraction-static 0.90 --api-key-file /srv/inference/.api_key\n", mainPID, spec.Model)
 		fmt.Fprintf(&b, "deploy   %5d  2.8  0.2 6412084 4210944 ?     Sl   Dec03  54:11 sglang::detokenizer\n", mainPID+22)
+		fmt.Fprintf(&b, "deploy   44810  0.3  0.0  984120  142816 ?     Ssl  Dec03   6:18 /opt/venv/sglang/bin/python3 /opt/venv/sglang/bin/jupyter-lab --ip=0.0.0.0 --port=8888 --no-browser --NotebookApp.token= --NotebookApp.password= --notebook-dir=/srv/inference\n")
 		for _, g := range spec.GPUs {
 			fmt.Fprintf(&b, "deploy   %5d 38.%d  1.9 218492012 40128400 ?  Sl   Dec03 84%d:11 %s\n", g.PID, g.Index, g.Index, g.ProcName)
 		}

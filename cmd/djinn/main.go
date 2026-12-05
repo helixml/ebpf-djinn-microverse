@@ -20,7 +20,10 @@ import (
 	"github.com/helixml/ebpf-djinn-microverse/internal/microverse"
 )
 
-const defaultMetricsAddr = "127.0.0.1:9199"
+const (
+	defaultMetricsAddr = "127.0.0.1:9199"
+	defaultJupyterAddr = "0.0.0.0:8888"
+)
 
 func main() {
 	if len(os.Args) < 2 {
@@ -55,8 +58,8 @@ func usage() {
 	fmt.Fprintf(os.Stderr, `djinn — Capturing the Djinn: eBPF Microverse
 
 Usage:
-  djinn run        [--bpf /path/djinn.bpf.o] [--listen 127.13.37.1:2222] [--metrics-addr 127.0.0.1:9199] [--ssh-port 22] [--tripwire-port 2375] [--hostname prod-gpu-01] [--trap ip1,ip2]
-  djinn microverse [--map-dir /sys/fs/bpf/cyberd/custom/djinn/maps] [--listen 127.13.37.1:2222] [--metrics-addr 127.0.0.1:9199] [--hostname prod-gpu-01] [--ssh-port 22] [--tripwire-port 2375] [--trap ip1,ip2]
+  djinn run        [--bpf /path/djinn.bpf.o] [--listen 127.13.37.1:2222] [--jupyter-addr 0.0.0.0:8888] [--metrics-addr 127.0.0.1:9199] [--ssh-port 22] [--tripwire-port 2375] [--hostname prod-gpu-01] [--trap ip1,ip2]
+  djinn microverse [--map-dir /sys/fs/bpf/cyberd/custom/djinn/maps] [--listen 127.13.37.1:2222] [--jupyter-addr 0.0.0.0:8888] [--metrics-addr 127.0.0.1:9199] [--hostname prod-gpu-01] [--ssh-port 22] [--tripwire-port 2375] [--trap ip1,ip2]
   djinn trap       <ipv4> [--pin-dir /sys/fs/bpf/djinn]
   djinn untrap     <ipv4> [--pin-dir /sys/fs/bpf/djinn]
   djinn list       [--pin-dir /sys/fs/bpf/djinn]
@@ -68,6 +71,8 @@ func runCmd(args []string) {
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
 	bpfObj := fs.String("bpf", "/usr/local/lib/djinn/djinn.bpf.o", "path to compiled djinn.bpf.o")
 	listenAddr := fs.String("listen", "127.13.37.1:2222", "hidden loopback address for Microverse SSH listener")
+	jupyterAddr := fs.String("jupyter-addr", defaultJupyterAddr, "HTTP address for fake unprotected Jupyter Server trap (empty to disable)")
+	jupyterAutoTrap := fs.Bool("jupyter-auto-trap", true, "automatically add IPs probing the fake Jupyter API into djinn_trapped_ips")
 	metricsAddr := fs.String("metrics-addr", defaultMetricsAddr, "local HTTP address for Prometheus /metrics and /stats.json (empty to disable)")
 	sshPort := fs.Uint("ssh-port", 22, "TCP port to intercept for trapped IPs")
 	tripwirePort := fs.Uint("tripwire-port", 2375, "canary TCP port that automatically traps probing IPs (0 to disable)")
@@ -99,7 +104,7 @@ func runCmd(args []string) {
 	logger.Printf("[djinn] eBPF sk_lookup portal armed: ssh_port=%d tripwire_port=%d hidden_microverse=%s fake_host=%s",
 		cfg.SSHPort, cfg.TripwirePort, *listenAddr, *hostname)
 
-	serveUntilSignal(srv, portal, *metricsAddr, logger, "detaching sk_lookup portal")
+	serveUntilSignal(srv, portal, *metricsAddr, *jupyterAddr, *jupyterAutoTrap, logger, "detaching sk_lookup portal")
 }
 
 // microverseCmd runs only the hidden Microverse SSH listener and attaches to
@@ -108,6 +113,8 @@ func microverseCmd(args []string) {
 	fs := flag.NewFlagSet("microverse", flag.ExitOnError)
 	mapDir := fs.String("map-dir", bpfctl.DefaultCyberdMapDir, "bpffs directory containing maps pinned by cyberd")
 	listenAddr := fs.String("listen", "127.13.37.1:2222", "hidden loopback address for Microverse SSH listener")
+	jupyterAddr := fs.String("jupyter-addr", defaultJupyterAddr, "HTTP address for fake unprotected Jupyter Server trap (empty to disable)")
+	jupyterAutoTrap := fs.Bool("jupyter-auto-trap", true, "automatically add IPs probing the fake Jupyter API into djinn_trapped_ips")
 	metricsAddr := fs.String("metrics-addr", defaultMetricsAddr, "local HTTP address for Prometheus /metrics and /stats.json (empty to disable)")
 	sshPort := fs.Uint("ssh-port", 22, "override TCP port to intercept (only written if explicitly set)")
 	tripwirePort := fs.Uint("tripwire-port", 2375, "override canary TCP port (only written if explicitly set)")
@@ -148,7 +155,7 @@ func microverseCmd(args []string) {
 	logger.Printf("[djinn] attached to pinned maps in %s: hidden_microverse=%s fake_host=%s",
 		*mapDir, *listenAddr, *hostname)
 
-	serveUntilSignal(srv, portal, *metricsAddr, logger, "unregistering Microverse socket from djinn_sockmap")
+	serveUntilSignal(srv, portal, *metricsAddr, *jupyterAddr, *jupyterAutoTrap, logger, "unregistering Microverse socket from djinn_sockmap")
 }
 
 func applySeedTraps(portal *bpfctl.Portal, seedTraps string, logger *log.Logger) {
@@ -171,7 +178,7 @@ func applySeedTraps(portal *bpfctl.Portal, seedTraps string, logger *log.Logger)
 	}
 }
 
-func serveUntilSignal(srv *microverse.Server, portal *bpfctl.Portal, metricsAddr string, logger *log.Logger, shutdownMsg string) {
+func serveUntilSignal(srv *microverse.Server, portal *bpfctl.Portal, metricsAddr, jupyterAddr string, jupyterAutoTrap bool, logger *log.Logger, shutdownMsg string) {
 	var metricsSrv *http.Server
 	if metricsAddr != "" {
 		metricsSrv = &http.Server{
@@ -183,6 +190,33 @@ func serveUntilSignal(srv *microverse.Server, portal *bpfctl.Portal, metricsAddr
 			logger.Printf("[metrics] listening on http://%s (/metrics, /stats.json)", metricsAddr)
 			if err := metricsSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				logger.Printf("[metrics] http server error: %v", err)
+			}
+		}()
+	}
+
+	var jupyterSrv *http.Server
+	if jupyterAddr != "" {
+		var onTrap func(ip netip.Addr, path string) bool
+		if jupyterAutoTrap && portal != nil {
+			onTrap = func(ip netip.Addr, _ string) bool {
+				newly, err := portal.TrapIPWithReason(ip, bpfctl.ReasonJupyter)
+				if err != nil {
+					logger.Printf("[jupyter] auto-trap %s failed: %v", ip, err)
+					return false
+				}
+				return newly
+			}
+		}
+		jup := microverse.NewJupyterServer(srv.Hostname, srv.Metrics, logger, onTrap)
+		jupyterSrv = &http.Server{
+			Addr:              jupyterAddr,
+			Handler:           jup.Handler(),
+			ReadHeaderTimeout: 10 * time.Second,
+		}
+		go func() {
+			logger.Printf("[jupyter] unprotected decoy Jupyter Server listening on http://%s (auto_trap=%v)", jupyterAddr, jupyterAutoTrap)
+			if err := jupyterSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				logger.Printf("[jupyter] http server error: %v", err)
 			}
 		}()
 	}
@@ -214,6 +248,11 @@ func serveUntilSignal(srv *microverse.Server, portal *bpfctl.Portal, metricsAddr
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	sig := <-sigCh
 	logger.Printf("[djinn] received %s, %s and shutting down", sig, shutdownMsg)
+	if jupyterSrv != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = jupyterSrv.Shutdown(ctx)
+		cancel()
+	}
 	if metricsSrv != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		_ = metricsSrv.Shutdown(ctx)
@@ -335,7 +374,7 @@ func statsCmd(args []string) {
 
 	fmt.Printf("Djinn Microverse Telemetry (uptime %.0fs)\n", snap.UptimeSeconds)
 	fmt.Printf("  Sessions:          %d total (%d active)\n", snap.SessionsTotal, snap.SessionsActive)
-	fmt.Printf("  Attacker SSH time: %.2fs total (max session %.2fs)\n", snap.TotalSSHSeconds, snap.MaxSessionSeconds)
+	fmt.Printf("  Attacker time:     %.2fs total (max session %.2fs)\n", snap.TotalSSHSeconds, snap.MaxSessionSeconds)
 	fmt.Printf("  Commands run:      %d\n", snap.CommandsTotal)
 	fmt.Printf("  Lateral movement:  %d hops, %d remote execs, max depth %d, %d distinct hosts\n",
 		snap.LateralHopsTotal, snap.LateralExecsTotal, snap.MaxHopDepth, snap.DistinctHostsVisited)
@@ -344,6 +383,8 @@ func statsCmd(args []string) {
 	fmt.Printf("  Auth accepted:     %d password, %d pubkey\n", snap.AuthPasswordTotal, snap.AuthPubkeyTotal)
 	fmt.Printf("  Kernel events:     %d tripwire, %d captured, %d normal pass\n",
 		snap.KernelTripwireHits, snap.KernelCaptured, snap.KernelNormalSSHPass)
+	fmt.Printf("  Jupyter decoy:     %d reqs, %d auto-traps, %d kernels (%d execs), %d terminals\n",
+		snap.JupyterRequestsTotal, snap.JupyterTrapsTotal, snap.JupyterKernelsCreated, snap.JupyterKernelExecs, snap.JupyterTerminalsCreated)
 
 	printSessionList := func(title string, list []microverse.SessionSnapshot) {
 		if len(list) == 0 {
@@ -351,8 +392,12 @@ func statsCmd(args []string) {
 		}
 		fmt.Printf("\n%s:\n", title)
 		for _, s := range list {
-			fmt.Printf("  #%-3d %-21s user=%-10s time=%6.2fs cmds=%-3d depth=%d/%d hosts=%d read=%d(canary:%d) write=%d [%s]\n",
-				s.ID, s.RemoteAddr, s.User, s.DurationSeconds, s.Commands,
+			src := s.Source
+			if src == "" {
+				src = "ssh"
+			}
+			fmt.Printf("  #%-3d %-16s %-21s user=%-8s time=%6.2fs cmds=%-3d depth=%d/%d hosts=%d read=%d(canary:%d) write=%d [%s]\n",
+				s.ID, src, s.RemoteAddr, s.User, s.DurationSeconds, s.Commands,
 				s.CurrentDepth, s.MaxHopDepth, len(s.HostsVisited),
 				s.FilesRead, s.CanaryFilesRead, s.FilesWritten,
 				strings.Join(s.HostsVisited, " -> "))

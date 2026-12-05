@@ -267,6 +267,136 @@ import os
 print("Monitoring SGLang worker for", os.getenv("MODEL_WEIGHTS_URI", "%s"))
 `, modelDir), "-rwxr-xr-x", "deploy", now.Add(-20*time.Hour))
 
+		v.mustWrite("/srv/inference/h200_sglang_bench.ipynb", `{
+ "cells": [
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "# 8x H200 SGLang FP8 Throughput Benchmark (`+spec.Hostname+`)\n",
+    "Verify DP8/TP8/EP8 latency and KV-cache occupancy against `+"`sglang-router-01.internal`"+`."
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 1,
+   "metadata": {},
+   "outputs": [
+    {
+     "name": "stdout",
+     "output_type": "stream",
+     "text": [
+      "PyTorch 2.6.0+cu135 | GPUs: 8 x NVIDIA H200 (141GB HBM3e)\n"
+     ]
+    }
+   ],
+   "source": [
+    "import torch\n",
+    "print(f\"PyTorch {torch.__version__} | GPUs: {torch.cuda.device_count()} x {torch.cuda.get_device_name(0)} (141GB HBM3e)\")"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 2,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "!nvidia-smi --query-gpu=index,name,memory.used,memory.total,temperature.gpu --format=csv"
+   ]
+  }
+ ],
+ "metadata": {
+  "kernelspec": {
+   "display_name": "Python 3 (PyTorch 2.6 / CUDA 13.5)",
+   "language": "python",
+   "name": "python3"
+  },
+  "language_info": {
+   "name": "python",
+   "version": "3.12.7"
+  }
+ },
+ "nbformat": 4,
+ "nbformat_minor": 5
+}
+`, "-rw-r--r--", "deploy", now.Add(-4*time.Hour))
+
+		v.mustWrite("/srv/inference/cluster_ops.ipynb", `{
+ "cells": [
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "# Superpod Ops & Checkpoint Sync\n",
+    "Quick health checks for slurm-ctl-01 (1,024 GPUs), model-vault-01 (/mnt/lustre/weights), and train-b200-01."
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": 1,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "%%bash\n",
+    "sinfo\n",
+    "ssh model-vault-01 'ls -la /mnt/lustre/weights'"
+   ]
+  }
+ ],
+ "metadata": {
+  "kernelspec": {
+   "display_name": "Python 3 (PyTorch 2.6 / CUDA 13.5)",
+   "language": "python",
+   "name": "python3"
+  },
+  "language_info": {
+   "name": "python",
+   "version": "3.12.7"
+  }
+ },
+ "nbformat": 4,
+ "nbformat_minor": 5
+}
+`, "-rw-r--r--", "deploy", now.Add(-9*time.Hour))
+
+		v.mustWrite("/srv/inference/rlhf_eval.ipynb", `{
+ "cells": [
+  {
+   "cell_type": "markdown",
+   "metadata": {},
+   "source": [
+    "# RLHF Reward Eval — Frontier-700B Step 48200\n",
+    "Connects to Ray head `+"`rlhf-orch-01.internal:6379`"+` and pulls weights from `+"`model-vault-01.internal`"+`."
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "import os\n",
+    "print(\"HF_TOKEN configured:\", bool(os.environ.get(\"HF_TOKEN\")))\n",
+    "!cat /srv/inference/README.md"
+   ]
+  }
+ ],
+ "metadata": {
+  "kernelspec": {
+   "display_name": "Python 3 (PyTorch 2.6 / CUDA 13.5)",
+   "language": "python",
+   "name": "python3"
+  },
+  "language_info": {
+   "name": "python",
+   "version": "3.12.7"
+  }
+ },
+ "nbformat": 4,
+ "nbformat_minor": 5
+}
+`, "-rw-r--r--", "deploy", now.Add(-12*time.Hour))
+
 		v.mustWrite(path.Join(modelDir, "config.json"), `{
   "architectures": ["DeepseekV3ForCausalLM"],
   "hidden_size": 7168,

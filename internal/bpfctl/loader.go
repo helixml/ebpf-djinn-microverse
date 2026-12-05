@@ -25,6 +25,7 @@ const (
 
 	ReasonTripwire uint32 = 1
 	ReasonManual   uint32 = 2
+	ReasonJupyter  uint32 = 3
 )
 
 type Config struct {
@@ -73,6 +74,8 @@ func ReasonString(r uint32) string {
 		return "tripwire"
 	case ReasonManual:
 		return "manual"
+	case ReasonJupyter:
+		return "jupyter"
 	default:
 		return "unknown"
 	}
@@ -253,7 +256,20 @@ func AttachPinned(mapDir string, listenerFD int, cfg *Config) (*Portal, error) {
 }
 
 func (p *Portal) TrapIP(ip netip.Addr) error {
-	return trapIPInMap(p.trappedIPs, ip)
+	return trapIPInMap(p.trappedIPs, ip, ReasonManual, false)
+}
+
+// TrapIPWithReason inserts ip into djinn_trapped_ips if not already present,
+// returning newlyTrapped=true when a fresh trap entry was written.
+func (p *Portal) TrapIPWithReason(ip netip.Addr, reason uint32) (bool, error) {
+	err := trapIPInMap(p.trappedIPs, ip, reason, true)
+	if errors.Is(err, ebpf.ErrKeyExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (p *Portal) UntrapIP(ip netip.Addr) error {
@@ -331,7 +347,7 @@ func TrapPinnedIP(pinDir string, ip netip.Addr) error {
 		return err
 	}
 	defer m.Close()
-	return trapIPInMap(m, ip)
+	return trapIPInMap(m, ip, ReasonManual, false)
 }
 
 func UntrapPinnedIP(pinDir string, ip netip.Addr) error {
@@ -371,17 +387,22 @@ func ListPinnedIPs(pinDir string) ([]TrappedRecord, error) {
 	return out, nil
 }
 
-func trapIPInMap(m *ebpf.Map, ip netip.Addr) error {
+func trapIPInMap(m *ebpf.Map, ip netip.Addr, reason uint32, noExist bool) error {
+	ip = ip.Unmap()
 	if !ip.Is4() {
 		return fmt.Errorf("only IPv4 addresses are supported (got %s)", ip)
 	}
 	key := ip.As4()
 	val := Entry{
 		CapturedNS: 0,
-		Reason:     ReasonManual,
+		Reason:     reason,
 		Hits:       0,
 	}
-	return m.Update(key, val, ebpf.UpdateAny)
+	flags := ebpf.UpdateAny
+	if noExist {
+		flags = ebpf.UpdateNoExist
+	}
+	return m.Update(key, val, flags)
 }
 
 func untrapIPInMap(m *ebpf.Map, ip netip.Addr) error {

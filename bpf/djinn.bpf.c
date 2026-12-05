@@ -25,6 +25,7 @@
 
 #define REASON_TRIPWIRE 1
 #define REASON_MANUAL   2
+#define REASON_JUPYTER  3
 
 struct djinn_config {
 	__u16 ssh_port;      // host byte order (default 22)
