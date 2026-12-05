@@ -30,9 +30,63 @@ cd ebpf-djinn-microverse
 3. `attacker` SSHes to the exact same `172.30.77.10:22` → lands inside the Microverse (`prod-gpu-01`), reads decoy `/srv/inference/.env`, runs `ps aux`, and writes `/tmp/implant.sh` into RAM.
 4. On the real server, `/tmp/implant.sh` does not exist and `/var/log/real-sshd.log` has zero entries from `172.30.77.66`.
 
+## Install the `djinn` Go SSH server
+
+The `djinn` binary ships both the memory-only Go SSH Microverse server (`djinn microverse`, `djinn run`) and the map CLI (`djinn trap` / `list` / `untrap`).
+
+### Option 1: Install the static Go binary (`Go >= 1.24`)
+
+```bash
+CGO_ENABLED=0 go install github.com/helixml/ebpf-djinn-microverse/cmd/djinn@latest
+```
+
+Or build from a local checkout:
+
+```bash
+git clone https://github.com/helixml/ebpf-djinn-microverse.git
+cd ebpf-djinn-microverse
+CGO_ENABLED=0 go build -o /usr/local/bin/djinn ./cmd/djinn
+```
+
+If you plan to run standalone (`djinn run`) outside Docker, also compile the eBPF object with `clang` and `libbpf-dev`:
+
+```bash
+clang -O2 -g -target bpf -Wall -Werror \
+  -I/usr/include/$(uname -m)-linux-gnu \
+  -c bpf/djinn.bpf.c -o /usr/local/lib/djinn/djinn.bpf.o
+```
+
+### Option 2: Run in Docker on an existing Linux host (keeps your real `sshd` untouched)
+
+The image already contains both `/usr/local/bin/djinn` and `/usr/local/lib/djinn/djinn.bpf.o`. Override the lab entrypoint so the container does **not** start its own `sshd` and instead attaches directly to your host's network namespace alongside your real `sshd`:
+
+```bash
+docker build -t ebpf-djinn-microverse:latest .
+
+docker run -d \
+  --name djinn-microverse \
+  --network host \
+  --privileged \
+  --restart unless-stopped \
+  --entrypoint /bin/sh \
+  ebpf-djinn-microverse:latest \
+  -c 'mount -t bpf bpffs /sys/fs/bpf 2>/dev/null || true; exec /usr/local/bin/djinn run --bpf /usr/local/lib/djinn/djinn.bpf.o --listen 127.13.37.1:2222 --ssh-port 22 --tripwire-port 2375 --hostname prod-gpu-01 --pin-dir /sys/fs/bpf/djinn'
+```
+
+Manage trapped IPs and inspect live logs from the host:
+
+```bash
+docker logs -f djinn-microverse
+docker exec djinn-microverse djinn list
+docker exec djinn-microverse djinn trap 203.0.113.42
+docker exec djinn-microverse djinn untrap 203.0.113.42
+```
+
+Stopping or removing the container (`docker rm -f djinn-microverse`) detaches the `sk_lookup` program and restores plain `sshd` immediately.
+
 ### Manual CLI usage
 
-Inside the server container (or on any Linux host running `djinn run`):
+Inside the server container (or on any Linux host running `djinn`):
 
 ```bash
 # Trap an IP manually without waiting for the port-2375 tripwire
@@ -79,10 +133,27 @@ Instead of running `djinn run` with `CAP_BPF` on every server, you can let **[He
 
    Across atomic upgrades and `cyberd` restarts, `cyberd` reuses the existing pinned maps so active trapped IPs and the registered Microverse socket survive intact.
 
-2. **Start the Microverse SSH listener** on target hosts pointing at `cyberd`'s pinned map directory:
+2. **Install and start the Microverse SSH listener** on target hosts pointing at `cyberd`'s pinned map directory:
 
    ```bash
-   djinn microverse --map-dir /sys/fs/bpf/cyberd/custom/djinn/maps --hostname prod-gpu-01
+   CGO_ENABLED=0 go install github.com/helixml/ebpf-djinn-microverse/cmd/djinn@latest
+
+   sudo "$(go env GOPATH)/bin/djinn" microverse \
+     --map-dir /sys/fs/bpf/cyberd/custom/djinn/maps \
+     --hostname prod-gpu-01
+   ```
+
+   Or run it as a Docker sidecar mounting the host's `/sys/fs/bpf`:
+
+   ```bash
+   docker run -d \
+     --name djinn-microverse \
+     --network host \
+     --privileged \
+     -v /sys/fs/bpf:/sys/fs/bpf \
+     --entrypoint /usr/local/bin/djinn \
+     ebpf-djinn-microverse:latest \
+     microverse --map-dir /sys/fs/bpf/cyberd/custom/djinn/maps --hostname prod-gpu-01
    ```
 
    `djinn microverse` never loads or attaches an eBPF object itself—it binds `127.13.37.1:2222`, registers its listening socket FD in `djinn_sockmap[0]`, and streams kernel ringbuf events alongside Microverse session logs. If `djinn microverse` stops, it removes its FD from `djinn_sockmap[0]` so traffic cleanly falls through (`SK_PASS`) to your real `sshd` without touching `cyberd`'s pins.
