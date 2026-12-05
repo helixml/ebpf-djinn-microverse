@@ -69,7 +69,7 @@ func (c *testWSClient) WriteText(t *testing.T, msg string) {
 	_, _ = rand.Read(mask[:])
 
 	var hdr []byte
-	hdr = append(hdr, 0x80|wsOpText)
+	hdr = append(hdr, 0x80|0x1)
 	switch {
 	case len(payload) < 126:
 		hdr = append(hdr, 0x80|byte(len(payload)))
