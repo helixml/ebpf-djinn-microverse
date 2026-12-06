@@ -563,6 +563,12 @@ func (s *Shell) cmdFile(args []string) (string, int, bool) {
 		} else {
 			content := node.ContentAt(time.Now().UTC())
 			switch {
+			case strings.HasPrefix(content, "\x7fELF"):
+				desc = "ELF 64-bit LSB pie executable, x86-64, dynamically linked"
+			case node.IsStub && !strings.HasSuffix(abs, ".safetensors") && !strings.HasSuffix(abs, ".parquet"):
+				// Large binary stub (planted binaries, datasets): report as an
+				// ELF binary unless the extension says otherwise.
+				desc = "ELF 64-bit LSB pie executable, x86-64, dynamically linked"
 			case strings.HasPrefix(content, "\x80"):
 				desc = "Python 2/3 pickle data"
 			case strings.HasPrefix(content, "\x1f\x8b"):
