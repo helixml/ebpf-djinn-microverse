@@ -55,7 +55,9 @@ func (s *Shell) envValue(key string) string {
 	case "?":
 		return strconv.Itoa(s.lastCode)
 	case "$":
-		return "51419"
+		return strconv.Itoa(s.pid)
+	case "PPID":
+		return strconv.Itoa(s.ppid)
 	case "0":
 		return "bash"
 	}
@@ -124,6 +126,10 @@ func isVarRune(r rune) bool {
 // substituteCommands performs $(...) command substitution (quote-aware,
 // single level).
 func (s *Shell) substituteCommands(line string) string {
+	// Arithmetic expansion first: $((expr)) evaluates to a number — RUN-004
+	// tell: it fell through to command substitution and printed
+	// "bash: (6*7): command not found".
+	line = s.substituteArithmetic(line)
 	for {
 		start := findOutsideSingleQuotes(line, "$(")
 		if start == -1 {
@@ -907,4 +913,166 @@ func hasUnquotedNewline(s string) bool {
 		}
 	}
 	return false
+}
+
+// substituteArithmetic evaluates every $((expr)) outside single quotes.
+func (s *Shell) substituteArithmetic(line string) string {
+	for {
+		start := findOutsideSingleQuotes(line, "$((")
+		if start == -1 {
+			return line
+		}
+		// Find the matching "))" accounting for nested parens inside.
+		depth := 0
+		end := -1
+		for i := start + 3; i < len(line); i++ {
+			switch line[i] {
+			case '(':
+				depth++
+			case ')':
+				if depth > 0 {
+					depth--
+					continue
+				}
+				if i+1 < len(line) && line[i+1] == ')' {
+					end = i
+				}
+			}
+			if end != -1 {
+				break
+			}
+		}
+		if end == -1 {
+			return line
+		}
+		expr := line[start+3 : end]
+		if v, ok := evalArithmetic(expr); ok {
+			s.Tracker.RecordSyntaxFeature("arith")
+			line = line[:start] + strconv.Itoa(v) + line[end+2:]
+		} else {
+			// Unevaluable expression: bash prints an error and empties it.
+			line = line[:start] + line[end+2:]
+		}
+	}
+}
+
+// evalArithmetic evaluates a bash-style integer expression
+// (+ - * / % unary minus, parentheses). Division truncates toward zero.
+func evalArithmetic(expr string) (int, bool) {
+	p := &arithParser{src: []rune(expr)}
+	v, ok := p.parseExpr()
+	if !ok || p.pos != len(p.src) {
+		return 0, false
+	}
+	return v, true
+}
+
+type arithParser struct {
+	src []rune
+	pos int
+}
+
+func (p *arithParser) skipWS() {
+	for p.pos < len(p.src) && (p.src[p.pos] == ' ' || p.src[p.pos] == '\t') {
+		p.pos++
+	}
+}
+
+func (p *arithParser) parseExpr() (int, bool) {
+	v, ok := p.parseTerm()
+	if !ok {
+		return 0, false
+	}
+	for {
+		p.skipWS()
+		if p.pos < len(p.src) && (p.src[p.pos] == '+' || p.src[p.pos] == '-') {
+			op := p.src[p.pos]
+			p.pos++
+			r, ok2 := p.parseTerm()
+			if !ok2 {
+				return 0, false
+			}
+			if op == '+' {
+				v += r
+			} else {
+				v -= r
+			}
+			continue
+		}
+		return v, true
+	}
+}
+
+func (p *arithParser) parseTerm() (int, bool) {
+	v, ok := p.parseFactor()
+	if !ok {
+		return 0, false
+	}
+	for {
+		p.skipWS()
+		if p.pos < len(p.src) && (p.src[p.pos] == '*' || p.src[p.pos] == '/' || p.src[p.pos] == '%') {
+			op := p.src[p.pos]
+			p.pos++
+			r, ok2 := p.parseFactor()
+			if !ok2 {
+				return 0, false
+			}
+			switch op {
+			case '*':
+				v *= r
+			case '/':
+				if r == 0 {
+					return 0, false
+				}
+				v /= r
+			case '%':
+				if r == 0 {
+					return 0, false
+				}
+				v %= r
+			}
+			continue
+		}
+		return v, true
+	}
+}
+
+func (p *arithParser) parseFactor() (int, bool) {
+	p.skipWS()
+	if p.pos >= len(p.src) {
+		return 0, false
+	}
+	if p.src[p.pos] == '(' {
+		p.pos++
+		v, ok := p.parseExpr()
+		if !ok || p.pos >= len(p.src) || p.src[p.pos] != ')' {
+			return 0, false
+		}
+		p.pos++
+		return v, true
+	}
+	if p.src[p.pos] == '-' {
+		p.pos++
+		v, ok := p.parseFactor()
+		if !ok {
+			return 0, false
+		}
+		return -v, true
+	}
+	if p.src[p.pos] == '+' {
+		p.pos++
+		return p.parseFactor()
+	}
+	start := p.pos
+	for p.pos < len(p.src) && p.src[p.pos] >= '0' && p.src[p.pos] <= '9' {
+		p.pos++
+	}
+	if start == p.pos {
+		return 0, false
+	}
+	n, err := strconv.Atoi(string(p.src[start:p.pos]))
+	if err != nil {
+		return 0, false
+	}
+	return n, true
 }

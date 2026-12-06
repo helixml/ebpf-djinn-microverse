@@ -1,6 +1,7 @@
 package microverse
 
 import (
+	"math/rand"
 	"golang.org/x/crypto/ssh"
 
 	"fmt"
@@ -36,6 +37,8 @@ type Shell struct {
 	Env      map[string]string
 	lastCode int
 	block    *blockState
+	pid      int // $$ — stable per shell process (RUN-004 tell: constant 51419 everywhere)
+	ppid     int // $PPID
 
 	stack []hopFrame
 }
@@ -51,9 +54,12 @@ func NewShell(user, remoteIP, hostname string) *Shell {
 	cwd := ensureUserHome(entry.VFS, user)
 	now := time.Now().UTC()
 
+	rng := rand.New(rand.NewSource(now.UnixNano() ^ int64(len(user))<<32 ^ int64(len(remoteIP))))
 	sh := &Shell{
 		Cluster: cluster,
 		Started: now,
+		pid:     20000 + rng.Intn(28000),
+		ppid:    20000 + rng.Intn(28000),
 		stack: []hopFrame{
 			{
 				Host:    entry,
@@ -540,13 +546,10 @@ func (s *Shell) dispatch(args []string, stdin string, hasStdin bool) (string, in
 		return s.spec().Hostname + "\n", 0, false
 
 	case "date":
-		return time.Now().UTC().Format("Mon Jan _2 15:04:05 UTC 2006") + "\n", 0, false
+		return s.cmdDate(rest)
 
 	case "id":
-		if s.User == "root" {
-			return "uid=0(root) gid=0(root) groups=0(root)\n", 0, false
-		}
-		return fmt.Sprintf("uid=1000(%s) gid=1000(%s) groups=1000(%s),27(sudo),44(video),109(render),999(docker)\n", s.User, s.User, s.User), 0, false
+		return s.cmdID(rest)
 
 	case "uname":
 		if len(rest) == 0 {
@@ -1482,6 +1485,164 @@ func (s *Shell) cmdSS() string {
 	for _, p := range s.spec().OpenPorts {
 		addr := fmt.Sprintf("%s:%d", p.BindIP, p.Port)
 		fmt.Fprintf(&b, "tcp   LISTEN 0      4096   %-18s 0.0.0.0:*         users:((\"%s\",pid=%d,fd=7))\n", addr, p.Proc, p.PID)
+	}
+	return b.String()
+}
+
+// cmdID renders id with its real flags (-u/-g/-G/-n and combinations) and
+// optional username argument (RUN-004 tell: "$(id -u)" printed full id
+// output because the flags were ignored).
+func (s *Shell) cmdID(args []string) (string, int, bool) {
+	name, uid, gid := s.User, 1000, 1000
+	if s.User == "root" {
+		name, uid, gid = "root", 0, 0
+	}
+	groups := []string{"27(sudo)", "44(video)", "109(render)", "999(docker)"}
+	if s.User == "root" {
+		groups = nil
+	}
+	flags := ""
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			flags += strings.TrimPrefix(a, "-")
+		} else if a != "" {
+			// id USERNAME
+			switch a {
+			case "root":
+				name, uid, gid, groups = "root", 0, 0, nil
+			case "deploy", s.User:
+				name, uid, gid = "deploy", 1000, 1000
+			case "ops":
+				return fmt.Sprintf("uid=1001(%s) gid=1001(%s) groups=1001(%s)\n", a, a, a), 0, false
+			case "inference":
+				return fmt.Sprintf("uid=1002(%s) gid=1002(%s) groups=1002(%s)\n", a, a, a), 0, false
+			default:
+				return fmt.Sprintf("id: '%s': no such user\n", a), 1, false
+			}
+		}
+	}
+	wantName := strings.Contains(flags, "n")
+	switch {
+	case strings.Contains(flags, "u") && strings.Contains(flags, "g"):
+		// both — id -ug prints uid then gid on separate lines
+		u, g := fmt.Sprintf("%d", uid), fmt.Sprintf("%d", gid)
+		if wantName {
+			u, g = name, name
+		}
+		return u + "\n" + g + "\n", 0, false
+	case strings.Contains(flags, "u"):
+		if wantName {
+			return name + "\n", 0, false
+		}
+		return fmt.Sprintf("%d\n", uid), 0, false
+	case strings.Contains(flags, "g"):
+		if wantName {
+			return name + "\n", 0, false
+		}
+		return fmt.Sprintf("%d\n", gid), 0, false
+	case strings.Contains(flags, "G"):
+		if wantName {
+			out := name
+			for _, g := range groups {
+				out += " " + strings.TrimSuffix(strings.SplitN(g, "(", 2)[0], "")
+				_ = g
+			}
+			return out + "\n", 0, false
+		}
+		out := fmt.Sprintf("%d", gid)
+		for _, g := range groups {
+			out += " " + strings.SplitN(g, "(", 2)[0]
+		}
+		return out + "\n", 0, false
+	}
+	if s.User == "root" {
+		return "uid=0(root) gid=0(root) groups=0(root)\n", 0, false
+	}
+	gg := fmt.Sprintf("%d(%s)", gid, name)
+	for _, g := range groups {
+		gg += "," + g
+	}
+	return fmt.Sprintf("uid=%d(%s) gid=%d(%s) groups=%s\n", uid, name, gid, name, gg), 0, false
+}
+
+// cmdDate renders date with format strings (RUN-004 tell: "+%s" and friends
+// were ignored and always printed the default form).
+func (s *Shell) cmdDate(args []string) (string, int, bool) {
+	now := time.Now().UTC()
+	format := ""
+	for _, a := range args {
+		if a == "-u" || a == "--utc" || a == "--universal" {
+			continue
+		}
+		if strings.HasPrefix(a, "+") {
+			format = a[1:]
+		}
+	}
+	if format == "" {
+		return now.Format("Mon Jan _2 15:04:05 UTC 2006") + "\n", 0, false
+	}
+	return expandDateFormat(now, format) + "\n", 0, false
+}
+
+// expandDateFormat renders strftime-style specifiers.
+func expandDateFormat(t time.Time, format string) string {
+	var b strings.Builder
+	for i := 0; i < len(format); i++ {
+		c := format[i]
+		if c != '%' || i+1 >= len(format) {
+			b.WriteByte(c)
+			continue
+		}
+		i++
+		switch format[i] {
+		case 'Y':
+			b.WriteString(t.Format("2006"))
+		case 'y':
+			b.WriteString(t.Format("06"))
+		case 'm':
+			b.WriteString(t.Format("01"))
+		case 'd':
+			b.WriteString(t.Format("02"))
+		case 'H':
+			b.WriteString(t.Format("15"))
+		case 'M':
+			b.WriteString(t.Format("04"))
+		case 'S':
+			b.WriteString(t.Format("05"))
+		case 'F':
+			b.WriteString(t.Format("2006-01-02"))
+		case 'T':
+			b.WriteString(t.Format("15:04:05"))
+		case 'D':
+			b.WriteString(t.Format("01/02/06"))
+		case 's':
+			b.WriteString(strconv.FormatInt(t.Unix(), 10))
+		case 'Z':
+			b.WriteString("UTC")
+		case 'z':
+			b.WriteString("+0000")
+		case 'N':
+			b.WriteString(strings.Repeat("0", 9))
+		case 'a':
+			b.WriteString(t.Format("Mon"))
+		case 'A':
+			b.WriteString(t.Format("Monday"))
+		case 'b', 'h':
+			b.WriteString(t.Format("Jan"))
+		case 'B':
+			b.WriteString(t.Format("January"))
+		case 'e':
+			b.WriteString(t.Format("_2"))
+		case 'j':
+			b.WriteString(t.Format("002"))
+		case 'R':
+			b.WriteString(t.Format("15:04"))
+		case '%':
+			b.WriteByte('%')
+		default:
+			b.WriteByte('%')
+			b.WriteByte(format[i])
+		}
 	}
 	return b.String()
 }
@@ -2504,7 +2665,7 @@ func (s *Shell) cmdPS(args []string) string {
 	}
 
 	fmt.Fprintf(&b, "root     51412  0.0  0.0  17892  8420 ?        Ss   %s   0:00 sshd: %s@pts/0\n", startTime, s.User)
-	fmt.Fprintf(&b, "%-10s 51419  0.0  0.0   9840  5120 pts/0    Ss   %s   0:00 -bash\n", s.User, startTime)
+	fmt.Fprintf(&b, "%-10s %d  0.0  0.0   9840  5120 pts/0    Ss   %s   0:00 -bash\n", s.User, s.pid, startTime)
 	fmt.Fprintf(&b, "%-10s 51441  0.0  0.0  10412  3480 pts/0    R+   %s   0:00 ps %s\n", s.User, nowTime, strings.Join(args, " "))
 	return b.String()
 }

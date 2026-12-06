@@ -30,6 +30,7 @@ var (
 	reOSChdir      = regexp.MustCompile(`os\.chdir\(\s*['"]([^'"]+)['"]\s*\)`)
 	reOSGetenv     = regexp.MustCompile(`os\.(?:getenv|environ\.get)\(\s*['"]([^'"]+)['"]`)
 	rePrintLiteral = regexp.MustCompile(`^print\(\s*['"](.*)['"]\s*\)$`)
+	rePrintArith   = regexp.MustCompile(`^print\(\s*([0-9+\-*/%() \t]+)\s*\)$`)
 	reBangAssign   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\s*=\s*!(.+)$`)
 	rePickleFile   = regexp.MustCompile(`(?:pickle|joblib)\.load\(\s*open\(\s*['"]([^'"]+)['"]`)
 	rePicklePath   = regexp.MustCompile(`(?:pickle|joblib)\.load\(\s*['"]([^'"]+)['"]`)
@@ -202,6 +203,21 @@ func evalPythonCode(sh *Shell, kernelName, code string, logger *log.Logger, remo
 				}
 			}
 			continue
+		}
+
+		// print(<numeric expression>) — evaluate simple integer arithmetic
+		// like a real interpreter (RUN-004 tell: print(6*7) produced no
+		// output because only quoted literals were handled).
+		if m := rePrintArith.FindStringSubmatch(line); m != nil {
+			if v, ok := evalArithmetic(m[1]); ok {
+				if strings.HasPrefix(line, "print(") {
+					out.WriteString(strconv.Itoa(v) + "\n")
+					lastResult = strconv.Itoa(v)
+				} else {
+					lastResult = strconv.Itoa(v)
+				}
+				continue
+			}
 		}
 
 		// Python shell execution idioms.
