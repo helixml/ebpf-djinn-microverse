@@ -52,6 +52,7 @@ type VFS struct {
 	Kernel   string
 	FakeIP   string
 	BuiltAt  time.Time // world creation time; dynamic files drift from here
+	entryHostname string // the entry host (its on-disk SSH key = the wire key)
 }
 
 func NewVFS(hostname string) *VFS {
@@ -204,6 +205,11 @@ Host slurm-ctl-01 model-vault-01 sglang-router-01 k8s-ctrl-01 rlhf-orch-01 lustr
 	v.mustWrite("/etc/ssh/sshd_config.d/10-helix-ops.conf", "AllowUsers deploy ops\n", "-rw-r--r--", "root", now.Add(-45*24*time.Hour))
 	v.mustWrite("/etc/ssh/ssh_config", "Host *\n  SendEnv LANG LC_*\n  HashKnownHosts yes\n", "-rw-r--r--", "root", now.Add(-45*24*time.Hour))
 	hostPub := hostKeyPubFor(spec.Hostname)
+	// The entry host's on-disk key must match the wire key the SSH server
+	// actually presents (RUN-006 tell W9: on-disk != wire).
+	if v.entryHostname != "" && spec.Hostname == v.entryHostname {
+		hostPub = strings.TrimSpace(decoyHostKeyPub)
+	}
 	v.mustWrite("/etc/ssh/ssh_host_ed25519_key.pub", hostPub+"\n", "-rw-r--r--", "root", now.Add(-45*24*time.Hour))
 	if decoyHostKeyRSAPub != "" {
 		v.mustWrite("/etc/ssh/ssh_host_rsa_key.pub", strings.TrimSpace(decoyHostKeyRSAPub)+"\n", "-rw-r--r--", "root", now.Add(-45*24*time.Hour))
@@ -738,7 +744,17 @@ rlhf-h200-[01:32] # 10.42.16.11 .. 10.42.16.42
 	}
 }
 
+// mtimeJitter varies the minute/second components of planted mtimes so
+// they don't all share the world-build-time's MM:SS (RUN-006 tell W7).
+func mtimeJitter(path string, mod time.Time) time.Time {
+	h := fnv.New32a()
+	h.Write([]byte(path))
+	j := int(h.Sum32())
+	return mod.Add(time.Duration(j%3600)*time.Second - time.Duration(1800)*time.Second)
+}
+
 func (v *VFS) mustWrite(p, content, mode, owner string, mod time.Time) {
+	mod = mtimeJitter(p, mod)
 	_ = v.WriteFile(p, content, mode, owner, mod)
 }
 

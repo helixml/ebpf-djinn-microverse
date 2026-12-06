@@ -210,7 +210,7 @@ func (d *DockerAPIServer) serve(w http.ResponseWriter, r *http.Request) {
 			"Version":       "27.3.1",
 			"ApiVersion":    "1.47",
 			"MinAPIVersion": "1.24",
-			"GitCommit":     "47833ee43da0ea62ff07fcd8eb5568bd9ed29f6c",
+			"GitCommit":     "41ca978a0a5400cc24b274137efa9f25517fcc0b",
 			"GoVersion":     "go1.22.7",
 			"Os":            "linux",
 			"Arch":          "amd64",

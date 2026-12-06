@@ -125,10 +125,12 @@ func NewCluster(entryHostname string) *Cluster {
 	}
 	// Pre-populate entry host so it matches exact prod-gpu-01 profile.
 	entrySpec := c.buildEntrySpec()
-	c.hosts[entrySpec.IP] = &HostState{
+	entryHost := &HostState{
 		Spec: entrySpec,
 		VFS:  NewVFSForHost(entrySpec),
 	}
+	entryHost.VFS.entryHostname = entrySpec.Hostname
+	c.hosts[entrySpec.IP] = entryHost
 	c.order = append(c.order, entrySpec.IP)
 	c.knownHosts[entrySpec.IP] = true
 	c.knownHosts[entrySpec.Hostname] = true

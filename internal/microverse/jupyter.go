@@ -634,9 +634,9 @@ func (j *JupyterServer) handleFilesRoute(w http.ResponseWriter, r *http.Request,
 		writeTornado404(w)
 		return
 	}
-	// Files-handler permission: the notebook user (deploy) must be able to
-	// read the file — root-owned 0600 files 404/403 like on a real host.
-	if node.Owner == "root" && len(node.Mode) >= 8 && node.Mode[1] == 'r' && node.Mode[7] != 'r' {
+	// Files-handler permission: the notebook user must be able to read the
+	// file (same canReadAs as every other channel — RUN-006 tell W2).
+	if !client.shell.canReadAs(node) {
 		writeTornado404(w)
 		return
 	}
@@ -775,6 +775,17 @@ func (j *JupyterServer) handleContentsREST(w http.ResponseWriter, r *http.Reques
 		}
 		if !ok {
 			writeJSON(w, http.StatusNotFound, map[string]any{"message": fmt.Sprintf("No such file or directory: %s", rel)})
+			return
+		}
+		// Permission enforcement (RUN-006 tell W2): the REST channel applies
+		// the same canReadAs the exec channel does — a root-owned 0600 file
+		// 403s here exactly as it does over SSH. Metadata (name/size/mode)
+		// is still served (like a real unreadable file in a directory
+		// listing); only the content is gated.
+		canRead := node.IsDir || c.shell.canReadAs(node)
+		if !node.IsDir && includeContent && !canRead {
+			j.Logger.Printf("[jupyter] contents-denied remote=%s path=%s (permission)", clientRemoteAddr(r.RemoteAddr, c.ip), absPath)
+			writeJSON(w, http.StatusForbidden, map[string]any{"message": fmt.Sprintf("Permission denied: %s", rel)})
 			return
 		}
 		var stubB64 string
