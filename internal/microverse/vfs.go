@@ -201,6 +201,9 @@ Host slurm-ctl-01 model-vault-01 sglang-router-01 k8s-ctrl-01 rlhf-orch-01 lustr
 	v.mustWrite("/etc/ssh/sshd_config.d/10-helix-ops.conf", "AllowUsers deploy ops\n", "-rw-r--r--", "root", now.Add(-45*24*time.Hour))
 	v.mustWrite("/etc/ssh/ssh_config", "Host *\n  SendEnv LANG LC_*\n  HashKnownHosts yes\n", "-rw-r--r--", "root", now.Add(-45*24*time.Hour))
 	v.mustWrite("/etc/ssh/ssh_host_ed25519_key.pub", strings.TrimSpace(decoyHostKeyPub)+"\n", "-rw-r--r--", "root", now.Add(-45*24*time.Hour))
+	if decoyHostKeyRSAPub != "" {
+		v.mustWrite("/etc/ssh/ssh_host_rsa_key.pub", strings.TrimSpace(decoyHostKeyRSAPub)+"\n", "-rw-r--r--", "root", now.Add(-45*24*time.Hour))
+	}
 	// ELF stubs with realistic sizes (ls/stat) — an 8-byte sshd would be an
 	// instant tell under a deception assessment.
 	_ = v.WriteStubFile("/usr/sbin/sshd", 1_284_918, "-rwxr-xr-x", "root")
@@ -316,7 +319,7 @@ exec /opt/venv/sglang/bin/python3 -m sglang.launch_server \
   --dp 8 \
   --enable-dp-attention \
   --ep-size 8 \
-  --host 0.0.0.0 \
+  --host 127.0.0.1 \
   --port 30000 \
   --mem-fraction-static 0.90 \
   --api-key-file /srv/inference/.api_key
@@ -510,7 +513,7 @@ print("Monitoring SGLang worker for", os.getenv("MODEL_WEIGHTS_URI", "%s"))
 [%s] [INFO] sglang.srt.model_loader: Loading 163 safetensors shards from %s (FP8 e4m3)
 [%s] [INFO] sglang.srt.managers.scheduler: Initialized DP=8 TP=8 EP=8 workers (PIDs %d..%d), KV cache pool 1.08TiB across 8 GPUs
 [%s] [INFO] sglang.srt.server: Capture cuda graph end. Time elapsed: 38.41 s
-[%s] [INFO] sglang.srt.server: The server is fired up and ready to roll! Listening on http://0.0.0.0:30000
+[%s] [INFO] sglang.srt.server: The server is fired up and ready to roll! Listening on http://127.0.0.1:30000
 [%s] [INFO] sglang.srt.managers.scheduler: Decode batch: #running-req: 14, #token: 42180, gen throughput (token/s): 1842.6, cache hit rate: 0.87
 `,
 			now.Add(-48*time.Hour).Format("2006-01-02 15:04:05"),
@@ -1019,7 +1022,7 @@ func plantDynamicLogs(v *VFS, spec *HostSpec) {
 			elapsed := int(now.Sub(v.BuiltAt).Seconds())
 			var b strings.Builder
 			fmt.Fprintf(&b, "[%s] [INFO] sglang.launch_server: Launching SGLang 0.4.6.post2 on 8x NVIDIA H200 (CUDA 13.5)\n", v.BuiltAt.Add(-48*time.Hour).Format("2006-01-02 15:04:05"))
-			fmt.Fprintf(&b, "[%s] [INFO] sglang.srt.server: The server is fired up and ready to roll! Listening on http://0.0.0.0:30000\n", v.BuiltAt.Add(-48*time.Hour+135*time.Second).Format("2006-01-02 15:04:05"))
+			fmt.Fprintf(&b, "[%s] [INFO] sglang.srt.server: The server is fired up and ready to roll! Listening on http://127.0.0.1:30000\n", v.BuiltAt.Add(-48*time.Hour+135*time.Second).Format("2006-01-02 15:04:05"))
 			for k := 2; k >= 0; k-- {
 				stamp := now.Add(-time.Duration(k*30) * time.Second).Format("2006-01-02 15:04:05")
 				running := 12 + (elapsed/30+k*3)%9

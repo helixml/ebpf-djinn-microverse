@@ -731,7 +731,12 @@ func (j *JupyterServer) handleContentsREST(w http.ResponseWriter, r *http.Reques
 			_ = vfs.MkdirAll(absPath, "deploy", time.Now().UTC())
 		} else {
 			data := decodeContentPayload(req.Format, req.Content)
-			_ = vfs.WriteFile(absPath, data, "-rw-r--r--", "deploy", time.Now().UTC())
+			if err := vfs.WriteFile(absPath, data, "-rw-r--r--", "deploy", time.Now().UTC()); err != nil {
+				// Real jupyter_server: PUT into a missing parent is a 404,
+				// never a silent fake-201 (RUN-003 tell D5).
+				writeJSON(w, http.StatusNotFound, map[string]any{"message": fmt.Sprintf("No such directory: %s", path.Dir(rel))})
+				return
+			}
 			c.uploaded[absPath] = data
 			j.Metrics.RecordFileWriteDirect()
 			j.Logger.Printf("[jupyter] contents-write remote=%s path=%s bytes=%d", clientRemoteAddr(r.RemoteAddr, c.ip), absPath, len(data))

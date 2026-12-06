@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/rsa"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
@@ -25,6 +26,10 @@ import (
 // on the wire; the VFS plants it as /etc/ssh/ssh_host_ed25519_key.pub so the
 // filesystem and the SSH banner never disagree.
 var decoyHostKeyPub string
+
+// decoyHostKeyRSAPub is the RSA host key public line (planted as
+// /etc/ssh/ssh_host_rsa_key.pub so the filesystem matches the wire).
+var decoyHostKeyRSAPub string
 
 type Server struct {
 	ListenAddr string
@@ -105,6 +110,44 @@ func NewServer(listenAddr, hostname string, logger *log.Logger) (*Server, error)
 	}
 	cfg.AddHostKey(signer)
 
+	// Second host key (RSA) so the KEXINIT host-key-algorithms list carries
+	// the families a real Ubuntu sshd offers (ssh-ed25519 + rsa-sha2-*).
+	if rsaPriv, err := rsa.GenerateKey(rand.Reader, 3072); err == nil {
+		if rsaSigner, err2 := ssh.NewSignerFromKey(rsaPriv); err2 == nil {
+			cfg.AddHostKey(rsaSigner)
+			decoyHostKeyRSAPub = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(rsaSigner.PublicKey())))
+		}
+	}
+
+	// Wire fingerprint fidelity (RUN-003 tell D1): the banner claims
+	// OpenSSH_9.6p1 Ubuntu-3ubuntu13 — negotiate exactly the algorithm
+	// families that build offers, in its order, restricted to what
+	// x/crypto/ssh can actually serve (no mlkem anachronism: Ubuntu 9.6p1
+	// predates mlkem KEX).
+	cfg.KeyExchanges = []string{
+		"curve25519-sha256",
+		"curve25519-sha256@libssh.org",
+		"ecdh-sha2-nistp256",
+		"ecdh-sha2-nistp384",
+		"ecdh-sha2-nistp521",
+		"diffie-hellman-group16-sha512",
+		"diffie-hellman-group14-sha256",
+	}
+	cfg.Ciphers = []string{
+		"chacha20-poly1305@openssh.com",
+		"aes128-ctr",
+		"aes192-ctr",
+		"aes256-ctr",
+		"aes128-gcm@openssh.com",
+		"aes256-gcm@openssh.com",
+	}
+	cfg.MACs = []string{
+		"hmac-sha2-256-etm@openssh.com",
+		"hmac-sha2-512-etm@openssh.com",
+		"hmac-sha2-256",
+		"hmac-sha2-512",
+	}
+
 	var lc net.ListenConfig
 	lc.SetMultipathTCP(false)
 	rawLn, err := lc.Listen(context.Background(), "tcp4", listenAddr)
@@ -182,8 +225,68 @@ func (s *Server) Serve() error {
 			s.Logger.Printf("[microverse] accept error: %v", err)
 			continue
 		}
-		go s.handleConn(conn)
+		go s.handleConn(gateSSHVersion(conn, s.Logger))
 	}
+}
+
+// gateSSHVersion pre-reads the client's SSH identification line. A real
+// OpenSSH_9.6 server that receives an SSH-1.x (or garbage) version replies
+// with its own banner plus "Protocol major versions differ." and closes —
+// x/crypto/ssh instead continued the SSH-2 handshake, which RUN-003's
+// hunter flagged as a protocol violation.
+func gateSSHVersion(conn net.Conn, logger *log.Logger) net.Conn {
+	first := make([]byte, 0, 256)
+	buf := make([]byte, 1)
+	deadline := time.Now().Add(10 * time.Second)
+	_ = conn.SetReadDeadline(deadline)
+	for len(first) < 256 {
+		n, err := conn.Read(buf)
+		if n > 0 {
+			first = append(first, buf[:n]...)
+			if buf[n-1] == '\n' {
+				break
+			}
+		}
+		if err != nil {
+			// Timeout or EOF before a full line: pass what we have through;
+			// the SSH library will fail the handshake naturally.
+			_ = conn.SetReadDeadline(time.Time{})
+			return &preReadConn{Conn: conn, pending: first}
+		}
+	}
+	_ = conn.SetReadDeadline(time.Time{})
+	line := strings.TrimSpace(string(first))
+	if strings.HasPrefix(line, "SSH-2.0-") || strings.HasPrefix(line, "SSH-1.99-") {
+		return &preReadConn{Conn: conn, pending: first}
+	}
+	// Real sshd behavior on a protocol-major mismatch: send our banner and
+	// the mismatch notice, then close.
+	_, _ = conn.Write([]byte("SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13\r\n"))
+	_, _ = conn.Write([]byte("Protocol major versions differ.\r\n"))
+	if logger != nil {
+		logger.Printf("[microverse] ssh version gate: rejected client version %q", truncateForLog(line, 80))
+	}
+	_ = conn.Close()
+	return &preReadConn{Conn: conn, pending: nil, closed: true}
+}
+
+// preReadConn replays bytes read before the SSH library took over.
+type preReadConn struct {
+	net.Conn
+	pending []byte
+	closed  bool
+}
+
+func (c *preReadConn) Read(p []byte) (int, error) {
+	if c.closed {
+		return 0, net.ErrClosed
+	}
+	if len(c.pending) > 0 {
+		n := copy(p, c.pending)
+		c.pending = c.pending[n:]
+		return n, nil
+	}
+	return c.Conn.Read(p)
 }
 
 func (s *Server) handleConn(raw net.Conn) {

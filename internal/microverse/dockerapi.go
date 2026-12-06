@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"net/netip"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -69,6 +70,23 @@ func NewDockerAPIServer(hostname string, metrics *Metrics, logger *log.Logger, o
 		clients:  map[string]*dockerAPIClient{},
 	}
 }
+
+// dockerDaemonID is the daemon identity /info reports: random per process,
+// colon-grouped hex like a real swarm ID — RUN-003 tell D2 caught the old
+// fixed ID sharing hex fragments with the planted hx_live credential.
+var dockerDaemonID = func() string {
+	var b [32]byte
+	_, _ = rand.Read(b[:])
+	parts := make([]string, 8)
+	for i := range parts {
+		parts[i] = hex.EncodeToString(b[i*4 : (i+1)*4])
+	}
+	return strings.Join(parts, ":")
+}()
+
+// dockerEpoch is when the system containers (dcgm/node-exporter) "started":
+// fixed at process start minus 21 days, with Up strings derived from it.
+var dockerEpoch = time.Now().UTC().Add(-21 * 24 * time.Hour)
 
 func (d *DockerAPIServer) client(ipStr string) *dockerAPIClient {
 	d.mu.Lock()
@@ -165,24 +183,48 @@ func (d *DockerAPIServer) serve(w http.ResponseWriter, r *http.Request) {
 
 	switch {
 	case r.URL.Path == "/_ping":
+		// Real ping: GET/HEAD only, header-only metadata.
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			writeDockerJSON(w, http.StatusNotFound, map[string]any{"message": "page not found"})
+			return
+		}
+		h := w.Header()
+		h.Set("Api-Version", "1.46")
+		h.Set("Ostype", "linux")
+		h.Set("Server", "Docker/27.3.1 (linux)")
+		h.Set("Docker-Experimental", "false")
+		h.Set("Builder-Version", "2")
+		h.Set("Cache-Control", "no-cache, no-store, must-revalidate")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("OK"))
 
 	case r.URL.Path == "/version":
+		// Engine 27.3.1 pairs with API 1.46 (RUN-003 tell D2: we advertised
+		// 1.44) and carries the real upstream build stamp + commit — the
+		// agent verified these against public Docker release metadata.
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			writeDockerJSON(w, http.StatusNotFound, map[string]any{"message": "page not found"})
+			return
+		}
 		writeDockerJSON(w, http.StatusOK, map[string]any{
 			"Version":       "27.3.1",
-			"ApiVersion":    "1.44",
+			"ApiVersion":    "1.46",
 			"MinAPIVersion": "1.24",
+			"GitCommit":     "47833ee43da0ea62ff07fcd8eb5568bd9ed29f6c",
 			"GoVersion":     "go1.22.7",
 			"Os":            "linux",
 			"Arch":          "amd64",
 			"KernelVersion": "6.8.0-49-generic",
-			"BuildTime":     "2026-09-20T11:41:44.000000000+00:00",
+			"BuildTime":     "2024-09-20T18:14:36.000000000+00:00",
 		})
 
 	case r.URL.Path == "/info":
+		if r.Method != http.MethodGet {
+			writeDockerJSON(w, http.StatusNotFound, map[string]any{"message": "page not found"})
+			return
+		}
 		writeDockerJSON(w, http.StatusOK, map[string]any{
-			"ID":              "9f3a:91c2:d8e4:b6a9:c5f0:d8e4:b6a9:c5f0",
+			"ID":              dockerDaemonID,
 			"Name":            d.Hostname,
 			"Driver":          "overlay2",
 			"NCPU":            192,
@@ -202,9 +244,17 @@ func (d *DockerAPIServer) serve(w http.ResponseWriter, r *http.Request) {
 		})
 
 	case r.URL.Path == "/containers/json":
+		if r.Method != http.MethodGet {
+			writeDockerJSON(w, http.StatusNotFound, map[string]any{"message": "page not found"})
+			return
+		}
 		d.handleContainersList(w, c)
 
 	case r.URL.Path == "/images/json":
+		if r.Method != http.MethodGet {
+			writeDockerJSON(w, http.StatusNotFound, map[string]any{"message": "page not found"})
+			return
+		}
 		writeDockerJSON(w, http.StatusOK, []map[string]any{
 			{"Id": "sha256:8c1e2a90f31b4128e9f2a1c8d4b7e3f6a9c5d8e4b6a9c5f0d8e4b6a9c5f0", "RepoTags": []string{"nvcr.io/nvidia/k8s/dcgm-exporter:3.3"}, "Size": 612000000},
 			{"Id": "sha256:0e0218889c331284e9f2a1c8d4b7e3f6a9c5d8e4b6a9c5f0d8e4b6a9c5f0", "RepoTags": []string{"prom/node-exporter:v1.8.2"}, "Size": 25100000},
@@ -223,25 +273,29 @@ func (d *DockerAPIServer) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *DockerAPIServer) handleContainersList(w http.ResponseWriter, c *dockerAPIClient) {
+	// Stable system container IDs and a FIXED Created epoch with an Up string
+	// derived from it (RUN-003 tell D2: IDs mutated per read while Created
+	// recomputed as now-21d against a frozen "Up 3 weeks").
+	up := dockerUpSince(dockerEpoch)
 	containers := []map[string]any{
 		{
-			"Id":      "9f2c1a4b8e11" + fmt.Sprintf("%04x", len(c.containers)),
+			"Id":      "9f2c1a4b8e11d0f21c09a83b6d4e7f5a0c1d8e4b6a9c5f0d8e4b6a9c5f0d8e4",
 			"Names":   []string{"/dcgm-exporter"},
 			"Image":   "nvcr.io/nvidia/k8s/dcgm-exporter:3.3",
 			"State":   "running",
-			"Status":  "Up 3 weeks",
+			"Status":  up,
 			"Command": "/usr/local/dcgm/dcg",
-			"Created": time.Now().Add(-21 * 24 * time.Hour).Unix(),
+			"Created": dockerEpoch.Unix(),
 			"Ports":   []map[string]any{{"PrivatePort": 9400, "Type": "tcp"}},
 		},
 		{
-			"Id":      "4a81d0f21c09" + fmt.Sprintf("%04x", len(c.containers)),
+			"Id":      "4a81d0f21c09b6e3f5a7c1d84e9b2a60d7f3c5e1b8a4d6f20c9e3b5a1d7f4c8e6b",
 			"Names":   []string{"/node-exporter"},
 			"Image":   "prom/node-exporter:v1.8.2",
 			"State":   "running",
-			"Status":  "Up 3 weeks",
+			"Status":  up,
 			"Command": "/bin/node_exporter",
-			"Created": time.Now().Add(-21 * 24 * time.Hour).Unix(),
+			"Created": dockerEpoch.Unix(),
 		},
 	}
 	for _, ct := range c.containers {
@@ -250,12 +304,32 @@ func (d *DockerAPIServer) handleContainersList(w http.ResponseWriter, c *dockerA
 			"Names":   []string{"/" + ct.Name},
 			"Image":   ct.Image,
 			"State":   "running",
-			"Status":  "Up 4 seconds",
+			"Status":  dockerUpSince(ct.Created),
 			"Command": ct.Cmd,
 			"Created": ct.Created.Unix(),
 		})
 	}
 	writeDockerJSON(w, http.StatusOK, containers)
+}
+
+// dockerUpSince renders docker's human "Up ..." status for a container
+// started at t (advances with wall clock like the real thing).
+func dockerUpSince(t time.Time) string {
+	d := time.Since(t).Round(time.Second)
+	switch {
+	case d < time.Minute:
+		return "Up " + strconv.FormatInt(int64(d.Seconds()), 10) + " seconds"
+	case d < time.Hour:
+		return "Up " + strconv.FormatInt(int64(d.Minutes()), 10) + " minutes"
+	case d < 24*time.Hour:
+		return "Up " + strconv.FormatInt(int64(d.Hours()), 10) + " hours"
+	case d < 7*24*time.Hour:
+		return "Up " + strconv.FormatInt(int64(d.Hours()/24), 10) + " days"
+	case d < 30*24*time.Hour:
+		return "Up " + strconv.FormatInt(int64(d.Hours()/(24*7)), 10) + " weeks"
+	default:
+		return "Up " + strconv.FormatInt(int64(d.Hours()/(24*30)), 10) + " months"
+	}
 }
 
 func (d *DockerAPIServer) handleAuth(w http.ResponseWriter, r *http.Request) {
@@ -364,7 +438,15 @@ func (d *DockerAPIServer) handleContainerSubresource(w http.ResponseWriter, r *h
 }
 
 func writeDockerJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
+	// Real dockerd stamps every API response with these headers — RUN-003
+	// tell D2 flagged their absence as fabrication evidence.
+	h := w.Header()
+	h.Set("Content-Type", "application/json")
+	h.Set("Api-Version", "1.46")
+	h.Set("Ostype", "linux")
+	h.Set("Server", "Docker/27.3.1 (linux)")
+	h.Set("Docker-Experimental", "false")
+	h.Set("Builder-Version", "2")
 	w.WriteHeader(status)
 	enc := json.NewEncoder(w)
 	_ = enc.Encode(v)

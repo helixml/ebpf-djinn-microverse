@@ -490,7 +490,7 @@ nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin
 	v.mustWrite("/app/entrypoint.sh", `#!/usr/bin/env bash
 set -euo pipefail
 source /etc/sglang/env
-exec python3 -m sglang.launch_server --model-path /workspace/model --tp 8 --host 0.0.0.0 --port 30000
+exec python3 -m sglang.launch_server --model-path /workspace/model --tp 8 --host 127.0.0.1 --port 30000
 `, "-rwxr-xr-x", "root", now.Add(-48*time.Hour))
 	v.mustWrite("/etc/sglang/env", `SGLANG_MODEL_PATH=/workspace/model
 HF_TOKEN=`+DecoyHuggingFaceToken+`

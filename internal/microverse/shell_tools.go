@@ -849,7 +849,11 @@ func (s *Shell) cmdLsof(args []string) (string, int, bool) {
 	var b strings.Builder
 	b.WriteString("COMMAND     PID     USER   FD   TYPE   DEVICE SIZE/OFF      NODE NAME\n")
 	for _, p := range s.spec().OpenPorts {
-		fmt.Fprintf(&b, "%-10s %6d     root    7u  IPv4  18491244      0t0  TCP *:%d (%s)\n", p.Proc, p.PID, p.Port, p.Service)
+		bind := p.BindIP
+		if bind == "0.0.0.0" {
+			bind = "*"
+		}
+		fmt.Fprintf(&b, "%-10s %6d     root    7u  IPv4  18491244      0t0  TCP %s:%d (%s)\n", p.Proc, p.PID, bind, p.Port, p.Service)
 	}
 	b.WriteString("sglang     44088  deploy   24u  IPv4  18491288      0t0  TCP 127.0.0.1:30001 (sglang-zmq)\n")
 	return b.String(), 0, false

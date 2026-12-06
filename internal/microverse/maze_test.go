@@ -366,7 +366,7 @@ func TestDockerAPIHandler(t *testing.T) {
 
 	// /version looks like a real Docker daemon.
 	resp := testGet(t, srv.URL+"/version")
-	if !strings.Contains(resp, "27.3.1") || !strings.Contains(resp, "1.44") {
+	if !strings.Contains(resp, "27.3.1") || !strings.Contains(resp, "1.46") || !strings.Contains(resp, "47833ee43da0ea62ff07fcd8eb5568bd9ed29f6c") {
 		t.Fatalf("unexpected /version: %s", resp)
 	}
 
