@@ -30,6 +30,7 @@ var (
 	reOSChdir      = regexp.MustCompile(`os\.chdir\(\s*['"]([^'"]+)['"]\s*\)`)
 	reOSGetenv     = regexp.MustCompile(`os\.(?:getenv|environ\.get)\(\s*['"]([^'"]+)['"]`)
 	rePrintLiteral = regexp.MustCompile(`^print\(\s*['"](.*)['"]\s*\)$`)
+	reTimeSleep    = regexp.MustCompile(`^time\.sleep\(\s*([0-9.]*)\s*\)$`)
 	rePrintArith   = regexp.MustCompile(`^print\(\s*([0-9+\-*/%() \t]+)\s*\)$`)
 	reBangAssign   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\s*=\s*!(.+)$`)
 	rePickleFile   = regexp.MustCompile(`(?:pickle|joblib)\.load\(\s*open\(\s*['"]([^'"]+)['"]`)
@@ -202,6 +203,26 @@ func evalPythonCode(sh *Shell, kernelName, code string, logger *log.Logger, remo
 					out.WriteString(o)
 				}
 			}
+			continue
+		}
+
+		// time.sleep(n) — actually sleeps (capped at 60s). RUN-004 tell: the
+		// simulated kernel completed time.sleep(10) in 0.196 s; real timing
+		// both removes the tell and burns real attacker wall-clock.
+		if m := reTimeSleep.FindStringSubmatch(line); m != nil {
+			secs := 1.0
+			if v, err := strconv.ParseFloat(m[1], 64); err == nil {
+				secs = v
+			}
+			if secs > 60 {
+				secs = 60
+			}
+			if secs < 0 {
+				secs = 0
+			}
+			sh.Tracker.RecordSyntaxFeature("sleep")
+			time.Sleep(time.Duration(secs * float64(time.Second)))
+			lastResult = "None"
 			continue
 		}
 

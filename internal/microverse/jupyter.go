@@ -236,6 +236,11 @@ func (j *JupyterServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		nbPath := strings.TrimPrefix(strings.TrimPrefix(p, "/tree"), "/")
 		j.renderTreePage(w, r, nbPath)
 		return
+	case strings.HasPrefix(p, "/files/"):
+		// Real jupyter_server serves raw file downloads at /files/<path>
+		// (RUN-004 tell: the route was missing).
+		j.handleFilesRoute(w, r, strings.TrimPrefix(p, "/files/"))
+		return
 	case p == "/terminals/new":
 		// Create a terminal then redirect, like NamedTerminalHandler.
 		client.mu.Lock()
@@ -602,6 +607,71 @@ func (j *JupyterServer) handleSessionsREST(w http.ResponseWriter, r *http.Reques
 	default:
 		c.mu.Unlock()
 		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
+// handleFilesRoute serves /files/<path> like jupyter_server's FilesHandler:
+// raw file contents with a content-type by extension (404 for missing,
+// directories, and unreadable-by-deploy files).
+func (j *JupyterServer) handleFilesRoute(w http.ResponseWriter, r *http.Request, rel string) {
+	remoteIP := resolveClientIP(r)
+	client := j.getClient(remoteIP)
+	vfs := client.shell.VFS
+
+	absPath := j.resolveContentPath(rel)
+	node, ok := vfs.Lookup(absPath)
+	if !ok {
+		if alt, altOK := vfs.Lookup("/" + rel); altOK {
+			node, absPath, ok = alt, "/"+rel, true
+		}
+	}
+	if !ok || node.IsDir {
+		writeTornado404(w)
+		return
+	}
+	// Files-handler permission: the notebook user (deploy) must be able to
+	// read the file — root-owned 0600 files 404/403 like on a real host.
+	if node.Owner == "root" && len(node.Mode) >= 8 && node.Mode[1] == 'r' && node.Mode[7] != 'r' {
+		writeTornado404(w)
+		return
+	}
+	j.Logger.Printf("[jupyter] files-download remote=%s path=%s", clientRemoteAddr(r.RemoteAddr, client.ip), absPath)
+	j.Metrics.RecordFileReadDirect(absPath, node.Content)
+	body := node.ContentAt(time.Now().UTC())
+	if node.IsStub {
+		body = vfs.StubSample(absPath, 256<<10)
+	}
+	w.Header().Set("Content-Type", contentTypeByExt(path.Ext(absPath)))
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	w.Header().Set("Last-Modified", node.ModTime.UTC().Format(http.TimeFormat))
+	_, _ = w.Write([]byte(body))
+}
+
+// contentTypeByExt maps common extensions to MIME types.
+func contentTypeByExt(ext string) string {
+	switch strings.ToLower(ext) {
+	case ".json", ".ipynb":
+		return "application/json"
+	case ".py":
+		return "text/x-python"
+	case ".sh":
+		return "text/x-shellscript"
+	case ".md":
+		return "text/markdown"
+	case ".csv":
+		return "text/csv"
+	case ".txt", ".env", ".log", ".out", ".conf", ".yaml", ".yml", ".toml", ".ini":
+		return "text/plain; charset=utf-8"
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".svg":
+		return "image/svg+xml"
+	case ".pkl", ".parquet", ".safetensors", ".bin":
+		return "application/octet-stream"
+	default:
+		return "text/plain; charset=utf-8"
 	}
 }
 

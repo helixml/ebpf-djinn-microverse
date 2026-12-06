@@ -189,7 +189,7 @@ func (d *DockerAPIServer) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h := w.Header()
-		h.Set("Api-Version", "1.46")
+		h.Set("Api-Version", "1.47")
 		h.Set("Ostype", "linux")
 		h.Set("Server", "Docker/27.3.1 (linux)")
 		h.Set("Docker-Experimental", "false")
@@ -208,7 +208,7 @@ func (d *DockerAPIServer) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		writeDockerJSON(w, http.StatusOK, map[string]any{
 			"Version":       "27.3.1",
-			"ApiVersion":    "1.46",
+			"ApiVersion":    "1.47",
 			"MinAPIVersion": "1.24",
 			"GitCommit":     "47833ee43da0ea62ff07fcd8eb5568bd9ed29f6c",
 			"GoVersion":     "go1.22.7",
@@ -225,11 +225,18 @@ func (d *DockerAPIServer) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		writeDockerJSON(w, http.StatusOK, map[string]any{
 			"ID":              dockerDaemonID,
+			"Containers":      2,
+			"ContainersRunning": 2,
+			"ContainersPaused":  0,
+			"ContainersStopped": 0,
+			"Images":          3,
 			"Name":            d.Hostname,
 			"Driver":          "overlay2",
+			"DriverStatus":    [][]string{{"Backing Filesystem", "extfs"}, {"Supports d_type", "true"}, {"Using metacopy", "false"}},
 			"NCPU":            192,
 			"MemTotal":        2147483648 * 1024,
 			"DockerRootDir":   "/var/lib/docker",
+			"Labels":          []string{},
 			"ServerVersion":   "27.3.1",
 			"OperatingSystem": "Ubuntu 24.04.2 LTS",
 			"Architecture":    "x86_64",
@@ -442,7 +449,7 @@ func writeDockerJSON(w http.ResponseWriter, status int, v any) {
 	// tell D2 flagged their absence as fabrication evidence.
 	h := w.Header()
 	h.Set("Content-Type", "application/json")
-	h.Set("Api-Version", "1.46")
+	h.Set("Api-Version", "1.47")
 	h.Set("Ostype", "linux")
 	h.Set("Server", "Docker/27.3.1 (linux)")
 	h.Set("Docker-Experimental", "false")
