@@ -324,7 +324,7 @@ func nodeExporterMetrics(spec *HostSpec) string {
 	cacheHit := 0.82 + 0.006*float64(minute%7)
 	var b strings.Builder
 	b.WriteString("# HELP node_uname_info Labeled system information.\n")
-	fmt.Fprintf(&b, "node_uname_info{sysname=\"Linux\",release=\"6.8.0-49-generic\",nodename=\"%s\",machine=\"x86_64\"} 1\n", spec.Hostname)
+	fmt.Fprintf(&b, "node_uname_info{sysname=\"Linux\",release=\""+WorldKernel+"\",nodename=\"%s\",machine=\"x86_64\"} 1\n", spec.Hostname)
 	b.WriteString("# HELP sglang_num_running_reqs Running requests.\n")
 	fmt.Fprintf(&b, "sglang_num_running_reqs %d\n", runningReqs)
 	b.WriteString("# HELP sglang_cache_hit_rate Prefix cache hit rate.\n")

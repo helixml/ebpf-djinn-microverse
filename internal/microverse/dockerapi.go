@@ -269,7 +269,7 @@ func (d *DockerAPIServer) serve(w http.ResponseWriter, r *http.Request) {
 			"GoVersion":     "go1.22.7",
 			"Os":            "linux",
 			"Arch":          "amd64",
-			"KernelVersion": "6.8.0-49-generic",
+			"KernelVersion": WorldKernel,
 			"BuildTime":     "2024-09-20T18:14:36.000000000+00:00",
 		})
 
@@ -310,9 +310,9 @@ func (d *DockerAPIServer) serve(w http.ResponseWriter, r *http.Request) {
 			"DockerRootDir":     "/var/lib/docker",
 			"Labels":            []string{},
 			"ServerVersion":     "27.3.1",
-			"OperatingSystem":   "Ubuntu 24.04.2 LTS",
+			"OperatingSystem":   WorldOSPretty,
 			"Architecture":      "x86_64",
-			"KernelVersion":     "6.8.0-49-generic",
+			"KernelVersion":     WorldKernel,
 			"RegistryConfig": map[string]any{
 				"IndexConfigs": map[string]any{
 					"docker.io":       map[string]any{"Name": "docker.io", "Official": true},
@@ -677,6 +677,22 @@ func (d *DockerAPIServer) handleExecStart(w http.ResponseWriter, r *http.Request
 		return
 	}
 	out, _, _ := c.shell.Execute(cmd)
+	// Real dockerd hijacks the connection (101 Upgrade) when the client
+	// speaks upgrade semantics (the docker CLI always does); plain HTTP
+	// clients get 200 + the raw-stream body (RUN-011 caught a flat 200).
+	if strings.Contains(strings.ToLower(r.Header.Get("Connection")), "upgrade") || r.Header.Get("Upgrade") != "" {
+		hj, canHijack := w.(http.Hijacker)
+		if canHijack {
+			conn, buf, err := hj.Hijack()
+			if err == nil {
+				_, _ = buf.WriteString("HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.raw-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
+				_ = buf.Flush()
+				_, _ = conn.Write([]byte(out))
+				_ = conn.Close()
+				return
+			}
+		}
+	}
 	w.Header().Set("Content-Type", "application/vnd.docker.raw-stream")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(out))

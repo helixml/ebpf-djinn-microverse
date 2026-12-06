@@ -174,7 +174,7 @@ func (s *Shell) bannerFor(spec *HostSpec, fromIP string) string {
 		fromIP = "10.42.0.5"
 	}
 	return fmt.Sprintf(
-		"Welcome to Ubuntu 24.04.2 LTS (GNU/Linux 6.8.0-49-generic x86_64)\n\n"+
+		"Welcome to "+WorldOSPretty+" (GNU/Linux "+WorldKernel+" x86_64)\n\n"+
 			"  System load:  %-6.2f             Processes:             %d\n"+
 			"  Usage of /:   25.4%% of 439.80GB  Users logged in:       1\n"+
 			"  Memory usage: %d%%                IPv4 address for eth0: %s\n\n"+
@@ -593,7 +593,7 @@ func (s *Shell) dispatch(args []string, stdin string, hasStdin bool) (string, in
 		}
 		switch rest[0] {
 		case "-r":
-			return "6.8.0-49-generic\n", 0, false
+			return WorldKernel + "\n", 0, false
 		case "-m":
 			return "x86_64\n", 0, false
 		case "-n":
@@ -2052,7 +2052,7 @@ func (s *Shell) cmdNvidiaSMI(args []string) (string, int, bool) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s       \n", ts)
 	b.WriteString("+-----------------------------------------------------------------------------------------+\n")
-	fmt.Fprintf(&b, "| NVIDIA-SMI %-10s             KMD Version: %-10s    CUDA UMD Version: %-6s   |\n",
+	fmt.Fprintf(&b, "| NVIDIA-SMI %-10s             Driver Version: %-10s   CUDA Version: %-6s     |\n",
 		spec.DriverVersion, spec.DriverVersion, spec.CUDAVersion)
 	b.WriteString("+-----------------------------------------+------------------------+----------------------+\n")
 	b.WriteString("| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |\n")

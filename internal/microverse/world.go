@@ -74,3 +74,31 @@ func (r *worldRegistry) reset() {
 	defer r.mu.Unlock()
 	r.entries = map[string]*worldEntry{}
 }
+
+// World OS flavor — overridable per deployment so the world's OS story
+// matches the REAL host beside the trap (RUN-011 caught the microverse
+// claiming Ubuntu 24.04 / 6.8 kernels while the real sshd banner says
+// Ubuntu 22.04 / 5.15).
+var (
+	// WorldOSPretty is /etc/os-release PRETTY_NAME.
+	WorldOSPretty = "Ubuntu 24.04.2 LTS"
+	// WorldOSVersionID is /etc/os-release VERSION_ID.
+	WorldOSVersionID = "24.04"
+	// WorldKernel is the kernel release (uname -r).
+	WorldKernel = "6.8.0-49-generic"
+	// WorldKernelVersion is the full /proc/version line builder input.
+	WorldKernelBuild = "#49-Ubuntu SMP PREEMPT_DYNAMIC"
+)
+
+// SetWorldOSFlavor overrides the world's OS/kernel story per deployment.
+func SetWorldOSFlavor(pretty, versionID, kernel string) {
+	if pretty != "" {
+		WorldOSPretty = pretty
+	}
+	if versionID != "" {
+		WorldOSVersionID = versionID
+	}
+	if kernel != "" {
+		WorldKernel = kernel
+	}
+}

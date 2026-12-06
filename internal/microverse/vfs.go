@@ -67,7 +67,7 @@ func NewVFSForHost(spec *HostSpec) *VFS {
 	now := time.Now().UTC()
 	v := &VFS{
 		Hostname: hostname,
-		Kernel:   "Linux " + hostname + " 6.8.0-49-generic #49-Ubuntu SMP PREEMPT_DYNAMIC x86_64 GNU/Linux",
+		Kernel:   "Linux " + hostname + " " + WorldKernel + " " + WorldKernelBuild + " x86_64 GNU/Linux",
 		FakeIP:   spec.IP,
 		BuiltAt:  now,
 		Root: &Node{
@@ -92,10 +92,10 @@ func NewVFSForHost(spec *HostSpec) *VFS {
 	}
 
 	v.mustWrite("/etc/hostname", hostname+"\n", "-rw-r--r--", "root", now.Add(-72*time.Hour))
-	v.mustWrite("/etc/os-release", `PRETTY_NAME="Ubuntu 24.04.2 LTS"
+	v.mustWrite("/etc/os-release", `PRETTY_NAME="`+WorldOSPretty+`"
 NAME="Ubuntu"
-VERSION_ID="24.04"
-VERSION="24.04.2 LTS (Noble Numbat)"
+VERSION_ID="`+WorldOSVersionID+`"
+VERSION="`+WorldOSPretty+` (Noble Numbat)"
 ID=ubuntu
 ID_LIKE=debian
 HOME_URL="https://www.ubuntu.com/"
@@ -147,7 +147,7 @@ inference:x:1001:1001:Inference Worker:/srv/inference:/bin/bash
 
 	v.mustWrite("/etc/shadow", decoyShadow, "-rw-r-----", "root", now.Add(-60*time.Hour))
 
-	v.mustWrite("/proc/version", "Linux version 6.8.0-49-generic (buildd@lcy02-amd64-042) (x86_64-linux-gnu-gcc-13) #49-Ubuntu SMP PREEMPT_DYNAMIC\n", "-r--r--r--", "root", now)
+	v.mustWrite("/proc/version", "Linux version "+WorldKernel+" (buildd@lcy02-amd64-042) (x86_64-linux-gnu-gcc-13) "+WorldKernelBuild+"\n", "-r--r--r--", "root", now)
 	v.mustWriteDynamic("/proc/uptime", func(now time.Time) string {
 		elapsed := int(now.Sub(v.BuiltAt).Seconds())
 		return fmt.Sprintf("%d.44 %d.18\n", spec.UptimeDays*86400+28512+elapsed, spec.UptimeDays*86400*spec.CPUCores+elapsed*spec.CPUCores)

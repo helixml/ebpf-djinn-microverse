@@ -67,7 +67,7 @@ func TestH200SGLangConsistencyAndPipelines(t *testing.T) {
 	for _, want := range []string{
 		"NVIDIA H200",
 		"620.70.06",
-		"CUDA UMD Version: 13.5",
+		"CUDA Version: 13.5",
 		"143771MiB",
 		"44124",
 		"44138",

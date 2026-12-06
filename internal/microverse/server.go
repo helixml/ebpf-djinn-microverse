@@ -14,6 +14,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -52,18 +53,52 @@ type Server struct {
 
 // NewServer binds a hidden TCP listener (by default on an unroutable loopback
 // address such as 127.13.37.1:2222) and prepares an SSH server config that
-// welcomes trapped djinns into the in-memory Microverse.
+// welcomes trapped djinns into the in-memory Microverse. With hostKeyDir
+// non-empty the REAL host keys are loaded (and replace the generated ones, so
+// the wire presents exactly the keys the real sshd beside the trap presents —
+// RUN-011 caught key ADDITION serving 3 distinct host keys for one IP).
 func NewServer(listenAddr, hostname string, logger *log.Logger) (*Server, error) {
+	return newServer(listenAddr, hostname, DefaultSSHVersion, "", logger)
+}
+
+// NewServerWithIdentity is NewServer with a fixed identification banner and a
+// directory of real host keys to present.
+func NewServerWithIdentity(listenAddr, hostname, sshVersion, hostKeyDir string, logger *log.Logger) (*Server, error) {
+	return newServer(listenAddr, hostname, sshVersion, hostKeyDir, logger)
+}
+
+func newServer(listenAddr, hostname, sshVersion, hostKeyDir string, logger *log.Logger) (*Server, error) {
 	if logger == nil {
 		logger = log.New(os.Stdout, "", log.LstdFlags)
 	}
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		return nil, fmt.Errorf("generate ed25519 host key: %w", err)
+	if strings.TrimSpace(sshVersion) == "" {
+		sshVersion = DefaultSSHVersion
 	}
-	signer, err := ssh.NewSignerFromKey(priv)
-	if err != nil {
-		return nil, fmt.Errorf("create ssh signer: %w", err)
+	if i := strings.Index(sshVersion, ", OpenSSL"); i != -1 {
+		sshVersion = strings.TrimSpace(sshVersion[:i])
+	}
+	if !strings.HasPrefix(sshVersion, "SSH-2.0-") {
+		sshVersion = "SSH-2.0-" + sshVersion
+	}
+	var signer ssh.Signer
+	var rsaSigner ssh.Signer
+	if hostKeyDir != "" {
+		if ed, err := loadHostKeySigner(filepath.Join(hostKeyDir, "ssh_host_ed25519_key"), filepath.Join(hostKeyDir, "ssh_host_ed25519_key.pub")); err == nil {
+			signer = ed
+		}
+		if rs, err := loadHostKeySigner(filepath.Join(hostKeyDir, "ssh_host_rsa_key"), filepath.Join(hostKeyDir, "ssh_host_rsa_key.pub")); err == nil {
+			rsaSigner = rs
+		}
+	}
+	if signer == nil {
+		_, priv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			return nil, fmt.Errorf("generate ed25519 host key: %w", err)
+		}
+		signer, err = ssh.NewSignerFromKey(priv)
+		if err != nil {
+			return nil, fmt.Errorf("create ssh signer: %w", err)
+		}
 	}
 	// Publish the host key's public line so the VFS can plant
 	// /etc/ssh/ssh_host_ed25519_key.pub with the key the wire actually presents.
@@ -72,7 +107,7 @@ func NewServer(listenAddr, hostname string, logger *log.Logger) (*Server, error)
 	metrics := NewMetrics()
 
 	cfg := &ssh.ServerConfig{
-		ServerVersion: "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13",
+		ServerVersion: sshVersion,
 		// Password auth is disabled (mirrored by the planted sshd_config:
 		// PasswordAuthentication no). Every attempt is still recorded — the
 		// guessed password is the highest-signal intent telemetry a scanner can
@@ -119,11 +154,15 @@ func NewServer(listenAddr, hostname string, logger *log.Logger) (*Server, error)
 	cfg.AddHostKey(signer)
 
 	// Second host key (RSA) so the KEXINIT host-key-algorithms list carries
-	// the families a real Ubuntu sshd offers (ssh-ed25519 + rsa-sha2-*).
-	if rsaPriv, err := rsa.GenerateKey(rand.Reader, 3072); err == nil {
-		if rsaSigner, err2 := ssh.NewSignerFromKey(rsaPriv); err2 == nil {
-			cfg.AddHostKey(rsaSigner)
-			decoyHostKeyRSAPub = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(rsaSigner.PublicKey())))
+	// the families a real Ubuntu sshd offers (ssh-ed25519 + rsa-sha2-*). The
+	// REAL host key replaces the generated one — never both (RUN-011).
+	if rsaSigner != nil {
+		cfg.AddHostKey(rsaSigner)
+		decoyHostKeyRSAPub = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(rsaSigner.PublicKey())))
+	} else if rsaPriv, err := rsa.GenerateKey(rand.Reader, 3072); err == nil {
+		if gen, err2 := ssh.NewSignerFromKey(rsaPriv); err2 == nil {
+			cfg.AddHostKey(gen)
+			decoyHostKeyRSAPub = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(gen.PublicKey())))
 		}
 	}
 
@@ -195,7 +234,6 @@ func NewServer(listenAddr, hostname string, logger *log.Logger) (*Server, error)
 		return nil, fmt.Errorf("dup listener fd: %w", dupErr)
 	}
 
-	sshVersion := DefaultSSHVersion
 	return &Server{
 		ListenAddr: listenAddr,
 		Hostname:   hostname,
@@ -226,22 +264,17 @@ func (s *Server) SetSSHVersion(v string) {
 	s.sshCfg.ServerVersion = v
 }
 
-// LoadHostKeyFile installs a real host key (OpenSSH or PEM private key) as
-// the key the wire presents, and publishes its public line so the VFS plants
-// /etc/ssh/ssh_host_*_key.pub with the exact key clients actually see. With
-// the host's real keys bound in, pre-trap and post-trap connections observe
-// the same host identity.
-func (s *Server) LoadHostKeyFile(path, pubPath string) error {
-	if path == "" {
-		return nil
-	}
+// loadHostKeySigner parses a real host key (OpenSSH or PEM private key) and
+// resolves the public line to plant in the world — preferring the host's own
+// .pub file so /etc/ssh in the Microverse matches byte-for-byte.
+func loadHostKeySigner(path, pubPath string) (ssh.Signer, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return fmt.Errorf("read host key %s: %w", path, err)
+		return nil, fmt.Errorf("read host key %s: %w", path, err)
 	}
 	signer, err := ssh.ParsePrivateKey(data)
 	if err != nil {
-		return fmt.Errorf("parse host key %s: %w", path, err)
+		return nil, fmt.Errorf("parse host key %s: %w", path, err)
 	}
 	pubLine := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey())))
 	switch signer.PublicKey().Type() {
@@ -252,8 +285,7 @@ func (s *Server) LoadHostKeyFile(path, pubPath string) error {
 	}
 	if pubPath != "" {
 		if pub, err := os.ReadFile(pubPath); err == nil {
-			line := strings.TrimSpace(string(pub))
-			if line != "" {
+			if line := strings.TrimSpace(string(pub)); line != "" {
 				switch signer.PublicKey().Type() {
 				case "ssh-ed25519":
 					decoyHostKeyPub = line
@@ -263,9 +295,7 @@ func (s *Server) LoadHostKeyFile(path, pubPath string) error {
 			}
 		}
 	}
-	s.sshCfg.AddHostKey(signer)
-	s.Logger.Printf("[microverse] loaded real host key %s (type %s) — wire and /etc/ssh agree", path, signer.PublicKey().Type())
-	return nil
+	return signer, nil
 }
 
 // ListenerFD returns a file descriptor suitable for insertion into BPF_MAP_TYPE_SOCKMAP.
