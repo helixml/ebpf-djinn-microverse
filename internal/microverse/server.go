@@ -212,6 +212,10 @@ func NewServer(listenAddr, hostname string, logger *log.Logger) (*Server, error)
 // so the Microverse matches the real sshd running beside it on the host.
 func (s *Server) SetSSHVersion(v string) {
 	v = strings.TrimSpace(v)
+	// sshd -V output carries an OpenSSL suffix real banners never include.
+	if i := strings.Index(v, ", OpenSSL"); i != -1 {
+		v = strings.TrimSpace(v[:i])
+	}
 	if v == "" {
 		return
 	}
