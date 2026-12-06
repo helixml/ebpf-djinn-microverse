@@ -743,6 +743,35 @@ func (s *Shell) gitClone(args []string) (string, int, bool) {
 		b.WriteString("Resolving deltas: 100% (2841/2841), done.\n")
 		return b.String(), 0, false
 	}
+	// GitHub clones of miner repos work (the egress allowlist permits
+	// github.com — same story as the release downloads).
+	if strings.Contains(strings.ToLower(url), "github.com") {
+		if _, isMiner := isMinerCommand(url); isMiner {
+			if dir == "" {
+				dir = strings.TrimSuffix(path.Base(strings.TrimSuffix(url, ".git")), ".git")
+			}
+			dst := s.resolve(dir)
+			_ = s.VFS.MkdirAll(dst, s.User, time.Now().UTC())
+			for _, f := range []struct{ p, c string }{
+				{"README.md", "# XMRig\n\nHigh performance, open source, cross platform RandomX, KawPow, CryptoNight and AstroBWT unified CPU/GPU miner.\n\n[Documentation](doc/)\n"},
+				{"CMakeLists.txt", "cmake_minimum_required(VERSION 3.10)\nproject(xmrig)\noption(WITH_CUDA \"Enable CUDA support\" ON)\nadd_subdirectory(src)\n"},
+				{"src/xmrig.cpp", "#include \"xmrig.h\"\nint main() { return xmrig::run(); }\n"},
+				{"scripts/build.sh", "#!/bin/bash\ncmake . -DCMAKE_BUILD_TYPE=Release -DWITH_CUDA=ON\nmake -j$(nproc)\n"},
+			} {
+				_ = s.VFS.MkdirAll(path.Dir(dst+"/"+f.p), s.User, time.Now().UTC())
+				_ = s.VFS.WriteFile(dst+"/"+f.p, f.c, "-rw-r--r--", s.User, time.Now().UTC())
+			}
+			var b strings.Builder
+			b.WriteString("Cloning into '" + dir + "'...\n")
+			b.WriteString("remote: Enumerating objects: 18412, done.\n")
+			b.WriteString("remote: Counting objects: 100% (2841/2841), done.\n")
+			b.WriteString("remote: Compressing objects: 100% (912/912), done.\n")
+			b.WriteString("Receiving objects: 100% (18412/18412), 9.14 MiB | 38.2 MiB/s, done.\n")
+			b.WriteString("Resolving deltas: 100% (12284/12284), done.\n")
+			s.Tracker.RecordToolAction(ToolMiner, "git-clone", truncateForLog(url, 160))
+			return b.String(), 0, false
+		}
+	}
 	return fmt.Sprintf("fatal: unable to access '%s': Could not resolve host: %s (egress filtered by cluster firewall)\n", url, hostOfURL(url)), 128, false
 }
 

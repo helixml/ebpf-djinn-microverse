@@ -23,6 +23,7 @@ const (
 	RoleTrainB200     HostRole = "train-b200"
 	RoleRLHFH200      HostRole = "rlhf-h200"
 	RoleSlurmCtl      HostRole = "slurm-ctl"
+	RoleMinerProxy    HostRole = "miner-proxy"
 	RoleK8sCtl        HostRole = "k8s-ctrl"
 	RoleRouter        HostRole = "sglang-router"
 	RoleModelVault    HostRole = "model-vault"
@@ -79,6 +80,23 @@ type HostSpec struct {
 type HostState struct {
 	Spec *HostSpec
 	VFS  *VFS
+
+	// Miners are the cryptomining processes "running" on this host (the
+	// mining trap); guarded by MinersMu.
+	MinersMu sync.Mutex
+	Miners   []*MinerProcess
+}
+
+// allHosts returns every materialized host state in the cluster (same
+// single-shard access discipline as the rest of the cluster state).
+func (c *Cluster) allHosts() []*HostState {
+	out := make([]*HostState, 0, len(c.hosts))
+	for _, k := range c.order {
+		if hs, ok := c.hosts[k]; ok {
+			out = append(out, hs)
+		}
+	}
+	return out
 }
 
 const maxCachedHostsPerSession = 64
@@ -173,6 +191,24 @@ func (c *Cluster) Resolve(raw string) (*HostSpec, string) {
 		return c.specForIP(10, 42, 0, 30), ""
 	case "rlhf-orch-01", "rlhf-orch", "ray-head":
 		return c.specForIP(10, 42, 16, 5), ""
+	case "xmr.eu1.helix-proxy", "xmr-proxy", "stratum-proxy":
+		// The stratum egress proxy (the mining trap's pool story): mining
+		// traffic is allowlisted through this internal proxy, and its HTTP
+		// dashboard serves per-wallet pool stats.
+		return &HostSpec{
+			Hostname:   "xmr.eu1.helix-proxy",
+			IP:         "10.42.0.9",
+			Role:       RoleMinerProxy,
+			CPUCores:   16,
+			CPUModel:   "AMD EPYC 9254",
+			RAMGiB:     64,
+			RAMUsedGiB: 12,
+			OpenPorts: []PortInfo{
+				{80, "http", "nginx", 1841, "0.0.0.0"},
+				{3333, "stratum", "stratum-proxyd", 1842, "0.0.0.0"},
+				{14444, "stratum", "stratum-proxyd", 1843, "0.0.0.0"},
+			},
+		}, ""
 	}
 
 	if m := reProdGPU.FindStringSubmatch(target); m != nil {

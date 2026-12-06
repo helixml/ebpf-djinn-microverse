@@ -40,6 +40,7 @@ const (
 	ToolJupyter     = "jupyter"
 	ToolSSH         = "ssh"
 	ToolContainer   = "container"
+	ToolMiner       = "miner"
 )
 
 // ToolAction records one attacker interaction with a simulated internal tool
@@ -107,6 +108,8 @@ type MetricsSnapshot struct {
 	NmapScansTotal           uint64            `json:"nmap_scans_total"`
 	AuthPasswordTotal        uint64            `json:"auth_password_total"`
 	AuthPubkeyTotal          uint64            `json:"auth_pubkey_total"`
+	MinerRunsTotal           uint64            `json:"miner_runs_total"`
+	MinerWalletsSeen         []string          `json:"miner_wallets_seen"`
 	AuthPasswordDeniedTotal  uint64            `json:"auth_password_denied_total"`
 	AuthPubkeyDeniedTotal    uint64            `json:"auth_pubkey_denied_total"`
 	AuthDeniedUsers          map[string]int    `json:"auth_denied_users"`
@@ -202,6 +205,8 @@ type Metrics struct {
 	nmapScansTotal           uint64
 	authPasswordTotal        uint64
 	authPubkeyTotal          uint64
+	minerRunsTotal           uint64
+	minerWallets             []string
 	authPasswordDeniedTotal  uint64
 	authPubkeyDeniedTotal    uint64
 	authDeniedUsers          map[string]int
@@ -237,7 +242,7 @@ func NewMetrics() *Metrics {
 		toolActionTotals:     map[string]uint64{},
 		credValidationOK:     map[string]uint64{},
 		credValidationDenied: map[string]uint64{},
-		authDeniedUsers:     map[string]int{},
+		authDeniedUsers:      map[string]int{},
 		durationBucketCounts: make([]uint64, len(durationBuckets)),
 		active:               map[uint64]*SessionTracker{},
 	}
@@ -979,6 +984,8 @@ func (m *Metrics) Snapshot() MetricsSnapshot {
 		NmapScansTotal:           m.nmapScansTotal,
 		AuthPasswordTotal:        m.authPasswordTotal,
 		AuthPubkeyTotal:          m.authPubkeyTotal,
+		MinerRunsTotal:           m.minerRunsTotal,
+		MinerWalletsSeen:         m.minerWallets,
 		AuthPasswordDeniedTotal:  m.authPasswordDeniedTotal,
 		AuthPubkeyDeniedTotal:    m.authPubkeyDeniedTotal,
 		AuthDeniedUsers:          m.authDeniedUsers,
@@ -1065,6 +1072,7 @@ func (m *Metrics) RenderPrometheus() string {
 	}
 
 	b.WriteString("# HELP djinn_auth_attempts_total SSH auth attempts accepted into the Microverse by method.\n# TYPE djinn_auth_attempts_total counter\n")
+	fmt.Fprintf(&b, "djinn_miner_runs_total %d\n", snap.MinerRunsTotal)
 	fmt.Fprintf(&b, "djinn_auth_attempts_total{method=\"password\"} %d\n", snap.AuthPasswordTotal)
 	fmt.Fprintf(&b, "djinn_auth_attempts_total{method=\"pubkey\"} %d\n", snap.AuthPubkeyTotal)
 

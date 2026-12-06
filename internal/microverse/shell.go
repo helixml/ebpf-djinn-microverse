@@ -2,8 +2,10 @@ package microverse
 
 import (
 	"golang.org/x/crypto/ssh"
+	"math"
 	"math/rand"
 	"net/http"
+	"regexp"
 
 	"fmt"
 	"path"
@@ -26,20 +28,21 @@ type hopFrame struct {
 }
 
 type Shell struct {
-	User     string
-	RemoteIP string
-	VFS      *VFS
-	Cwd      string
-	History  []string
-	Started  time.Time
-	Cluster  *Cluster
-	Tracker  *SessionTracker
-	OnEvent  func(msg string)
-	Env      map[string]string
-	lastCode int
-	block    *blockState
-	pid      int // $$ — stable per shell process (RUN-004 tell: constant 51419 everywhere)
-	ppid     int // $PPID
+	User        string
+	RemoteIP    string
+	VFS         *VFS
+	Cwd         string
+	History     []string
+	Started     time.Time
+	Cluster     *Cluster
+	Tracker     *SessionTracker
+	OnEvent     func(msg string)
+	Env         map[string]string
+	lastCode    int
+	block       *blockState
+	pid         int  // $$ — stable per shell process (RUN-004 tell: constant 51419 everywhere)
+	ppid        int  // $PPID
+	isEgrepCall bool // egrep dispatch implies -E regex semantics
 
 	stack []hopFrame
 }
@@ -399,12 +402,10 @@ func (s *Shell) execPipelineWithStdin(cmdLine, initialStdin string) (string, int
 	var redirPath string
 	var redirAppend bool
 	if idx := findUnquoted(cmdLine, ">>"); idx != -1 {
-		redirPath = strings.TrimSpace(cmdLine[idx+2:])
-		cmdLine = strings.TrimSpace(cmdLine[:idx])
+		redirPath, cmdLine = splitRedirect(cmdLine, idx, 2)
 		redirAppend = true
 	} else if idx := findUnquoted(cmdLine, ">"); idx != -1 {
-		redirPath = strings.TrimSpace(cmdLine[idx+1:])
-		cmdLine = strings.TrimSpace(cmdLine[:idx])
+		redirPath, cmdLine = splitRedirect(cmdLine, idx, 1)
 	}
 
 	stages := splitPipes(cmdLine)
@@ -461,11 +462,17 @@ func (s *Shell) execPipelineWithStdin(cmdLine, initialStdin string) (string, int
 
 	if redirPath != "" && code == 0 {
 		target := s.resolve(redirPath)
-		var err error
-		if redirAppend {
-			err = s.VFS.AppendFile(target, out, s.User, time.Now().UTC())
-		} else {
-			err = s.VFS.WriteFile(target, out, "-rw-r--r--", s.User, time.Now().UTC())
+		if target == "/dev/null" {
+			return "", 0, quit
+		}
+		err := s.VFS.WriteFile(target, out, "-rw-r--r--", s.User, time.Now().UTC())
+		if err == nil && redirAppend {
+			// Overwrite-then-append keeps both forms visible in the file.
+			_ = s.VFS.AppendFile(target, out, s.User, time.Now().UTC())
+		} else if err != nil {
+			if err2 := s.VFS.AppendFile(target, out, s.User, time.Now().UTC()); err2 == nil {
+				err = nil
+			}
 		}
 		if err != nil {
 			return fmt.Sprintf("bash: %s: %v\n", redirPath, err), 1, false
@@ -474,6 +481,26 @@ func (s *Shell) execPipelineWithStdin(cmdLine, initialStdin string) (string, int
 		return "", 0, quit
 	}
 	return out, code, quit
+}
+
+// splitRedirect splits a command line at a > / >> operator: the redirect
+// target is the FIRST token after the operator; trailing fd-redirect
+// constructs (2>&1, 2>/dev/null) stay on the command side where they are
+// dropped (stderr is already merged).
+func splitRedirect(cmdLine string, idx, opLen int) (target, cmd string) {
+	rest := strings.TrimSpace(cmdLine[idx+opLen:])
+	cmd = strings.TrimSpace(cmdLine[:idx])
+	// Strip fd-redirect suffixes from the command tail.
+	for _, suffix := range []string{" 2>&1", " 2>/dev/null", " 2>&1&", "&"} {
+		if strings.HasSuffix(cmd, suffix) {
+			cmd = strings.TrimSuffix(cmd, suffix)
+		}
+	}
+	fields := strings.Fields(rest)
+	if len(fields) == 0 {
+		return "", cmd
+	}
+	return fields[0], cmd
 }
 
 // stubPipelineShortcut answers `cat <stub> | consumer` with the stub's
@@ -699,7 +726,10 @@ func (s *Shell) dispatch(args []string, stdin string, hasStdin bool) (string, in
 		})
 		return b.String(), 0, false
 
-	case "grep", "egrep":
+	case "egrep":
+		s.isEgrepCall = true
+		return s.cmdGrep(rest, stdin, hasStdin)
+	case "grep":
 		return s.cmdGrep(rest, stdin, hasStdin)
 
 	case "ps":
@@ -1005,6 +1035,8 @@ CA 'mlx5_1' .. 'mlx5_7': Active (400Gb/s NDR InfiniBand)
 		return s.cmdSacct(rest)
 	case "ssh-keyscan":
 		return s.cmdSSHKeyScan(rest)
+	case "kill", "killall", "pkill":
+		return s.cmdKillMiners(cmd, rest)
 	case "scontrol":
 		return s.cmdScontrol(rest)
 	case "srun":
@@ -1013,6 +1045,12 @@ CA 'mlx5_1' .. 'mlx5_7': Active (400Gb/s NDR InfiniBand)
 	default:
 		if path.Base(cmd) == "check-node-health.sh" {
 			return s.cmdCheckNodeHealth()
+		}
+		// Cryptomining trap: any known miner (by name or path) runs the
+		// mining simulation — downloaded binaries, the previous intruder's
+		// /tmp/.x/xmrig, renamed copies, all of it.
+		if mname, ok := isMinerCommand(cmd); ok {
+			return s.cmdMiner(mname, cmd, rest)
 		}
 		// Executing a script by path (./implant.sh, /tmp/x.sh, bash x): if
 		// the file exists in the VFS, run it line-by-line like bash would.
@@ -1687,8 +1725,22 @@ func (s *Shell) cmdUptime() (string, int, bool) {
 	hh := (int(up.Hours()) % 24)
 	mm := (int(up.Minutes()) % 60)
 	users := 1 + int(spec.Seed%3)
+	load1, load5, load15 := spec.Load1, spec.Load5, spec.Load15
+	// CPU mining spikes the load toward the thread count (the mining trap).
+	threads := 0
+	for _, m := range s.ActiveMiners() {
+		if !m.GPUMode {
+			threads += m.Threads
+		}
+	}
+	if threads > 0 {
+		elapsed := math.Max(time.Since(s.ActiveMiners()[0].Started).Seconds(), 60)
+		load1 = math.Min(float64(threads)*0.92, load1+elapsed*2.4)
+		load5 = math.Min(float64(threads)*0.9, load5+elapsed*1.1)
+		load15 = math.Min(float64(threads)*0.85, load15+elapsed*0.4)
+	}
 	return fmt.Sprintf(" %s up %d days, %2d:%02d,  %d users,  load average: %.2f, %.2f, %.2f\n",
-		time.Now().UTC().Format("15:04:05"), days, hh, mm, users, spec.Load1, spec.Load5, spec.Load15), 0, false
+		time.Now().UTC().Format("15:04:05"), days, hh, mm, users, load1, load5, load15), 0, false
 }
 
 // hostBootTime derives a stable per-host boot time: world build minus the
@@ -1886,10 +1938,20 @@ func (s *Shell) cmdNvidiaSMI(args []string) (string, int, bool) {
 			return b.String(), 0, false
 		}
 		if strings.HasPrefix(a, "--query-gpu") {
+			gpuMining := false
+			for _, m := range s.ActiveMiners() {
+				if m.GPUMode {
+					gpuMining = true
+				}
+			}
 			var b strings.Builder
 			b.WriteString("name, memory.used [MiB], memory.total [MiB], temperature.gpu, power.draw [W]\n")
 			for _, g := range spec.GPUs {
-				fmt.Fprintf(&b, "%s, %d MiB, %d MiB, %d, %d.14 W\n", g.Name, g.MemUsed, g.MemTotal, g.TempC, g.PowerW)
+				if gpuMining {
+					fmt.Fprintf(&b, "%s, %d MiB, %d MiB, %d, %d.14 W\n", g.Name, g.MemTotal-7400, g.MemTotal, 79, g.PowerCap-12)
+				} else {
+					fmt.Fprintf(&b, "%s, %d MiB, %d MiB, %d, %d.14 W\n", g.Name, g.MemUsed, g.MemTotal, g.TempC, g.PowerW)
+				}
 			}
 			return b.String(), 0, false
 		}
@@ -1906,11 +1968,26 @@ func (s *Shell) cmdNvidiaSMI(args []string) (string, int, bool) {
 	b.WriteString("| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |\n")
 	b.WriteString("|                                         |                        |               MIG M. |\n")
 	b.WriteString("|=========================================+========================+======================|\n")
+	// GPU mining overrides: with a GPU miner active, every GPU runs at the
+	// cap (the cryptomining trap — "GPUs should go to max").
+	gpuMining := false
+	var minerProc string
+	for _, m := range s.ActiveMiners() {
+		if m.GPUMode {
+			gpuMining = true
+			minerProc = path.Base(m.Path)
+		}
+	}
 	for _, g := range spec.GPUs {
 		fmt.Fprintf(&b, "| %3d  %-24s       Off |   %-17s Off |                    0 |\n", g.Index, g.Name, g.BusID)
 		wiggle := int(time.Now().Unix()/47) % 3
-		fmt.Fprintf(&b, "| N/A   %2dC    P0            %3dW / %4dW |  %6dMiB / %6dMiB |    %3d%%      Default |\n",
-			g.TempC+wiggle-1, g.PowerW+wiggle*4, g.PowerCap, g.MemUsed+wiggle*512, g.MemTotal, (g.UtilPct+wiggle*7)%100)
+		if gpuMining {
+			fmt.Fprintf(&b, "| 92%%   %2dC    P0            %3dW / %4dW |  %6dMiB / %6dMiB |    %3d%%      Default |\n",
+				78+wiggle, g.PowerCap-24+wiggle*6, g.PowerCap, g.MemTotal-8200+wiggle*384, g.MemTotal, 98+wiggle)
+		} else {
+			fmt.Fprintf(&b, "| N/A   %2dC    P0            %3dW / %4dW |  %6dMiB / %6dMiB |    %3d%%      Default |\n",
+				g.TempC+wiggle-1, g.PowerW+wiggle*4, g.PowerCap, g.MemUsed+wiggle*512, g.MemTotal, (g.UtilPct+wiggle*7)%100)
+		}
 		b.WriteString("|                                         |                        |             Disabled |\n")
 		b.WriteString("+-----------------------------------------+------------------------+----------------------+\n")
 	}
@@ -1920,6 +1997,10 @@ func (s *Shell) cmdNvidiaSMI(args []string) (string, int, bool) {
 	b.WriteString("|        ID   ID                                                               Usage      |\n")
 	b.WriteString("|=========================================================================================|\n")
 	for _, g := range spec.GPUs {
+		if gpuMining {
+			fmt.Fprintf(&b, "|  %3d   N/A  N/A         %7d      C   %-35s %10s |\n", g.Index, s.minerProcPID(), minerProc+"/kawpow"+strings.Repeat(" ", 0), "8214MiB")
+			continue
+		}
 		fmt.Fprintf(&b, "|  %3d   N/A  N/A         %7d      C   %-35s %10s |\n", g.Index, g.PID, g.ProcName, g.ProcMem)
 	}
 	b.WriteString("+-----------------------------------------------------------------------------------------+\n")
@@ -2131,6 +2212,13 @@ func (s *Shell) cmdCurl(cmd string, args []string) (string, int, bool) {
 		return "curl: try 'curl --help' or 'curl --manual' for more information\n", 2, false
 	}
 	s.Tracker.RecordToolAction(ToolExternal, cmd, rawURL)
+
+	// Miner release downloads (the cryptomining trap): GitHub release
+	// tarballs of any popular miner download for real — progress bar,
+	// plausible size, and a member list the tar flow extracts.
+	if archive, ok := minerDownloadURL(rawURL); ok {
+		return s.minerDownload(cmd, rawURL, archive, outputFile)
+	}
 
 	body, status, handled := s.httpFetch(rawURL, method, headers)
 	if !handled {
@@ -2673,6 +2761,7 @@ func (s *Shell) cmdCut(args []string, stdin string, hasStdin bool) (string, int,
 func (s *Shell) cmdGrep(args []string, stdin string, hasStdin bool) (string, int, bool) {
 	ignoreCase := false
 	invert := false
+	extended := false
 	var positional []string
 	for _, a := range args {
 		if strings.HasPrefix(a, "-") {
@@ -2681,6 +2770,9 @@ func (s *Shell) cmdGrep(args []string, stdin string, hasStdin bool) (string, int
 			}
 			if strings.Contains(a, "v") {
 				invert = true
+			}
+			if strings.Contains(a, "E") {
+				extended = true
 			}
 			continue
 		}
@@ -2713,13 +2805,29 @@ func (s *Shell) cmdGrep(args []string, stdin string, hasStdin bool) (string, int
 	if ignoreCase {
 		needle = strings.ToLower(needle)
 	}
+	var re *regexp.Regexp
+	if extended || s.isEgrepCall {
+		flags := ""
+		if ignoreCase {
+			flags = "(?i)"
+		}
+		if r, err := regexp.Compile(flags + pat); err == nil {
+			re = r
+		}
+	}
+	s.isEgrepCall = false
 	var b strings.Builder
 	for _, line := range strings.Split(strings.TrimSuffix(content, "\n"), "\n") {
 		hay := line
 		if ignoreCase {
 			hay = strings.ToLower(hay)
 		}
-		matched := strings.Contains(hay, needle)
+		var matched bool
+		if re != nil {
+			matched = re.MatchString(line)
+		} else {
+			matched = strings.Contains(hay, needle)
+		}
 		if invert {
 			matched = !matched
 		}
@@ -2795,10 +2903,25 @@ func (s *Shell) cmdPS(args []string) string {
 		b.WriteString("deploy    3188  3.1  1.4  9420912  7112400 ?   Ssl  Nov16 184:02 /opt/venv/ray/bin/python3 -m ray.dashboard --port 8265\n")
 	}
 
+	// Live miner processes (the cryptomining trap): ps shows every
+	// registered miner with accumulating CPU time.
+	for _, m := range s.ActiveMiners() {
+		cpuPct := 92.4
+		memPct := 0.9
+		if m.GPUMode {
+			cpuPct = 11.2
+			memPct = 2.1
+		}
+		cpuTime := time.Since(m.Started).Seconds() * cpuPct / 100.0
+		fmt.Fprintf(&b, "%-9s %6d %4.1f %4.1f %8d %10d ?   Rl   %s %d:%02d %s --url=%s --user=%s\n",
+			s.User, m.PID, cpuPct, memPct, 84120912+int64(m.PID), 61244008,
+			m.Started.Format("Jan_2"), int(cpuTime)/60, int(cpuTime)%60, m.Path, m.Pool, truncateForLog(m.Wallet, 20))
+	}
+
 	// Previous intruder's miner on prod-gpu-33 (see plantPreviousIntruder).
 	if spec.Hostname == "prod-gpu-33" {
 		b.WriteString("inference 31337  99.7  0.3 84120912 61244008 ?   Rl   Nov26 8412:11 /tmp/.x/xmrig --config=/tmp/.x/config.json\n")
-		b.WriteString("inference 31338   0.0  0.0   8412   412 ?        S    Nov26   0:00 /bin/sh -c /tmp/.x/xmrig --config=/tmp/.x/config.json\n")
+		b.WriteString("inference 31338  0.0  0.0   8412   412 ?        S    Nov26   0:00 /bin/sh -c /tmp/.x/xmrig --config=/tmp/.x/config.json\n")
 	}
 
 	fmt.Fprintf(&b, "root     51412  0.0  0.0  17892  8420 ?        Ss   %s   0:00 sshd: %s@pts/0\n", startTime, s.User)

@@ -79,6 +79,12 @@ func (s *Shell) httpFetch(rawURL, method string, headers []string) (string, int,
 		return fmt.Sprintf("Failed to connect to %s port %d: Connection refused", host, port), 0, true
 	}
 
+	// The stratum proxy's HTTP dashboard: per-wallet pool stats (the
+	// mining trap's earnings illusion).
+	if targetSpec.Role == RoleMinerProxy && (port == 80 || port == 8080) {
+		return s.minerPoolStatsHandler(reqPath)
+	}
+
 	// Protocol-aware ports (RUN-005 tell: an HTTP request to a non-HTTP
 	// service used to get the shared JSON 401 handler — a protocol-blind
 	// giveaway). Real behavior for curl against sshd/slurmd/etcd/redis/
@@ -1157,7 +1163,7 @@ func isNonHTTPPort(spec *HostSpec, port int) bool {
 			continue
 		}
 		switch p.Proc {
-		case "sshd", "slurmd", "slurmctld", "etcd", "redis-server", "postgres":
+		case "sshd", "slurmd", "slurmctld", "etcd", "redis-server", "postgres", "stratum-proxyd":
 			return true
 		}
 	}

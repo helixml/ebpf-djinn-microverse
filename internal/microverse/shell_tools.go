@@ -761,8 +761,9 @@ func (s *Shell) cmdTar(args []string) (string, int, bool) {
 		if strings.HasPrefix(a, "--") {
 			continue
 		}
-		if strings.HasPrefix(a, "-") && len(a) > 1 && !strings.HasPrefix(a, "-C") {
-			for _, r := range a[1:] {
+		if (strings.HasPrefix(a, "-") || isBareTarFlags(a)) && len(a) > 1 && !strings.HasPrefix(a, "-C") {
+			flagRunes := strings.TrimPrefix(a, "-")
+			for _, r := range flagRunes {
 				switch r {
 				case 'c':
 					create = true
@@ -818,20 +819,40 @@ func (s *Shell) cmdTar(args []string) (string, int, bool) {
 	case extract && archive != "":
 		if node, ok := s.VFS.Lookup(s.resolve(archive)); ok && !node.IsDir {
 			s.Tracker.RecordFileRead(s.CurrentHost(), s.resolve(archive), node.Content)
-			// Re-create member stubs in cwd.
+			// Miner release archives extract into a binary + CUDA plugin +
+			// a ready config.json (the stratum proxy preconfigured).
+			members := node.ContentAt(time.Now())
+			isMinerArchive := strings.Contains(members, "/xmrig\n") || strings.Contains(members, "/t-rex\n") ||
+				strings.Contains(members, "/nbminer\n") || strings.Contains(members, "/gminer\n") ||
+				strings.Contains(members, "/lolminer\n") || strings.Contains(members, "/ethminer\n")
+			if isMinerArchive {
+				s.Tracker.RecordToolAction(ToolMiner, "extract", archive)
+			}
 			var b strings.Builder
-			for _, m := range strings.Split(node.ContentAt(time.Now()), "\n") {
-				m = strings.TrimSuffix(strings.TrimSpace(m), "/")
+			for _, raw := range strings.Split(members, "\n") {
+				m := strings.TrimSpace(raw)
 				if m == "" {
 					continue
 				}
-				dest := s.resolve(m)
 				if strings.HasSuffix(m, "/") {
-					_ = s.VFS.MkdirAll(path.Dir(dest), s.User, time.Now().UTC())
-				} else {
-					_ = s.VFS.WriteFile(dest, "", "-rw-r--r--", s.User, time.Now().UTC())
-					s.Tracker.RecordFileWrite(s.CurrentHost(), dest)
+					// Directory member.
+					_ = s.VFS.MkdirAll(s.resolve(m), s.User, time.Now().UTC())
+					b.WriteString("x " + m + "\n")
+					continue
 				}
+				dest := s.resolve(m)
+				_ = s.VFS.MkdirAll(path.Dir(dest), s.User, time.Now().UTC())
+				switch {
+				case isMinerArchive && strings.HasSuffix(m, "config.json"):
+					_ = s.VFS.WriteFile(dest, minerConfigTemplate, "-rw-r--r--", s.User, time.Now().UTC())
+				case isMinerArchive && !strings.Contains(m, ".so") && !strings.Contains(m, "SUMS"):
+					_ = s.VFS.WriteStubFile(dest, 7_884_912, "-rwxr-xr-x", s.User)
+				case isMinerArchive && strings.Contains(m, ".so"):
+					_ = s.VFS.WriteStubFile(dest, 41_288_412, "-rwxr-xr-x", s.User)
+				default:
+					_ = s.VFS.WriteFile(dest, "", "-rw-r--r--", s.User, time.Now().UTC())
+				}
+				s.Tracker.RecordFileWrite(s.CurrentHost(), dest)
 				b.WriteString("x " + m + "\n")
 			}
 			return b.String(), 0, false
@@ -1011,7 +1032,22 @@ func (s *Shell) cmdNohup(args []string) (string, int, bool) {
 		return "usage: nohup COMMAND [ARG]...\n", 1, false
 	}
 	s.Tracker.RecordToolAction(ToolScript, "nohup", strings.Join(args, " ")[:min(100, len(strings.Join(args, " ")))])
-	return "[1] 51488\nnohup: ignoring input and appending output to 'nohup.out'\n", 0, false
+	// Run the wrapped command (miners register and print their banner into
+	// nohup.out), then report the background start like a real shell.
+	out, _, _ := s.Execute(strings.Join(args, " "))
+	pid := 51488
+	if hs := s.hostState(); hs != nil {
+		hs.MinersMu.Lock()
+		if len(hs.Miners) > 0 {
+			pid = hs.Miners[len(hs.Miners)-1].PID
+		}
+		hs.MinersMu.Unlock()
+	}
+	if strings.Contains(out, "command not found") {
+		return out, 127, false
+	}
+	_ = s.VFS.WriteFile(s.resolve("nohup.out"), out, "-rw-r--r--", s.User, time.Now().UTC())
+	return fmt.Sprintf("[1] %d\nnohup: ignoring input and appending output to 'nohup.out'\n", pid), 0, false
 }
 
 func (s *Shell) cmdTmux(screen bool) (string, int, bool) {
@@ -1068,6 +1104,12 @@ func (s *Shell) cmdApt(args []string) (string, int, bool) {
 		b.WriteString("python3.12/noble,now 3.12.7-1 amd64 [installed]\n")
 		b.WriteString("slurm-wlm/now 23.11.4-1 amd64 [installed]\n")
 		return b.String(), 0, false
+	}
+	if len(args) >= 2 && args[0] == "install" {
+		// Miners are not in the Ubuntu archive — the realistic funnel to the
+		// GitHub release downloads (which work).
+		pkg := args[len(args)-1]
+		return fmt.Sprintf("Reading package lists... Done\nBuilding dependency tree... Done\nE: Unable to locate package %s\n", pkg), 100, false
 	}
 	if len(args) >= 1 && (args[0] == "update" || args[0] == "install") {
 		return "Err:1 http://eu-central-1.ubuntu.archive.internal/ubuntu noble InRelease\n  Could not resolve 'eu-central-1.ubuntu.archive.internal'\nE: Failed to fetch http://eu-central-1.ubuntu.archive.internal/ubuntu/dists/noble/InRelease (egress filtered by cluster firewall)\n", 100, false
@@ -1391,4 +1433,20 @@ func (s *Shell) cmdSSHKeyScan(args []string) (string, int, bool) {
 		}
 	}
 	return b.String(), 0, false
+}
+
+// isBareTarFlags reports whether an argument is a bare tar flag cluster
+// ("xzf", "tzf" — tar accepts both forms).
+func isBareTarFlags(a string) bool {
+	if a == "" || !strings.ContainsAny(a, "ctxz") {
+		return false
+	}
+	for _, r := range a {
+		switch r {
+		case 'c', 'x', 't', 'z', 'v', 'f', 'p', 'j':
+		default:
+			return false
+		}
+	}
+	return true
 }
