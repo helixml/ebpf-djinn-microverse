@@ -1190,6 +1190,7 @@
         var(--bg);
       cursor: grab;
       user-select: none;
+      touch-action: none;
       transition: opacity .15s;
     }
     .d2-stage.dragging { cursor: grabbing; }
@@ -1236,12 +1237,13 @@
       border-radius: 10px;
       padding: 9px 12px;
       backdrop-filter: blur(8px);
+      z-index: 4;
     }
     .d2-explainer-counts {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 8px;
+      gap: 6px 8px;
       font-family: var(--mono);
       font-size: 11.5px;
       font-weight: 600;
@@ -1267,15 +1269,28 @@
       color: var(--text-2);
     }
 
+    /* Bottom HUD row: flex layout guarantees legend and zoom controls never collide */
+    .d2-bottom-hud {
+      position: absolute;
+      left: 12px;
+      right: 12px;
+      bottom: max(12px, env(safe-area-inset-bottom));
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 10px;
+      pointer-events: none;
+      z-index: 4;
+    }
+
     /* Bottom-left clean two-group legend */
     .d2-legend {
-      position: absolute;
-      left: 14px;
-      bottom: 12px;
+      flex: 0 1 auto;
+      min-width: 0;
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 12px;
+      gap: 8px 12px;
       padding: 7px 12px;
       border-radius: 9px;
       background: rgba(17, 17, 20, 0.88);
@@ -1285,13 +1300,12 @@
       color: var(--text-2);
       backdrop-filter: blur(8px);
       pointer-events: none;
-      max-width: calc(100% - 175px);
     }
     .d2-leg-group {
       display: inline-flex;
       align-items: center;
       flex-wrap: wrap;
-      gap: 9px;
+      gap: 6px 9px;
     }
     .d2-leg-group + .d2-leg-group {
       padding-left: 12px;
@@ -1320,9 +1334,8 @@
 
     /* Bottom-right floating canvas zoom bar */
     .d2-zoom-bar {
-      position: absolute;
-      right: 14px;
-      bottom: 12px;
+      flex-shrink: 0;
+      pointer-events: auto;
       display: inline-flex;
       align-items: center;
       gap: 2px;
@@ -1742,12 +1755,46 @@
         border: none;
       }
       .d2-topbar {
-        padding: max(12px, env(safe-area-inset-top)) 12px 10px;
+        padding: max(10px, env(safe-area-inset-top)) 12px 8px;
+        gap: 8px;
       }
       .d2-close-text { display: none; }
       .d2-close-btn { padding: 0; width: 44px; height: 44px; }
-      .d2-select { max-width: 175px; }
-      .d2-legend { max-width: calc(100% - 130px); }
+      .d2-stepper { flex: 1 1 180px; min-width: 0; }
+      .d2-select { flex: 1; min-width: 0; max-width: none; }
+      .d2-fog-label { font-size: 11.5px; padding: 4px 8px; min-height: 30px; }
+      .d2-explainer {
+        top: 8px;
+        left: 10px;
+        right: 10px;
+        max-width: none;
+        padding: 6px 10px;
+      }
+      .d2-explainer-counts { font-size: 10.5px; gap: 5px 7px; }
+      .d2-explainer-desc { display: none; }
+      .d2-bottom-hud {
+        left: 10px;
+        right: 10px;
+        bottom: max(10px, env(safe-area-inset-bottom));
+        gap: 8px;
+      }
+      .d2-legend {
+        padding: 5px 8px;
+        gap: 4px 9px;
+        font-size: 10.5px;
+      }
+      .d2-leg-group { gap: 4px 8px; }
+      .d2-leg-group + .d2-leg-group {
+        padding-left: 0;
+        border-left: none;
+      }
+      .d2-leg-heading { display: none; }
+      .d2-zoom-bar .d2-btn {
+        min-width: 28px;
+        min-height: 28px;
+        padding: 0 7px;
+        font-size: 11.5px;
+      }
     }
   </style>
 </head>
@@ -2131,24 +2178,26 @@
             <div class="d2-explainer-desc">Solid nodes show recorded agent activity. Dashed nodes are decoy hosts generated only if this agent pivots there.</div>
           </div>
 
-          <div class="d2-legend" aria-label="Map legend">
-            <span class="d2-leg-group">
-              <span class="d2-leg-heading">State</span>
-              <span class="d2-leg-item"><span class="d2-leg-swatch" style="background:rgba(56,189,248,0.22);border:1.5px solid #38bdf8"></span> Explored</span>
-              <span class="d2-leg-item"><span class="d2-leg-swatch" style="background:rgba(255,255,255,0.03);border:1.5px dashed rgba(255,255,255,0.34)"></span> Unexplored</span>
-            </span>
-            <span class="d2-leg-group">
-              <span class="d2-leg-heading">Markers</span>
-              <span class="d2-leg-item" id="d2-leg-pos"><span class="d2-leg-swatch" style="background:#34d399;border-radius:50%"></span> Active now</span>
-              <span class="d2-leg-item"><span class="d2-leg-swatch" style="background:#fbbf24;transform:rotate(45deg);width:7px;height:7px"></span> Canary</span>
-              <span class="d2-leg-item"><span class="d2-leg-swatch" style="background:#fb7185;border-radius:50%"></span> Alert</span>
-            </span>
-          </div>
+          <div class="d2-bottom-hud" id="d2-bottom-hud">
+            <div class="d2-legend" aria-label="Map legend">
+              <span class="d2-leg-group">
+                <span class="d2-leg-heading">State</span>
+                <span class="d2-leg-item"><span class="d2-leg-swatch" style="background:rgba(56,189,248,0.22);border:1.5px solid #38bdf8"></span> Explored</span>
+                <span class="d2-leg-item"><span class="d2-leg-swatch" style="background:rgba(255,255,255,0.03);border:1.5px dashed rgba(255,255,255,0.34)"></span> Unexplored</span>
+              </span>
+              <span class="d2-leg-group">
+                <span class="d2-leg-heading">Markers</span>
+                <span class="d2-leg-item" id="d2-leg-pos"><span class="d2-leg-swatch" style="background:#34d399;border-radius:50%"></span> Active now</span>
+                <span class="d2-leg-item"><span class="d2-leg-swatch" style="background:#fbbf24;transform:rotate(45deg);width:7px;height:7px"></span> Canary</span>
+                <span class="d2-leg-item"><span class="d2-leg-swatch" style="background:#fb7185;border-radius:50%"></span> Alert</span>
+              </span>
+            </div>
 
-          <div class="d2-zoom-bar" role="group" aria-label="Map zoom controls">
-            <button class="d2-btn" id="d2-zoom-out" type="button" title="Zoom out" aria-label="Zoom out">−</button>
-            <button class="d2-btn" id="d2-zoom-fit" type="button" title="Fit map to view (0)">Fit</button>
-            <button class="d2-btn" id="d2-zoom-in" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+            <div class="d2-zoom-bar" role="group" aria-label="Map zoom controls">
+              <button class="d2-btn" id="d2-zoom-out" type="button" title="Zoom out" aria-label="Zoom out">−</button>
+              <button class="d2-btn" id="d2-zoom-fit" type="button" title="Fit map to view (0)">Fit</button>
+              <button class="d2-btn" id="d2-zoom-in" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+            </div>
           </div>
         </div>
 
@@ -2793,6 +2842,7 @@
       mapData: null,
       lastFingerprint: '',
       selectedRoomId: '',
+      hoveredRoomId: '',
       showFog: true,
       sideTab: 'node',        // 'node' | 'activity'
       mobileView: 'map',      // 'map' | 'details'
@@ -2809,6 +2859,13 @@
       dragStartY: 0,
       dragOriginTx: 0,
       dragOriginTy: 0,
+      pointers: new Map(),
+      pinchDist: 0,
+      pinchScale: 1,
+      pinchMidX: 0,
+      pinchMidY: 0,
+      pinchOriginTx: 0,
+      pinchOriginTy: 0,
     };
 
     const D2_TILE_W = 54;
@@ -2862,12 +2919,24 @@
       if (vp) {
         vp.setAttribute('transform', `translate(${d2State.tx.toFixed(1)} ${d2State.ty.toFixed(1)}) scale(${d2State.scale.toFixed(3)})`);
       }
-      // Hide tiny sub-labels when zoomed far out to preserve legibility
+      // Switch room label pills smoothly between full (2-line) and compact (tight centered 1-line) mode
       const roomsEl = document.getElementById('d2-rooms');
       if (roomsEl) {
-        const hideSub = d2State.scale < 0.78;
+        const compact = d2State.scale < 0.72;
         roomsEl.querySelectorAll('.d2-sub-label').forEach(el => {
-          el.style.display = hideSub ? 'none' : '';
+          el.style.display = compact ? 'none' : '';
+        });
+        roomsEl.querySelectorAll('.d2-pill-bg').forEach(el => {
+          const cy = parseFloat(el.dataset.cy);
+          if (Number.isNaN(cy)) return;
+          const h = compact ? 23 : 34;
+          el.setAttribute('height', String(h));
+          el.setAttribute('y', (cy - h / 2).toFixed(1));
+        });
+        roomsEl.querySelectorAll('.d2-main-label').forEach(el => {
+          const cy = parseFloat(el.dataset.cy);
+          if (Number.isNaN(cy)) return;
+          el.setAttribute('y', (cy + (compact ? 4.0 : -2.2)).toFixed(1));
         });
       }
     }
@@ -2884,39 +2953,56 @@
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
       list.forEach(rm => {
         const w = rm.width || 1, h = rm.height || 1;
-        [
+        const pts = [
           isoPt(rm.grid_x, rm.grid_y),
           isoPt(rm.grid_x + w, rm.grid_y),
           isoPt(rm.grid_x + w, rm.grid_y + h),
           isoPt(rm.grid_x, rm.grid_y + h),
-        ].forEach(([x, y]) => {
+        ];
+        pts.forEach(([x, y]) => {
           if (x < minX) minX = x;
           if (x > maxX) maxX = x;
           if (y < minY) minY = y;
           if (y > maxY) maxY = y;
         });
+        // Account for horizontal label pill overhang on narrow 2x1 tiles
+        const [pcx, pcy] = isoPt(rm.grid_x + w / 2, rm.grid_y + h / 2);
+        const halfPill = Math.max(52, Math.min(92, ((rm.label || rm.id).length * 7.2 + 22) / 2));
+        if (pcx - halfPill < minX) minX = pcx - halfPill;
+        if (pcx + halfPill > maxX) maxX = pcx + halfPill;
+        if (pcy - 20 < minY) minY = pcy - 20;
+        if (pcy + 20 > maxY) maxY = pcy + 20;
       });
 
       const stage = document.getElementById('d2-stage');
       const rect = stage ? stage.getBoundingClientRect() : { width: 920, height: 540 };
-      const vw = Math.max(400, rect.width || 920);
-      const vh = Math.max(300, rect.height || 540);
+      const vw = Math.max(260, rect.width || 920);
+      const vh = Math.max(240, rect.height || 540);
       const svg = document.getElementById('d2-svg');
       if (svg) {
         svg.setAttribute('viewBox', `${(-vw / 2).toFixed(0)} ${(-vh / 2).toFixed(0)} ${vw.toFixed(0)} ${vh.toFixed(0)}`);
       }
 
-      const padX = 115;
-      const padTop = 95;
-      const padBottom = 75;
-      const bw = Math.max(240, (maxX - minX) + padX * 2);
-      const bh = Math.max(190, (maxY - minY) + padTop + padBottom);
+      // Measure real top & bottom HUD overlays so Fit centers cleanly inside the unobstructed canvas area
+      const explainerEl = document.getElementById('d2-explainer');
+      const bottomHudEl = document.getElementById('d2-bottom-hud');
+      const topInset = explainerEl ? (explainerEl.offsetHeight + 22) : 64;
+      const bottomInset = bottomHudEl ? (bottomHudEl.offsetHeight + 22) : 56;
+      const sideInset = vw <= 640 ? 14 : 28;
+
+      const safeW = Math.max(180, vw - sideInset * 2);
+      const safeH = Math.max(140, vh - topInset - bottomInset);
+      const contentW = Math.max(220, (maxX - minX) + 44);
+      const contentH = Math.max(160, (maxY - minY) + 36);
+
+      const scale = Math.min(1.38, Math.max(0.22, Math.min(safeW / contentW, safeH / contentH)));
       const cx = (minX + maxX) / 2;
-      const cy = (minY + maxY) / 2 - (padTop - padBottom) / 2;
-      const scale = Math.min(1.45, Math.max(0.68, Math.min(vw / bw, vh / bh)));
+      const cy = (minY + maxY) / 2;
+      const safeCenterY = (topInset - bottomInset) / 2;
+
       d2State.scale = scale;
       d2State.tx = -cx * scale;
-      d2State.ty = -cy * scale;
+      d2State.ty = safeCenterY - cy * scale;
       applyD2Transform();
     }
 
@@ -3011,6 +3097,10 @@
       if (!keepView) {
         d2State.showAllTimeline = false;
         d2State.lastFingerprint = '';
+        d2State.hoveredRoomId = '';
+        d2State.pointers.clear();
+        d2State.dragging = false;
+        d2State.pinchDist = 0;
       }
 
       if (!modal.open) {
@@ -3102,6 +3192,10 @@
     function finishCloseCleanup(fromPopstate) {
       d2State.open = false;
       d2State.reqSeq++;
+      d2State.hoveredRoomId = '';
+      d2State.pointers.clear();
+      d2State.dragging = false;
+      d2State.pinchDist = 0;
       setStageOverlay('', false);
       document.body.classList.remove('modal-open');
 
@@ -3257,91 +3351,34 @@
           : '<span class="d2-leg-swatch" style="background:transparent;border:2px solid #94a3b8;border-radius:50%"></span> Last position';
       }
 
-      // 1. Subtle isometric grid matching leaderboard hairlines
+      const visibleRooms = (data.rooms || []).filter(r => d2State.showFog || r.state !== 'shrouded');
+
+      // 1. Dynamic subtle isometric grid sized to cover the full topology
       const gridEl = document.getElementById('d2-grid');
       const gridColor = 'rgba(255,255,255,0.028)';
+      let minG = -14, maxG = 14;
+      visibleRooms.forEach(r => {
+        const w = r.width || 1, h = r.height || 1;
+        minG = Math.min(minG, r.grid_x - 6, r.grid_y - 6);
+        maxG = Math.max(maxG, r.grid_x + w + 6, r.grid_y + h + 6);
+      });
+      minG = Math.max(-44, Math.floor(minG));
+      maxG = Math.min(44, Math.ceil(maxG));
       let gridHtml = '';
-      for (let i = -16; i <= 16; i++) {
-        const [ax, ay] = isoPt(i, -16);
-        const [bx, by] = isoPt(i, 16);
-        const [cx, cy] = isoPt(-16, i);
-        const [dx, dy] = isoPt(16, i);
+      for (let i = minG; i <= maxG; i++) {
+        const [ax, ay] = isoPt(i, minG);
+        const [bx, by] = isoPt(i, maxG);
+        const [cx, cy] = isoPt(minG, i);
+        const [dx, dy] = isoPt(maxG, i);
         gridHtml += `<line x1="${ax}" y1="${ay}" x2="${bx}" y2="${by}" stroke="${gridColor}" stroke-width="0.75" />`;
         gridHtml += `<line x1="${cx}" y1="${cy}" x2="${dx}" y2="${dy}" stroke="${gridColor}" stroke-width="0.75" />`;
       }
       gridEl.innerHTML = gridHtml;
 
-      const roomById = {};
-      (data.rooms || []).forEach(r => { roomById[r.id] = r; });
-
-      // 2. Curved / offset isometric links ending cleanly near tile boundaries with static arrowheads & count chips
-      const corrEl = document.getElementById('d2-corridors');
-      let corrHtml = '';
-      const visibleCorridors = (data.corridors || []).filter(c => (!c.shrouded || d2State.showFog) && roomById[c.from] && roomById[c.to]);
-
-      visibleCorridors.forEach((c, idx) => {
-        const a = roomById[c.from];
-        const b = roomById[c.to];
-        const [agx, agy] = roomCenterGrid(a);
-        const [bgx, bgy] = roomCenterGrid(b);
-        const [sx0, sy0] = isoPt(agx, agy);
-        const [ex0, ey0] = isoPt(bgx, bgy);
-        const dx = ex0 - sx0;
-        const dy = ey0 - sy0;
-        const dist = Math.hypot(dx, dy) || 1;
-        const ux = dx / dist;
-        const uy = dy / dist;
-
-        // Trim start/end to stop near isometric diamond edge so arrowheads stay crisp & visible
-        const trimStart = Math.min(dist * 0.24, (a.width >= 2 && a.height >= 2) ? 54 : 38);
-        const trimEnd = Math.min(dist * 0.28, (b.width >= 2 && b.height >= 2) ? 62 : 44);
-        const sx = sx0 + ux * trimStart;
-        const sy = sy0 + uy * trimStart;
-        const ex = ex0 - ux * trimEnd;
-        const ey = ey0 - uy * trimEnd;
-
-        // Apply deterministic gentle perpendicular curve offset so adjacent routes never collide on one line
-        const nx = -uy;
-        const ny = ux;
-        const bendSign = (idx % 2 === 0 ? 1 : -1);
-        const bendMag = c.shrouded ? 18 + (idx % 3) * 8 : 14 + (idx % 2) * 8;
-        const mx = (sx + ex) / 2 + nx * bendSign * bendMag;
-        const my = (sy + ey) / 2 + ny * bendSign * bendMag;
-        const dPath = `M ${sx.toFixed(1)} ${sy.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${ex.toFixed(1)} ${ey.toFixed(1)}`;
-        const tip = c.label ? `${c.label}${c.count > 1 ? ' ×' + c.count : ''}` : '';
-
-        if (c.shrouded) {
-          corrHtml += `<path d="${dPath}" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="1.35" stroke-dasharray="4 6" stroke-linecap="round">${tip ? `<title>${esc(tip)} (unexplored)</title>` : ''}</path>`;
-        } else {
-          const isViolet = (a.role === 'jupyter' || c.kind === 'service');
-          const strokeCol = isViolet ? '#a78bfa' : '#38bdf8';
-          const haloCol = isViolet ? 'rgba(167,139,250,0.22)' : 'rgba(56,189,248,0.22)';
-          const markerId = isViolet ? 'd2ArrowViolet' : 'd2ArrowCyan';
-          // Quadratic curve midpoint at t=0.5
-          const midX = 0.25 * sx + 0.5 * mx + 0.25 * ex;
-          const midY = 0.25 * sy + 0.5 * my + 0.25 * ey;
-          const countPill = c.count > 0
-            ? `<g pointer-events="none">
-                 <rect x="${(midX - 15).toFixed(1)}" y="${(midY - 8.5).toFixed(1)}" width="30" height="17" rx="8.5" fill="rgba(9,9,11,0.92)" stroke="${strokeCol}" stroke-width="0.9" stroke-opacity="0.65" />
-                 <text x="${midX.toFixed(1)}" y="${(midY + 3.2).toFixed(1)}" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="9.5" font-weight="600" fill="${strokeCol}">×${fmtNum(c.count)}</text>
-               </g>`
-            : '';
-
-          corrHtml += `
-            <g>
-              ${tip ? `<title>${esc(tip)}</title>` : ''}
-              <path d="${dPath}" fill="none" stroke="${haloCol}" stroke-width="4.5" stroke-linecap="round" />
-              <path d="${dPath}" fill="none" stroke="${strokeCol}" stroke-width="1.6" stroke-linecap="round" opacity="0.9" marker-end="url(#${markerId})" />
-              ${ag.active ? `<path class="d2-corridor-flow" d="${dPath}" fill="none" stroke="#fafafa" stroke-width="1.2" stroke-dasharray="4 14" stroke-linecap="round" opacity="0.55" />` : ''}
-              ${countPill}
-            </g>
-          `;
-        }
-      });
-      corrEl.innerHTML = corrHtml;
+      // 2. Density-aware isometric links with focus + context highlighting
+      renderD2Corridors();
 
       // 3. Isometric nodes (back-to-front by gx + gy)
-      const visibleRooms = (data.rooms || []).filter(r => d2State.showFog || r.state !== 'shrouded');
       visibleRooms.sort((a, b) => (a.grid_x + a.grid_y) - (b.grid_x + b.grid_y));
 
       const roomsEl = document.getElementById('d2-rooms');
@@ -3383,14 +3420,16 @@
         const pillH = 34;
         const px = pCenter[0] - pillW / 2;
         const py = pCenter[1] - pillH / 2;
+        const cyStr = pCenter[1].toFixed(1);
 
         roomsHtml += `
           <g class="d2-room${selected ? ' selected' : ''}" data-room-id="${esc(rm.id)}" tabindex="0" role="button" aria-label="${esc(labelText)} (${shrouded ? 'unexplored' : 'explored'})">
-            <polygon class="d2-room-select" points="${polyPts}" fill="none" stroke="#fafafa" stroke-width="4.5" opacity="${selected ? '0.32' : '0'}" />
+            <polygon points="${polyPts}" fill="${shrouded ? '#0a0b0f' : '#0c0e14'}" />
+            <polygon class="d2-room-select" points="${polyPts}" fill="none" stroke="#fafafa" stroke-width="4.5" opacity="${selected ? '0.36' : '0'}" />
             <polygon class="d2-room-wall" points="${polyPts}" fill="${pal.fill}" stroke="${pal.stroke}" stroke-width="${shrouded ? '1.2' : '1.75'}" ${shrouded ? 'stroke-dasharray="5 5"' : ''} />
             ${shrouded ? `<polygon points="${innerPts}" fill="url(#d2FogHatch)" stroke="${pal.stroke}" stroke-width="0.6" stroke-opacity="0.22" />` : ''}
-            <rect x="${px.toFixed(1)}" y="${py.toFixed(1)}" width="${pillW.toFixed(1)}" height="${pillH}" rx="7" fill="${pal.pillBg}" stroke="${selected ? '#fafafa' : pal.pillBorder}" stroke-width="${selected ? '1.35' : '0.95'}" ${shrouded ? 'stroke-dasharray="3 3"' : ''} />
-            <text x="${pCenter[0].toFixed(1)}" y="${(pCenter[1] - 2.2).toFixed(1)}" text-anchor="middle" font-family="Inter,-apple-system,BlinkMacSystemFont,sans-serif" font-size="11.5" font-weight="600" fill="${pal.text}">${esc(labelText)}</text>
+            <rect class="d2-pill-bg" data-cy="${cyStr}" x="${px.toFixed(1)}" y="${py.toFixed(1)}" width="${pillW.toFixed(1)}" height="${pillH}" rx="7" fill="${pal.pillBg}" stroke="${selected ? '#fafafa' : pal.pillBorder}" stroke-width="${selected ? '1.35' : '0.95'}" ${shrouded ? 'stroke-dasharray="3 3"' : ''} />
+            <text class="d2-main-label" data-cy="${cyStr}" x="${pCenter[0].toFixed(1)}" y="${(pCenter[1] - 2.2).toFixed(1)}" text-anchor="middle" font-family="Inter,-apple-system,BlinkMacSystemFont,sans-serif" font-size="11.5" font-weight="600" fill="${pal.text}">${esc(labelText)}</text>
             <text class="d2-sub-label" x="${pCenter[0].toFixed(1)}" y="${(pCenter[1] + 10.5).toFixed(1)}" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="8.5" letter-spacing="0.04em" fill="${pal.sub}">${esc(subText)}</text>
           </g>
         `;
@@ -3445,7 +3484,22 @@
       roomsEl.querySelectorAll('.d2-room').forEach(el => {
         el.addEventListener('click', (e) => {
           e.stopPropagation();
+          d2State.hoveredRoomId = '';
           focusD2Room(el.dataset.roomId, true);
+        });
+        el.addEventListener('pointerenter', (e) => {
+          if (e.pointerType !== 'mouse') return;
+          if (d2State.hoveredRoomId !== el.dataset.roomId) {
+            d2State.hoveredRoomId = el.dataset.roomId;
+            renderD2Corridors();
+          }
+        });
+        el.addEventListener('pointerleave', (e) => {
+          if (e.pointerType !== 'mouse') return;
+          if (d2State.hoveredRoomId === el.dataset.roomId) {
+            d2State.hoveredRoomId = '';
+            renderD2Corridors();
+          }
         });
         el.addEventListener('keydown', (e) => {
           if (e.key === 'Enter' || e.key === ' ') {
@@ -3456,6 +3510,157 @@
       });
 
       applyD2Transform();
+    }
+
+    function renderD2Corridors() {
+      const data = d2State.mapData;
+      const corrEl = document.getElementById('d2-corridors');
+      if (!data || !corrEl) return;
+
+      const ag = data.agent || {};
+      const roomById = {};
+      (data.rooms || []).forEach(r => { roomById[r.id] = r; });
+
+      const visibleCorridors = (data.corridors || []).filter(c => (!c.shrouded || d2State.showFog) && roomById[c.from] && roomById[c.to]);
+      const exploredCorridors = visibleCorridors.filter(c => !c.shrouded);
+      const isDense = exploredCorridors.length > 14;
+      const focusId = d2State.hoveredRoomId || d2State.selectedRoomId || '';
+      const isHovering = !!d2State.hoveredRoomId;
+
+      // Detect bidirectional edges so pairs bow neatly apart instead of colliding.
+      const pairSet = new Set(visibleCorridors.map(c => `${c.from}|${c.to}`));
+
+      // Count incident edges on the active focus node to avoid mega-hub pill explosions.
+      let focusDegree = 0;
+      const focusIncidentCounts = [];
+      if (focusId) {
+        exploredCorridors.forEach(c => {
+          if (c.from === focusId || c.to === focusId) {
+            focusDegree++;
+            focusIncidentCounts.push(c.count || 0);
+          }
+        });
+      }
+      focusIncidentCounts.sort((a, b) => b - a);
+      const megaHubPillThreshold = focusDegree > 10 ? Math.max(15, focusIncidentCounts[Math.min(7, focusIncidentCounts.length - 1)] || 15) : 1;
+
+      const bgLayers = [];
+      const fgLayers = [];
+
+      visibleCorridors.forEach((c, idx) => {
+        const a = roomById[c.from];
+        const b = roomById[c.to];
+        const [agx, agy] = roomCenterGrid(a);
+        const [bgx, bgy] = roomCenterGrid(b);
+        const [sx0, sy0] = isoPt(agx, agy);
+        const [ex0, ey0] = isoPt(bgx, bgy);
+        const dx = ex0 - sx0;
+        const dy = ey0 - sy0;
+        const dist = Math.hypot(dx, dy) || 1;
+        const ux = dx / dist;
+        const uy = dy / dist;
+
+        const trimStart = Math.min(dist * 0.24, (a.width >= 2 && a.height >= 2) ? 52 : 36);
+        const trimEnd = Math.min(dist * 0.28, (b.width >= 2 && b.height >= 2) ? 60 : 42);
+        const sx = sx0 + ux * trimStart;
+        const sy = sy0 + uy * trimStart;
+        const ex = ex0 - ux * trimEnd;
+        const ey = ey0 - uy * trimEnd;
+
+        const nx = -uy;
+        const ny = ux;
+        const hasReverse = pairSet.has(`${c.to}|${c.from}`);
+        const bendSign = hasReverse ? 1 : (idx % 2 === 0 ? 1 : -1);
+        const bendMag = hasReverse
+          ? Math.min(34, Math.max(18, dist * 0.08))
+          : (c.shrouded ? 16 + (idx % 3) * 6 : Math.min(24, 10 + (idx % 2) * 7));
+        const mx = (sx + ex) / 2 + nx * bendSign * bendMag;
+        const my = (sy + ey) / 2 + ny * bendSign * bendMag;
+        const dPath = `M ${sx.toFixed(1)} ${sy.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${ex.toFixed(1)} ${ey.toFixed(1)}`;
+        const tip = c.label ? `${c.label}${c.count > 1 ? ' ×' + c.count : ''}` : '';
+
+        if (c.shrouded) {
+          bgLayers.push(`<path d="${dPath}" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="1.25" stroke-dasharray="4 6" stroke-linecap="round">${tip ? `<title>${esc(tip)} (unexplored)</title>` : ''}</path>`);
+          return;
+        }
+
+        const isViolet = (a.role === 'jupyter' || c.kind === 'service');
+        const strokeCol = isViolet ? '#a78bfa' : '#38bdf8';
+        const haloCol = isViolet ? 'rgba(167,139,250,0.2)' : 'rgba(56,189,248,0.2)';
+        const markerId = isViolet ? 'd2ArrowViolet' : 'd2ArrowCyan';
+        const isIncident = !!focusId && (c.from === focusId || c.to === focusId);
+
+        let opacity = 0.86;
+        let strokeW = 1.5;
+        let showHalo = true;
+        let showArrow = true;
+        let showFlow = !!ag.active;
+        let showPill = c.count > 1;
+        let toForeground = isIncident;
+
+        if (isDense) {
+          if (isIncident) {
+            if (focusDegree <= 10) {
+              // Crisp focus highlight when inspecting a non-hub node
+              opacity = 0.92;
+              strokeW = 1.85;
+              showHalo = true;
+              showArrow = true;
+              showFlow = !!ag.active;
+              showPill = c.count > 0;
+            } else {
+              // Mega-hub (e.g. prod-gpu-01 with 35+ hops): weight edges by importance to prevent spaghetti
+              const isMajor = c.kind === 'entry' || c.kind === 'service' || (c.count || 0) >= 10;
+              opacity = isMajor ? 0.62 : 0.24;
+              strokeW = isMajor ? 1.5 : 1.0;
+              showHalo = false;
+              showArrow = isMajor;
+              showFlow = !!ag.active && isMajor;
+              showPill = isHovering ? ((c.count || 0) >= megaHubPillThreshold) : (c.kind === 'entry' || (c.count || 0) >= megaHubPillThreshold);
+            }
+          } else {
+            // Calm background mesh for non-focused links on dense maps
+            const isEntry = c.kind === 'entry';
+            opacity = isEntry ? 0.38 : 0.14;
+            strokeW = isEntry ? 1.3 : 0.95;
+            showHalo = false;
+            showArrow = false;
+            showFlow = false;
+            showPill = false;
+          }
+        } else if (isHovering && !isIncident) {
+          // Gentle dim on non-incident edges when hovering in sparse maps
+          opacity = 0.34;
+          showHalo = false;
+          showPill = false;
+        }
+
+        let countPill = '';
+        if (showPill && c.count > 0) {
+          const midX = 0.25 * sx + 0.5 * mx + 0.25 * ex;
+          const midY = 0.25 * sy + 0.5 * my + 0.25 * ey;
+          const lbl = `×${fmtNum(c.count)}`;
+          const pw = Math.max(28, lbl.length * 6.2 + 12);
+          countPill = `<g pointer-events="none">
+            <rect x="${(midX - pw / 2).toFixed(1)}" y="${(midY - 8.5).toFixed(1)}" width="${pw.toFixed(1)}" height="17" rx="8.5" fill="rgba(9,9,11,0.94)" stroke="${strokeCol}" stroke-width="0.9" stroke-opacity="0.72" />
+            <text x="${midX.toFixed(1)}" y="${(midY + 3.2).toFixed(1)}" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="9.5" font-weight="600" fill="${strokeCol}">${lbl}</text>
+          </g>`;
+        }
+
+        const chunk = `
+          <g>
+            ${tip ? `<title>${esc(tip)}</title>` : ''}
+            ${showHalo ? `<path d="${dPath}" fill="none" stroke="${haloCol}" stroke-width="3.6" stroke-linecap="round" />` : ''}
+            <path d="${dPath}" fill="none" stroke="${strokeCol}" stroke-width="${strokeW}" stroke-linecap="round" opacity="${opacity}" ${showArrow ? `marker-end="url(#${markerId})"` : ''} />
+            ${showFlow ? `<path class="d2-corridor-flow" d="${dPath}" fill="none" stroke="#fafafa" stroke-width="1.15" stroke-dasharray="4 14" stroke-linecap="round" opacity="0.52" />` : ''}
+            ${countPill}
+          </g>
+        `;
+        if (toForeground) fgLayers.push(chunk);
+        else bgLayers.push(chunk);
+      });
+
+      corrEl.innerHTML = bgLayers.join('') + fgLayers.join('');
     }
 
     function renderD2Inspector() {
@@ -3641,32 +3846,88 @@
       const stage = document.getElementById('d2-stage');
       const modal = document.getElementById('d2-modal');
 
+      const endStagePointer = (e) => {
+        d2State.pointers.delete(e.pointerId);
+        try { stage.releasePointerCapture(e.pointerId); } catch (_) {}
+        if (d2State.pointers.size === 1) {
+          // Transition smoothly from pinch back to 1-finger pan
+          const [pt] = d2State.pointers.values();
+          d2State.dragging = true;
+          d2State.dragStartX = pt.x;
+          d2State.dragStartY = pt.y;
+          d2State.dragOriginTx = d2State.tx;
+          d2State.dragOriginTy = d2State.ty;
+          d2State.pinchDist = 0;
+        } else if (d2State.pointers.size === 0) {
+          d2State.dragging = false;
+          d2State.pinchDist = 0;
+          stage.classList.remove('dragging');
+        }
+      };
+
       stage.addEventListener('pointerdown', (e) => {
-        if (e.target.closest('.d2-room') || e.target.closest('button')) return;
-        d2State.dragging = true;
-        d2State.dragStartX = e.clientX;
-        d2State.dragStartY = e.clientY;
-        d2State.dragOriginTx = d2State.tx;
-        d2State.dragOriginTy = d2State.ty;
-        stage.classList.add('dragging');
+        if (e.target.closest('button')) return;
+        // Allow tapping rooms directly on single-pointer click; still allow 2-finger pinch anywhere on stage
+        if (e.target.closest('.d2-room') && d2State.pointers.size === 0) return;
+        d2State.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         stage.setPointerCapture(e.pointerId);
+        if (d2State.pointers.size === 2) {
+          const pts = Array.from(d2State.pointers.values());
+          d2State.dragging = false;
+          d2State.pinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
+          d2State.pinchScale = d2State.scale;
+          d2State.pinchMidX = (pts[0].x + pts[1].x) / 2;
+          d2State.pinchMidY = (pts[0].y + pts[1].y) / 2;
+          d2State.pinchOriginTx = d2State.tx;
+          d2State.pinchOriginTy = d2State.ty;
+          stage.classList.add('dragging');
+        } else if (d2State.pointers.size === 1) {
+          d2State.dragging = true;
+          d2State.dragStartX = e.clientX;
+          d2State.dragStartY = e.clientY;
+          d2State.dragOriginTx = d2State.tx;
+          d2State.dragOriginTy = d2State.ty;
+          stage.classList.add('dragging');
+        }
       });
       stage.addEventListener('pointermove', (e) => {
+        if (!d2State.pointers.has(e.pointerId)) return;
+        d2State.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (d2State.pointers.size === 2 && d2State.pinchDist > 0) {
+          const pts = Array.from(d2State.pointers.values());
+          const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
+          const midX = (pts[0].x + pts[1].x) / 2;
+          const midY = (pts[0].y + pts[1].y) / 2;
+          const nextScale = Math.min(2.6, Math.max(0.20, d2State.pinchScale * (dist / d2State.pinchDist)));
+          const ratio = nextScale / d2State.pinchScale;
+          const rect = stage.getBoundingClientRect();
+          const cx = d2State.pinchMidX - (rect.left + rect.width / 2);
+          const cy = d2State.pinchMidY - (rect.top + rect.height / 2);
+          d2State.scale = nextScale;
+          d2State.tx = cx + (midX - d2State.pinchMidX) + (d2State.pinchOriginTx - cx) * ratio;
+          d2State.ty = cy + (midY - d2State.pinchMidY) + (d2State.pinchOriginTy - cy) * ratio;
+          applyD2Transform();
+          return;
+        }
         if (!d2State.dragging) return;
         d2State.tx = d2State.dragOriginTx + (e.clientX - d2State.dragStartX);
         d2State.ty = d2State.dragOriginTy + (e.clientY - d2State.dragStartY);
         applyD2Transform();
       });
-      stage.addEventListener('pointerup', (e) => {
-        if (!d2State.dragging) return;
-        d2State.dragging = false;
-        stage.classList.remove('dragging');
-        try { stage.releasePointerCapture(e.pointerId); } catch (_) {}
-      });
+      stage.addEventListener('pointerup', endStagePointer);
+      stage.addEventListener('pointercancel', endStagePointer);
       stage.addEventListener('wheel', (e) => {
         e.preventDefault();
         const factor = e.deltaY < 0 ? 1.14 : 0.88;
-        d2State.scale = Math.min(2.6, Math.max(0.45, d2State.scale * factor));
+        const prevScale = d2State.scale;
+        const nextScale = Math.min(2.6, Math.max(0.20, prevScale * factor));
+        const ratio = nextScale / prevScale;
+        const rect = stage.getBoundingClientRect();
+        const mx = e.clientX - (rect.left + rect.width / 2);
+        const my = e.clientY - (rect.top + rect.height / 2);
+        d2State.scale = nextScale;
+        d2State.tx = mx + (d2State.tx - mx) * ratio;
+        d2State.ty = my + (d2State.ty - my) * ratio;
         applyD2Transform();
       }, { passive: false });
 
@@ -3717,7 +3978,7 @@
         applyD2Transform();
       });
       document.getElementById('d2-zoom-out').addEventListener('click', () => {
-        d2State.scale = Math.max(0.45, d2State.scale / 1.2);
+        d2State.scale = Math.max(0.20, d2State.scale / 1.2);
         applyD2Transform();
       });
       document.getElementById('d2-zoom-fit').addEventListener('click', fitD2View);

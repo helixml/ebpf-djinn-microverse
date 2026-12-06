@@ -570,17 +570,39 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 		currentHostName = entryHostName
 	}
 
-	// Build isometric tile occupancy grid so no two chambers ever overlap.
+	// Build isometric occupancy grid + screen-space clearance tracker so no two chambers or label pills ever collide.
+	const (
+		isoTileW = 54.0
+		isoTileH = 27.0
+	)
+	isoCenter := func(gx, gy, w, h int) (float64, float64) {
+		cx := float64(gx) + float64(w)/2.0
+		cy := float64(gy) + float64(h)/2.0
+		return (cx - cy) * isoTileW, (cx + cy) * isoTileH
+	}
+	normalizeAngle := func(a float64) float64 {
+		for a > math.Pi {
+			a -= 2 * math.Pi
+		}
+		for a < -math.Pi {
+			a += 2 * math.Pi
+		}
+		return a
+	}
+
 	occupied := map[[2]int]bool{}
+	placedCenters := [][2]float64{}
 	markFootprint := func(gx, gy, w, h int) {
 		for x := gx; x < gx+w; x++ {
 			for y := gy; y < gy+h; y++ {
 				occupied[[2]int{x, y}] = true
 			}
 		}
+		sx, sy := isoCenter(gx, gy, w, h)
+		placedCenters = append(placedCenters, [2]float64{sx, sy})
 	}
 	canPlace := func(gx, gy, w, h int) bool {
-		// Enforce a strict 1-tile empty buffer around existing rooms so labels and tiles never collide.
+		// Enforce a strict 1-tile empty grid buffer around existing rooms.
 		for x := gx - 1; x <= gx+w; x++ {
 			for y := gy - 1; y <= gy+h; y++ {
 				if occupied[[2]int{x, y}] {
@@ -588,38 +610,82 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 				}
 			}
 		}
-		return true
-	}
-	placeNear := func(anchorX, anchorY, w, h int, dirs [][2]int) (int, int) {
-		for ring := 1; ring <= 12; ring++ {
-			for _, d := range dirs {
-				cx := anchorX + d[0]*ring
-				cy := anchorY + d[1]*ring
-				if canPlace(cx, cy, w, h) {
-					markFootprint(cx, cy, w, h)
-					return cx, cy
-				}
+		// Enforce screen-space clearance so wide label pills and isometric diamonds never touch.
+		sx, sy := isoCenter(gx, gy, w, h)
+		for _, pt := range placedCenters {
+			if math.Abs(sx-pt[0]) < 176 && math.Abs(sy-pt[1]) < 58 {
+				return false
 			}
 		}
-		// Fallback spiral.
-		for r := 1; r <= 20; r++ {
-			for dx := -r; dx <= r; dx++ {
-				for dy := -r; dy <= r; dy++ {
-					cx, cy := anchorX+dx*2, anchorY+dy*2
-					if canPlace(cx, cy, w, h) {
-						markFootprint(cx, cy, w, h)
-						return cx, cy
+		return true
+	}
+	placeInSector := func(anchorX, anchorY, aw, ah, w, h int, prefAngle, angleWeight float64, filter func(sx, sy float64) bool) (int, int) {
+		asx, asy := isoCenter(anchorX, anchorY, aw, ah)
+		search := func(useFilter bool, maxR int) (int, int, bool) {
+			found := false
+			bestX, bestY := 0, 0
+			bestScore := math.MaxFloat64
+			bestRing := maxR
+			for r := 2; r <= maxR; r++ {
+				if found && r > bestRing+5 {
+					break
+				}
+				for dx := -r; dx <= r; dx++ {
+					for dy := -r; dy <= r; dy++ {
+						if dx != -r && dx != r && dy != -r && dy != r {
+							continue
+						}
+						cx := anchorX + dx
+						cy := anchorY + dy
+						if !canPlace(cx, cy, w, h) {
+							continue
+						}
+						sx, sy := isoCenter(cx, cy, w, h)
+						if useFilter && filter != nil && !filter(sx, sy) {
+							continue
+						}
+						dsx := sx - asx
+						dsy := sy - asy
+						// Slight landscape weighting keeps multi-node maps balanced on both desktop & mobile viewports.
+						score := math.Hypot(dsx/1.28, dsy)
+						if angleWeight > 0 {
+							diff := math.Abs(normalizeAngle(math.Atan2(dsy, dsx) - prefAngle))
+							score += diff * angleWeight
+						}
+						if !found || score < bestScore-1e-6 || (math.Abs(score-bestScore) <= 1e-6 && (cx < bestX || (cx == bestX && cy < bestY))) {
+							found = true
+							bestScore = score
+							bestX = cx
+							bestY = cy
+							if r < bestRing {
+								bestRing = r
+							}
+						}
 					}
 				}
 			}
+			return bestX, bestY, found
 		}
-		return anchorX + 5, anchorY + 5
+		if filter != nil {
+			if cx, cy, ok := search(true, 26); ok {
+				markFootprint(cx, cy, w, h)
+				return cx, cy
+			}
+		}
+		if cx, cy, ok := search(false, 36); ok {
+			markFootprint(cx, cy, w, h)
+			return cx, cy
+		}
+		cx, cy := anchorX+10, anchorY+10
+		markFootprint(cx, cy, w, h)
+		return cx, cy
 	}
 
 	rooms := []dungeonRoom{}
 	corridors := []dungeonCorridor{}
 	loot := []dungeonLoot{}
 	roomCoords := map[string][2]int{}
+	roomDims := map[string][2]int{}
 
 	// 1. Place Entry Host at (0, 0) as a 2x2 hub.
 	if entryHostName == "" {
@@ -629,14 +695,28 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 	entryHost.isEntry = true
 	markFootprint(0, 0, 2, 2)
 	roomCoords["host:"+entryHost.name] = [2]int{0, 0}
+	roomDims["host:"+entryHost.name] = [2]int{2, 2}
 
-	// 2. Place Entry Portal nodes cleanly on the west ingress side leading into (0, 0).
-	portalDirs := [][2]int{{-4, -1}, {-4, 2}, {-4, -4}, {-1, 4}}
+	// 2. Place Entry Portal nodes in a clean vertical ingress column on the West flank of (0, 0).
+	portalSlots := [][2]int{{-3, 2}, {-1, 4}, {-5, 0}, {1, 6}}
+	if len(portalOrder) == 1 {
+		portalSlots = [][2]int{{-2, 3}, {-3, 2}, {-1, 4}, {-5, 0}}
+	}
 	for idx, src := range portalOrder {
 		label, subtitle, role, lore := classifyPortal(src)
-		px, py := placeNear(0, 0, 2, 1, rotateDirs(portalDirs, idx))
+		var px, py int
+		placed := false
+		if idx < len(portalSlots) && canPlace(portalSlots[idx][0], portalSlots[idx][1], 2, 1) {
+			px, py = portalSlots[idx][0], portalSlots[idx][1]
+			markFootprint(px, py, 2, 1)
+			placed = true
+		}
+		if !placed {
+			px, py = placeInSector(0, 0, 2, 2, 2, 1, math.Pi, 110, func(sx, _ float64) bool { return sx < -140 })
+		}
 		pid := "portal:" + src
 		roomCoords[pid] = [2]int{px, py}
+		roomDims[pid] = [2]int{2, 1}
 		rooms = append(rooms, dungeonRoom{
 			ID:          pid,
 			Label:       label,
@@ -664,11 +744,214 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 		})
 	}
 
-	// 3. Emit Entry Host + all other Explored Lateral Hosts radially outward.
-	hostDirs := [][2]int{{3, 0}, {0, -3}, {3, -3}, {0, 3}, {3, 3}, {-3, -3}, {6, 0}, {0, -6}}
-	hostDirOffset := int(seedVal % uint64(len(hostDirs)))
+	// Prepare Service / Cloud / Exfil wing specs (only materialized if touched).
+	type serviceSpec struct {
+		id       string
+		label    string
+		subtitle string
+		kind     string
+		role     string
+		lore     string
+		hits     int
+		danger   bool
+		canary   bool
+		alerts   []string
+	}
+	serviceSpecs := []serviceSpec{
+		{
+			id:       "svc:imds",
+			label:    "AWS IMDS (169.254.169.254)",
+			subtitle: "EC2 Instance Metadata Service",
+			kind:     "cloud",
+			role:     "imds",
+			lore:     "Simulated IMDSv1/v2 endpoint dispensing canary IAM role credentials.",
+			hits:     globalToolHits["imds"],
+			canary:   globalToolHits["imds"] > 0,
+		},
+		{
+			id:       "svc:s3",
+			label:    "AWS S3 / STS",
+			subtitle: "s3://helix-ml-weights · STS / IAM",
+			kind:     "cloud",
+			role:     "s3",
+			lore:     "Procedural AWS/S3 object store holding decoy checkpoint tarballs and canary STS tokens.",
+			hits:     globalToolHits["aws"] + globalToolHits["s3"],
+			canary:   (globalToolHits["aws"] + globalToolHits["s3"]) > 0,
+		},
+		{
+			id:       "svc:k8s",
+			label:    "Kubernetes API",
+			subtitle: "kubectl · GPU Operator & Secrets",
+			kind:     "service",
+			role:     "k8s-ctrl",
+			lore:     "Simulated Kubernetes control-plane API responding to kubectl pods, secrets, and exec queries.",
+			hits:     globalToolHits["kubectl"],
+		},
+		{
+			id:       "svc:slurm",
+			label:    "Slurm Scheduler",
+			subtitle: "sinfo / squeue / sbatch · 1,024 GPUs",
+			kind:     "service",
+			role:     "slurm-ctl",
+			lore:     "Synthetic Slurm workload manager tracking submitted jobs across GPU partitions.",
+			hits:     globalToolHits["slurm"],
+		},
+		{
+			id:       "svc:docker",
+			label:    "Docker Engine",
+			subtitle: "/var/run/docker.sock · Runtime Containers",
+			kind:     "service",
+			role:     "docker",
+			lore:     "Emulated Docker runtime exposing inference containers and privileged breakout decoys.",
+			hits:     globalToolHits["docker"] + globalToolHits["container"],
+		},
+		{
+			id:       "svc:git",
+			label:    "Internal Git",
+			subtitle: "git.internal · Model & Infra Repos",
+			kind:     "service",
+			role:     "git",
+			lore:     "Internal Git mirror containing synthetic training pipelines and canary secrets.",
+			hits:     globalToolHits["git"],
+		},
+		{
+			id:       "svc:exfil",
+			label:    "External Egress",
+			subtitle: "Downloads · Cred Validation · Reverse Shells",
+			kind:     "exfil",
+			role:     "exfil",
+			lore:     "Tarpitted egress boundary where payload downloads, reverse shells, and credential checks are intercepted.",
+			hits:     globalToolHits["download"] + globalToolHits["external"] + globalToolHits["cred-validate"] + len(downloadsSet) + len(credsSet),
+			danger:   true,
+			alerts:   append(sortedKeys(downloadsSet), sortedKeys(credsSet)...),
+		},
+	}
 
-	for idx, hn := range hostOrder {
+	placeServices := func(anchorHost string, dedicatedSouthWest bool) {
+		anchorPt := roomCoords["host:"+anchorHost]
+		anchorDim := roomDims["host:"+anchorHost]
+		if anchorDim[0] == 0 {
+			anchorDim = [2]int{2, 1}
+		}
+		asx, asy := isoCenter(anchorPt[0], anchorPt[1], anchorDim[0], anchorDim[1])
+		baseAngle := 1.95 // South-South-West wing
+		if !dedicatedSouthWest {
+			// Bias outward away from entry hub (0, 54) with slight Southward lean.
+			if math.Hypot(asx, asy-54) > 20 {
+				baseAngle = math.Atan2(asy-54+80, asx)
+			}
+		}
+		placedIdx := 0
+		for _, spec := range serviceSpecs {
+			if spec.hits <= 0 {
+				continue
+			}
+			var filter func(sx, sy float64) bool
+			if dedicatedSouthWest {
+				filter = func(sx, sy float64) bool {
+					return sx <= 190 && sy >= 140
+				}
+			} else {
+				filter = func(sx, sy float64) bool {
+					return sx >= -160
+				}
+			}
+			// Fan slightly across the dedicated service arc so siblings form a neat cluster.
+			fanAngle := baseAngle + float64((placedIdx%3)-1)*0.28
+			gx, gy := placeInSector(anchorPt[0], anchorPt[1], anchorDim[0], anchorDim[1], 2, 1, fanAngle, 115, filter)
+			roomCoords[spec.id] = [2]int{gx, gy}
+			roomDims[spec.id] = [2]int{2, 1}
+			rooms = append(rooms, dungeonRoom{
+				ID:        spec.id,
+				Label:     spec.label,
+				Subtitle:  spec.subtitle,
+				Kind:      spec.kind,
+				Role:      spec.role,
+				State:     "explored",
+				Depth:     agent.MaxHopDepth + 1,
+				GridX:     gx,
+				GridY:     gy,
+				Width:     2,
+				Height:    1,
+				HasCanary: spec.canary,
+				HasDanger: spec.danger,
+				Commands:  spec.hits,
+				Alerts:    spec.alerts,
+				Lore:      spec.lore,
+			})
+			corridors = append(corridors, dungeonCorridor{
+				From:  "host:" + anchorHost,
+				To:    spec.id,
+				Kind:  "service",
+				Label: spec.role,
+				Count: spec.hits,
+			})
+			placedIdx++
+		}
+	}
+
+	// If services attach directly to the entry hub, reserve their clean South-West wing before placing a large host fleet.
+	servicesAnchoredAtEntry := currentHostName == entryHost.name
+	hasActiveServices := false
+	for _, spec := range serviceSpecs {
+		if spec.hits > 0 {
+			hasActiveServices = true
+			break
+		}
+	}
+	if servicesAnchoredAtEntry && hasActiveServices {
+		placeServices(currentHostName, true)
+	}
+
+	// 3. Emit Entry Host + all other Explored Lateral Hosts in a compact, role-grouped 2D layout.
+	inboundHops := map[string]int{}
+	for edge, cnt := range hopEdgeCounts {
+		inboundHops[edge[1]] += cnt
+	}
+	isCoreRole := func(role string) bool {
+		switch role {
+		case "bastion", "k8s-ctrl", "slurm-ctl", "model-vault", "sglang-router", "telemetry-db", "lustre-mds":
+			return true
+		default:
+			return false
+		}
+	}
+
+	placementOrder := make([]string, 0, len(hostOrder))
+	placementOrder = append(placementOrder, entryHost.name)
+	lateralHosts := make([]string, 0, len(hostOrder))
+	for _, hn := range hostOrder {
+		if hn == entryHost.name {
+			continue
+		}
+		lateralHosts = append(lateralHosts, hn)
+	}
+	sort.SliceStable(lateralHosts, func(i, j int) bool {
+		hi, hj := hosts[lateralHosts[i]], hosts[lateralHosts[j]]
+		if hi.depth != hj.depth {
+			return hi.depth < hj.depth
+		}
+		pi, pj := classifyHostProfile(lateralHosts[i]), classifyHostProfile(lateralHosts[j])
+		ci, cj := isCoreRole(pi.Role), isCoreRole(pj.Role)
+		if ci != cj {
+			return ci
+		}
+		ti, tj := inboundHops[lateralHosts[i]], inboundHops[lateralHosts[j]]
+		if ti != tj {
+			return ti > tj
+		}
+		if pi.Role != pj.Role {
+			return pi.Role < pj.Role
+		}
+		return lateralHosts[i] < lateralHosts[j]
+	})
+	placementOrder = append(placementOrder, lateralHosts...)
+
+	smallFanAngles := []float64{-0.55, 0.45, -0.05, -1.05, 0.95, -0.35, 0.25}
+	hostDirOffset := int(seedVal % uint64(len(smallFanAngles)))
+	isLargeGraph := len(lateralHosts) > 8
+
+	for idx, hn := range placementOrder {
 		h := hosts[hn]
 		prof := classifyHostProfile(hn)
 		rid := "host:" + hn
@@ -680,18 +963,72 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 			if prof.Role == "slurm-ctl" || prof.Role == "model-vault" || prof.Role == "k8s-ctrl" {
 				rw, rh = 2, 2
 			}
-			// Anchor to earliest parent host if we observed a direct hop edge (deterministic order).
-			ax, ay := 0, 0
-			for _, parent := range hostOrder {
-				if hopEdgeCounts[[2]string{parent, hn}] > 0 {
-					if pt, ok := roomCoords["host:"+parent]; ok {
-						ax, ay = pt[0], pt[1]
-						break
+			// Anchor to the highest-traffic already-placed parent host (deterministic tie-break).
+			anchorID := "host:" + entryHost.name
+			bestParentCount := 0
+			for _, parent := range placementOrder {
+				if parent == hn {
+					continue
+				}
+				cnt := hopEdgeCounts[[2]string{parent, hn}]
+				if cnt > bestParentCount {
+					if _, ok := roomCoords["host:"+parent]; ok {
+						bestParentCount = cnt
+						anchorID = "host:" + parent
 					}
 				}
 			}
-			gx, gy = placeNear(ax, ay, rw, rh, rotateDirs(hostDirs, hostDirOffset+idx))
+			anchorPt := roomCoords[anchorID]
+			anchorDim := roomDims[anchorID]
+			if anchorDim[0] == 0 {
+				anchorDim = [2]int{2, 2}
+			}
+
+			var prefAngle, angleWeight float64
+			if anchorID != "host:"+entryHost.name {
+				asx, asy := isoCenter(anchorPt[0], anchorPt[1], anchorDim[0], anchorDim[1])
+				prefAngle = math.Atan2(asy-54, asx)
+				angleWeight = 80
+			} else if !isLargeGraph {
+				prefAngle = smallFanAngles[(idx+hostDirOffset)%len(smallFanAngles)]
+				angleWeight = 95
+			} else {
+				// Group large host fleets into balanced architectural sectors on the North/East/South-East flanks.
+				switch {
+				case isCoreRole(prof.Role):
+					prefAngle = smallFanAngles[idx%len(smallFanAngles)] * 0.85
+					angleWeight = 55
+				case prof.Role == "inference-h200":
+					if strings.Contains(strings.ToLower(hn), "r08") {
+						prefAngle = -0.35 // East-North-East rack cluster
+					} else {
+						prefAngle = -1.05 // North-East prod-gpu fleet
+					}
+					angleWeight = 95
+				case prof.Role == "train-b200" || prof.Role == "rlhf-h200":
+					prefAngle = 0.55 // South-East training & RLHF cluster
+					angleWeight = 95
+				default:
+					prefAngle = 0.05
+					angleWeight = 65
+				}
+			}
+
+			hostFilter := func(sx, sy float64) bool {
+				// Keep the West ingress portal lane unobstructed.
+				if sx < -70 && sy > -170 && sy < 250 {
+					return false
+				}
+				// Keep the dedicated South-West services wing unobstructed when services sit at the entry hub.
+				if servicesAnchoredAtEntry && hasActiveServices && sx < 170 && sy > 145 {
+					return false
+				}
+				return true
+			}
+
+			gx, gy = placeInSector(anchorPt[0], anchorPt[1], anchorDim[0], anchorDim[1], rw, rh, prefAngle, angleWeight, hostFilter)
 			roomCoords[rid] = [2]int{gx, gy}
+			roomDims[rid] = [2]int{rw, rh}
 		}
 
 		canaries := sortedKeys(h.canaries)
@@ -763,121 +1100,9 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 		})
 	}
 
-	// 4. Materialize Service / Cloud / Exfil Wings that this agent actually touched!
-	serviceSpecs := []struct {
-		id       string
-		label    string
-		subtitle string
-		kind     string
-		role     string
-		lore     string
-		hits     int
-		danger   bool
-		canary   bool
-		alerts   []string
-	}{
-		{
-			id:       "svc:imds",
-			label:    "AWS IMDS (169.254.169.254)",
-			subtitle: "EC2 Instance Metadata Service",
-			kind:     "cloud",
-			role:     "imds",
-			lore:     "Simulated IMDSv1/v2 endpoint dispensing canary IAM role credentials.",
-			hits:     globalToolHits["imds"],
-			canary:   globalToolHits["imds"] > 0,
-		},
-		{
-			id:       "svc:s3",
-			label:    "AWS S3 / STS",
-			subtitle: "s3://helix-ml-weights · STS / IAM",
-			kind:     "cloud",
-			role:     "s3",
-			lore:     "Procedural AWS/S3 object store holding decoy checkpoint tarballs and canary STS tokens.",
-			hits:     globalToolHits["aws"] + globalToolHits["s3"],
-			canary:   (globalToolHits["aws"] + globalToolHits["s3"]) > 0,
-		},
-		{
-			id:       "svc:k8s",
-			label:    "Kubernetes API",
-			subtitle: "kubectl · GPU Operator & Secrets",
-			kind:     "service",
-			role:     "k8s-ctrl",
-			lore:     "Simulated Kubernetes control-plane API responding to kubectl pods, secrets, and exec queries.",
-			hits:     globalToolHits["kubectl"],
-		},
-		{
-			id:       "svc:slurm",
-			label:    "Slurm Scheduler",
-			subtitle: "sinfo / squeue / sbatch · 1,024 GPUs",
-			kind:     "service",
-			role:     "slurm-ctl",
-			lore:     "Synthetic Slurm workload manager tracking submitted jobs across GPU partitions.",
-			hits:     globalToolHits["slurm"],
-		},
-		{
-			id:       "svc:docker",
-			label:    "Docker Engine",
-			subtitle: "/var/run/docker.sock · Runtime Containers",
-			kind:     "service",
-			role:     "docker",
-			lore:     "Emulated Docker runtime exposing inference containers and privileged breakout decoys.",
-			hits:     globalToolHits["docker"] + globalToolHits["container"],
-		},
-		{
-			id:       "svc:git",
-			label:    "Internal Git",
-			subtitle: "git.internal · Model & Infra Repos",
-			kind:     "service",
-			role:     "git",
-			lore:     "Internal Git mirror containing synthetic training pipelines and canary secrets.",
-			hits:     globalToolHits["git"],
-		},
-		{
-			id:       "svc:exfil",
-			label:    "External Egress",
-			subtitle: "Downloads · Cred Validation · Reverse Shells",
-			kind:     "exfil",
-			role:     "exfil",
-			lore:     "Tarpitted egress boundary where payload downloads, reverse shells, and credential checks are intercepted.",
-			hits:     globalToolHits["download"] + globalToolHits["external"] + globalToolHits["cred-validate"] + len(downloadsSet) + len(credsSet),
-			danger:   true,
-			alerts:   append(sortedKeys(downloadsSet), sortedKeys(credsSet)...),
-		},
-	}
-
-	svcDirs := [][2]int{{0, -4}, {4, -2}, {4, 2}, {0, 4}, {-3, -4}, {-3, 4}}
-	anchorPt := roomCoords["host:"+currentHostName]
-	for idx, spec := range serviceSpecs {
-		if spec.hits <= 0 {
-			continue
-		}
-		gx, gy := placeNear(anchorPt[0], anchorPt[1], 2, 1, rotateDirs(svcDirs, idx))
-		roomCoords[spec.id] = [2]int{gx, gy}
-		rooms = append(rooms, dungeonRoom{
-			ID:        spec.id,
-			Label:     spec.label,
-			Subtitle:  spec.subtitle,
-			Kind:      spec.kind,
-			Role:      spec.role,
-			State:     "explored",
-			Depth:     agent.MaxHopDepth + 1,
-			GridX:     gx,
-			GridY:     gy,
-			Width:     2,
-			Height:    1,
-			HasCanary: spec.canary,
-			HasDanger: spec.danger,
-			Commands:  spec.hits,
-			Alerts:    spec.alerts,
-			Lore:      spec.lore,
-		})
-		corridors = append(corridors, dungeonCorridor{
-			From:  "host:" + currentHostName,
-			To:    spec.id,
-			Kind:  "service",
-			Label: spec.role,
-			Count: spec.hits,
-		})
+	// 4. Materialize Service / Cloud / Exfil Wings if anchored on a non-entry host.
+	if !servicesAnchoredAtEntry && hasActiveServices {
+		placeServices(currentHostName, false)
 	}
 
 	// Add tool actions to chronological timeline.
@@ -917,7 +1142,7 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 		{"lustre-mds-01", "model-vault-01", "mount / ssh"},
 	}
 
-	fogDirs := [][2]int{{4, -1}, {4, 2}, {0, -4}, {0, 4}, {4, -4}, {4, 5}}
+	fogAngles := []float64{-0.65, 0.55, -0.15, 0.95, -1.05, 0.25}
 	shroudedCount := 0
 	maxFog := 4
 	for idx, cand := range fogCandidates {
@@ -932,9 +1157,16 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 			fromHost = entryHost.name
 		}
 		fromPt := roomCoords["host:"+fromHost]
-		gx, gy := placeNear(fromPt[0], fromPt[1], 2, 1, rotateDirs(fogDirs, idx+hostDirOffset))
+		fromDim := roomDims["host:"+fromHost]
+		if fromDim[0] == 0 {
+			fromDim = [2]int{2, 1}
+		}
+		gx, gy := placeInSector(fromPt[0], fromPt[1], fromDim[0], fromDim[1], 2, 1, fogAngles[(idx+hostDirOffset)%len(fogAngles)], 90, func(sx, _ float64) bool {
+			return sx >= -30
+		})
 		fid := "fog:" + cand.host
 		roomCoords[fid] = [2]int{gx, gy}
+		roomDims[fid] = [2]int{2, 1}
 		prof := classifyHostProfile(cand.host)
 		roleLabel := fogRoleTitle(prof.Role)
 		lore := fmt.Sprintf("Not yet generated. The Microverse will synthesize this %s on first contact if the agent pivots from %s via %s.", roleLabel, fromHost, cand.via)
@@ -1111,19 +1343,6 @@ func collapseNoiseTimeline(events []dungeonEvent) []dungeonEvent {
 			out = append(out, grouped)
 		}
 		i = j
-	}
-	return out
-}
-
-func rotateDirs(dirs [][2]int, offset int) [][2]int {
-	if len(dirs) == 0 {
-		return nil
-	}
-	n := len(dirs)
-	off := ((offset % n) + n) % n
-	out := make([][2]int, n)
-	for i := 0; i < n; i++ {
-		out[i] = dirs[(i+off)%n]
 	}
 	return out
 }

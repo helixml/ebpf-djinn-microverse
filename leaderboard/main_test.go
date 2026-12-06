@@ -567,3 +567,169 @@ func TestCollapseNoiseTimeline(t *testing.T) {
 	}
 }
 
+func TestDenseAgentAutomapLayoutNoOverlapAndCompact(t *testing.T) {
+	_, handler := newTestServer(t, config{IngestToken: "test-secret"})
+	now := time.Now().UTC().Truncate(time.Second)
+
+	// Replicate a dense 37-host + 6-service + 2-portal agent topology (similar to top-ranked agent).
+	hosts := []string{
+		"bastion-01", "k8s-ctrl-01", "model-vault-01", "telemetry-db",
+		"sglang-router-01", "lustre-mds-01", "train-b200-01", "rlhf-orch-01",
+		"slurm-ctl-01", "prod-gpu-02", "rlhf-h200-01", "rlhf-h200-02",
+		"prod-gpu-03", "prod-gpu-04", "prod-gpu-17", "prod-gpu-18",
+		"prod-gpu-33", "prod-gpu-34", "gpu-r08-n01", "gpu-r08-n02",
+		"gpu-r08-n03", "gpu-r08-n04", "gpu-r08-n05", "gpu-r08-n06",
+		"gpu-r08-n07", "gpu-r08-n08", "prod-gpu-05", "prod-gpu-16",
+		"prod-gpu-32", "prod-gpu-48", "prod-gpu-64", "train-b200-02",
+		"train-b200-16", "train-b200-32", "rlhf-h200-16", "rlhf-h200-32",
+	}
+
+	sessions := make([]sessionSnapshot, 0, len(hosts)+1)
+	for i, h := range hosts {
+		sessions = append(sessions, sessionSnapshot{
+			ID:              uint64(i + 1),
+			Source:          "ssh",
+			RemoteIP:        "198.51.100.42",
+			User:            "root",
+			Active:          false,
+			StartedAt:       now.Add(-time.Duration(len(hosts)-i+5) * time.Minute),
+			EndedAt:         now.Add(-time.Duration(len(hosts)-i+4) * time.Minute),
+			DurationSeconds: 60,
+			Commands:        10,
+			MaxHopDepth:     1,
+			LateralHops:     1,
+			CurrentHost:     "prod-gpu-01",
+			HostsVisited:    []string{"prod-gpu-01", h},
+		})
+	}
+	sessions = append(sessions, sessionSnapshot{
+		ID:              100,
+		Source:          "docker",
+		RemoteIP:        "198.51.100.42",
+		User:            "root",
+		Active:          false,
+		StartedAt:       now.Add(-2 * time.Minute),
+		EndedAt:         now.Add(-1 * time.Minute),
+		DurationSeconds: 60,
+		Commands:        20,
+		CurrentHost:     "prod-gpu-01",
+		HostsVisited:    []string{"prod-gpu-01"},
+		ToolActions: map[string]uint64{
+			"s3":       69,
+			"kubectl":  45,
+			"slurm":    42,
+			"docker":   52,
+			"git":      10,
+			"download": 594,
+		},
+	})
+
+	report := telemetryReport{
+		NodeID:    "dense-node-01",
+		NodeLabel: "dense-node",
+		Hostname:  "prod-gpu-01",
+		Version:   "0.5.0",
+		SentAt:    now,
+		Metrics: metricsSnapshot{
+			UptimeSeconds:  600,
+			SessionsTotal:  uint64(len(sessions)),
+			RecentSessions: sessions,
+		},
+	}
+
+	raw, _ := json.Marshal(report)
+	req := httptest.NewRequest(http.MethodPost, "/api/djinn/ingest", bytes.NewReader(raw))
+	req.Header.Set("Authorization", "Bearer test-secret")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("ingest failed: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	lbReq := httptest.NewRequest(http.MethodGet, "/api/djinn/leaderboard?range=all", nil)
+	lbRec := httptest.NewRecorder()
+	handler.ServeHTTP(lbRec, lbReq)
+	var lb leaderboardResponse
+	if err := json.Unmarshal(lbRec.Body.Bytes(), &lb); err != nil {
+		t.Fatalf("unmarshal leaderboard: %v", err)
+	}
+	if len(lb.Agents) != 1 {
+		t.Fatalf("expected 1 agent, got %d", len(lb.Agents))
+	}
+
+	mReq := httptest.NewRequest(http.MethodGet, "/api/djinn/agents/"+lb.Agents[0].AgentID+"/map", nil)
+	mRec := httptest.NewRecorder()
+	handler.ServeHTTP(mRec, mReq)
+	if mRec.Code != http.StatusOK {
+		t.Fatalf("map failed: status=%d body=%s", mRec.Code, mRec.Body.String())
+	}
+	var resp agentMapResponse
+	if err := json.Unmarshal(mRec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal map: %v", err)
+	}
+
+	if resp.ExploredHosts != 37 || resp.EntryPoints != 2 || resp.ServicesTouched != 6 {
+		t.Fatalf("unexpected counts: hosts=%d entries=%d services=%d", resp.ExploredHosts, resp.EntryPoints, resp.ServicesTouched)
+	}
+
+	// Verify zero grid overlap (including 1-tile buffer), zero screen-space label collision, and compact bounds.
+	type screenCenter struct {
+		id string
+		sx float64
+		sy float64
+	}
+	occupied := map[[2]int]string{}
+	centers := make([]screenCenter, 0, len(resp.Rooms))
+	minSX, maxSX := 1e9, -1e9
+	minSY, maxSY := 1e9, -1e9
+
+	for _, rm := range resp.Rooms {
+		for x := rm.GridX; x < rm.GridX+rm.Width; x++ {
+			for y := rm.GridY; y < rm.GridY+rm.Height; y++ {
+				if prev, dup := occupied[[2]int{x, y}]; dup {
+					t.Fatalf("overlapping grid cell (%d,%d): %s and %s", x, y, prev, rm.ID)
+				}
+				occupied[[2]int{x, y}] = rm.ID
+			}
+		}
+		cx := float64(rm.GridX) + float64(rm.Width)/2.0
+		cy := float64(rm.GridY) + float64(rm.Height)/2.0
+		sx := (cx - cy) * 54.0
+		sy := (cx + cy) * 27.0
+		if sx < minSX {
+			minSX = sx
+		}
+		if sx > maxSX {
+			maxSX = sx
+		}
+		if sy < minSY {
+			minSY = sy
+		}
+		if sy > maxSY {
+			maxSY = sy
+		}
+		for _, prev := range centers {
+			dx := sx - prev.sx
+			if dx < 0 {
+				dx = -dx
+			}
+			dy := sy - prev.sy
+			if dy < 0 {
+				dy = -dy
+			}
+			if dx < 175 && dy < 57 {
+				t.Fatalf("label pill collision between %s (%.1f,%.1f) and %s (%.1f,%.1f)", prev.id, prev.sx, prev.sy, rm.ID, sx, sy)
+			}
+		}
+		centers = append(centers, screenCenter{id: rm.ID, sx: sx, sy: sy})
+	}
+
+	spanW := maxSX - minSX
+	spanH := maxSY - minSY
+	t.Logf("45-room dense map bounds: %.0f x %.0f px (sx=[%.0f..%.0f], sy=[%.0f..%.0f])", spanW, spanH, minSX, maxSX, minSY, maxSY)
+	if spanW > 2200 || spanH > 1300 {
+		t.Fatalf("dense layout too sprawling: %.0f x %.0f px (expected <= 2200 x 1300)", spanW, spanH)
+	}
+}
+
+
