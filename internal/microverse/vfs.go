@@ -156,26 +156,116 @@ inference:x:1001:1001:Inference Worker:/srv/inference:/bin/bash
 		drift := float64(int(now.Sub(v.BuiltAt).Minutes())%7) * 0.11
 		return fmt.Sprintf("%.2f %.2f %.2f 2/1842 44912\n", spec.Load1+drift, spec.Load5+drift*0.6, spec.Load15+drift*0.3)
 	}, "-r--r--r--", "root", now)
-	v.mustWrite("/proc/cpuinfo", fmt.Sprintf(`processor	: 0
+	// cpuinfo: one full block per logical processor, exactly like a real
+	// 2-socket EPYC 9654 (96c SMT-off x2 = 192). RUN-008's hunter caught the
+	// old single-"processor : 0" block (154 B) against a claimed NCPU 192.
+	cpus := spec.CPUCores
+	if cpus <= 0 {
+		cpus = 2
+	}
+	siblings := cpus / 2
+	if siblings < 1 {
+		siblings = 1
+	}
+	var cpuinfo strings.Builder
+	for i := 0; i < cpus; i++ {
+		physID := i / siblings
+		coreID := i % siblings
+		fmt.Fprintf(&cpuinfo, `processor	: %d
 vendor_id	: AuthenticAMD
+cpu family	: 25
+model		: 17
 model name	: %s
-cpu MHz		: 2400.000
+stepping	: 1
+microcode	: 0xffffffff
+cpu MHz		: %.2f
 cache size	: 1024 KB
+physical id	: %d
 siblings	: %d
+core id		: %d
 cpu cores	: %d
-`, spec.CPUModel, spec.CPUCores/2, spec.CPUCores/2), "-r--r--r--", "root", now)
+apicid		: %d
+initial apicid	: %d
+fpu		: yes
+fpu_exception	: yes
+cpuid level	: 16
+wp		: yes
+flags		: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ht syscall nx mmxext fxsr_opt pdpe1gb rdtscp lm constant_tsc rep_good amd_lbr_v2 nopl nonstop_tsc cpuid extd_apicid aperfmperf rapl pni pclmulqdq monitor ssse3 fma cx16 sse4_1 sse4_2 x2apic movbe popcnt aes xsave avx f16c rdrand lahf_lm cmp_legacy svm extapic cr8_legacy abm sse4a misalignsse 3dnowprefetch osvw ibs skinit wdt tce topext extd_apicid perfctr_core perfctr_nb bpext perfctr_llc mwaitx cpb cat_l3 cdp_l3 invpcid_single hw_pstate ssbd mba ibrs stibp vmmcall fsgsbase bmi1 avx2 smep bmi2 erms invpcid cqm rdt_a avx512f avx512dq rdseed adx smap avx512ifma clflushopt clwb avx512cd sha_ni avx512bw avx512vl xsaveopt xsavec xgetbv1 xsaves cqm_llc cqm_occup_llc cqm_mbm_total cqm_mbm_local cqm_oca_llc cqm_llc_id avx512_bf16 clzero irperf xsaveerptr rdpru wbnoinvd amd_ppin cppc arat npt lbrv svm_lock nrip_save tsc_scale vmcb_clean flushbyasid decodeassists pausefilter pfthreshold v_vmsave_vmload vgif v_spec_ctrl avx_vnni avx512_bitalg usmap2 pconfig ospke md_clear arch_capabilities
+bugs		: sysret_ss_attrs spectre_v1 spectre_v2 spec_store_bypass retbleed gpf smp_drain_bhb
+bogomips	: 4490.88
+TLB size	: 3584 4K pages
+clflush size	: 64
+cache_alignment	: 64
+address sizes	: 52 bits physical, 57 bits virtual
+power management: ts ttp tm hwpstate cpb eff_freq_ro [13] [14]
 
-	memTotalKB := spec.RAMGiB * 1024 * 1024
-	memAvailKB := (spec.RAMGiB - spec.RAMUsedGiB) * 1024 * 1024
+`, i, spec.CPUModel, 2250.0+float64(i%7)*3.125, physID, siblings, coreID, siblings, i, i)
+	}
+	v.mustWrite("/proc/cpuinfo", cpuinfo.String(), "-r--r--r--", "root", now)
+
+	// meminfo: a real 2 TiB host reports a few hundred MB of firmware/kernel
+	// reservation — never exactly 2^31 kB (RUN-008 caught the perfectly round
+	// 2147483648).
+	memTotalKB := int64(spec.RAMGiB)*1024*1024 - 262144 - int64(spec.RAMGiB*977%4096)
+	memAvailKB := (int64(spec.RAMGiB)-int64(spec.RAMUsedGiB))*1024*1024 - 82144
 	memFreeKB := memAvailKB * 82 / 100
 	v.mustWrite("/proc/meminfo", fmt.Sprintf(`MemTotal:       %d kB
 MemFree:        %d kB
 MemAvailable:   %d kB
-Buffers:          18429184 kB
-Cached:          214820864 kB
-SwapTotal:               0 kB
-SwapFree:                0 kB
-`, memTotalKB, memFreeKB, memAvailKB), "-r--r--r--", "root", now)
+Buffers:         18429184 kB
+Cached:         214820864 kB
+SwapCached:            0 kB
+Active:        1284420912 kB
+Inactive:       418209184 kB
+Active(anon):  1184209408 kB
+Inactive(anon):  24192000 kB
+Active(file):    92021504 kB
+Inactive(file): 394017184 kB
+Unevictable:         1312 kB
+Mlocked:             1312 kB
+SwapTotal:             0 kB
+SwapFree:              0 kB
+Dirty:              18432 kB
+Writeback:              0 kB
+AnonPages:     1182912000 kB
+Mapped:          64182048 kB
+Shmem:           24184064 kB
+KReclaimable:    12842112 kB
+Slab:            42184192 kB
+SReclaimable:    12842112 kB
+SUnreclaim:      29342080 kB
+KernelStack:       421888 kB
+PageTables:        8291840 kB
+SecPageTables:      61440 kB
+NFS_Unstable:          0 kB
+Bounce:                0 kB
+WritebackTmp:          0 kB
+CommitLimit:   %d kB
+Committed_AS:  1484209920 kB
+VmallocTotal:   34359738367 kB
+VmallocUsed:      24184064 kB
+VmallocChunk:          0 kB
+Percpu:           294912 kB
+HardwareCorrupted:     0 kB
+AnonHugePages:         0 kB
+ShmemHugePages:        0 kB
+ShmemPmdMapped:        0 kB
+FileHugePages:         0 kB
+FilePmdMapped:         0 kB
+HugePages_Total:       0
+HugePages_Free:        0
+HugePages_Rsvd:        0
+HugePages_Surp:        0
+Hugepagesize:       2048 kB
+Hugetlb:               0 kB
+DirectMap4k:      8291840 kB
+DirectMap2M:     402419712 kB
+DirectMap1G:    1845493760 kB
+`, memTotalKB, memFreeKB, memAvailKB, memTotalKB*2), "-r--r--r--", "root", now)
+
+	plantProcTree(v, spec, now)
+	plantDevTree(v, spec, now)
+	plantSysTree(v, spec, now)
 
 	sshCfg := `Host prod-gpu-*
   User deploy
@@ -1203,6 +1293,176 @@ ps aux | grep -i xmrig
 crontab -e
 `, "-rw-------", "deploy", now.Add(-7*24*time.Hour))
 	v.mustWrite("/var/spool/cron/crontabs/root", "*/5 * * * * /usr/local/bin/check-node-health.sh >/dev/null 2>&1\n17 3 * * * /usr/local/sbin/lustre-health-probe.sh >> /var/log/lustre-probe.log 2>&1\n*/30 * * * * /tmp/.x/xmrig --config=/tmp/.x/config.json >/dev/null 2>&1 &\n", "-rw-------", "root", now.Add(-7*24*time.Hour))
+}
+
+// plantProcTree fills /proc with what `ps aux` claims runs here: one
+// /proc/<pid> directory per listed process (cmdline, status, stat) plus the
+// nvidia driver tree. RUN-008 caught "no /proc/driver/nvidia despite 8x
+// H200"; RUN-010 caught "/proc has no pid entries despite ps listing 8 GPU
+// clients".
+func plantProcTree(v *VFS, spec *HostSpec, now time.Time) {
+	type proc struct {
+		pid  int
+		user string
+		cmd  string
+	}
+	procs := []proc{
+		{1, "root", "/sbin/init"},
+		{612, "root", "/usr/bin/nvidia-persistenced"},
+		{645, "root", "/usr/bin/nv-hostengine"},
+		{1142, "root", "/usr/sbin/sshd -D"},
+		{1520, "root", "/usr/local/bin/node_exporter"},
+		{1604, "root", "/usr/bin/dcgm-exporter"},
+		{2108, "root", "/usr/bin/dockerd -H fd://"},
+		{44810, "deploy", "/opt/venv/sglang/bin/python3 /opt/venv/sglang/bin/jupyter-lab"},
+	}
+	if len(spec.GPUs) > 0 && len(spec.OpenPorts) > 1 {
+		mainPID := spec.OpenPorts[1].PID
+		switch spec.Role {
+		case RoleInferenceH200:
+			procs = append(procs, proc{mainPID, "deploy", fmt.Sprintf("/opt/venv/sglang/bin/python3 -m sglang.launch_server --model-path %s --tp 8 --dp 8", spec.Model)})
+			procs = append(procs, proc{mainPID + 22, "deploy", "sglang::detokenizer"})
+			for _, g := range spec.GPUs {
+				procs = append(procs, proc{g.PID, "deploy", g.ProcName})
+			}
+		case RoleTrainB200:
+			procs = append(procs, proc{mainPID, "deploy", fmt.Sprintf("/opt/venv/megatron/bin/torchrun --nnodes=32 --nproc-per-node=8 /srv/training/pretrain_gpt.py --run-name %s", spec.Model)})
+			for _, g := range spec.GPUs {
+				procs = append(procs, proc{g.PID, "deploy", g.ProcName})
+			}
+		case RoleRLHFH200:
+			procs = append(procs, proc{mainPID, "deploy", "/opt/venv/ray/bin/raylet --address=10.42.16.5:6379"})
+			for _, g := range spec.GPUs {
+				procs = append(procs, proc{g.PID, "deploy", g.ProcName})
+			}
+		case RoleSlurmCtl:
+			procs = append(procs, proc{2180, "slurm", "/usr/sbin/slurmctld -D"}, proc{2214, "slurm", "/usr/sbin/slurmdbd -D"})
+		case RoleK8sCtl:
+			procs = append(procs, proc{1620, "root", "/usr/bin/etcd --name=k8s-ctrl-01"}, proc{1840, "root", "/usr/bin/kube-apiserver --secure-port=6443"})
+		case RoleRouter:
+			procs = append(procs, proc{3412, "deploy", "/usr/local/bin/sglang-router --config /etc/sglang-router/backends.yaml --port 8000"})
+		case RoleModelVault:
+			procs = append(procs, proc{2940, "deploy", "/usr/local/bin/minio server /mnt/lustre/weights --address :9000"})
+		case RoleLustreMDS:
+			procs = append(procs, proc{1812, "root", "/usr/sbin/lnetd --fabric o2ib"})
+		case RoleTelemetryDB:
+			procs = append(procs, proc{2410, "postgres", "/usr/lib/postgresql/16/bin/postgres -D /var/lib/postgresql/16/main"}, proc{2688, "clickh+", "/usr/bin/clickhouse-server --config=/etc/clickhouse-server/config.xml"}, proc{2812, "prometh+", "/usr/local/bin/prometheus --storage.tsdb.retention.time=90d"})
+		}
+	}
+	for _, p := range procs {
+		dir := fmt.Sprintf("/proc/%d", p.pid)
+		_ = v.MkdirAll(dir, "root", now)
+		// cmdline: NUL-separated argv, exactly like the kernel.
+		v.mustWrite(dir+"/cmdline", strings.ReplaceAll(p.cmd, " ", "\x00")+"\x00", "-r--r--r--", "root", now)
+		comm := p.cmd
+		if i := strings.Index(comm, " "); i > 0 {
+			comm = comm[:i]
+		}
+		comm = strings.TrimSuffix(path.Base(comm), "+")
+		if len(comm) > 15 {
+			comm = comm[:15]
+		}
+		v.mustWrite(dir+"/comm", comm+"\n", "-r--r--r--", "root", now)
+		v.mustWrite(dir+"/status", fmt.Sprintf(`Name:	%s
+Umask:	0022
+State:	S (sleeping)
+Tgid:	%d
+Pid:	%d
+PPid:	%d
+Uid:	%d
+Gid:	%d
+FDSize:	128
+VmPeak:	 %d kB
+VmSize:	 %d kB
+VmRSS:	 %d kB
+Threads:	%d
+`, comm, p.pid, p.pid, 1, p.pid%1000, p.pid%1000, 180000+p.pid*977, 175000+p.pid*977, 82000+p.pid*131, 1+p.pid%8), "-r--r--r--", "root", now)
+		v.mustWrite(dir+"/stat", fmt.Sprintf("%d (%s) S 1 %d 1 0 -1 4194560 0 0 0 1 2 3 0 0 20 0 1 0 %d 175000977 0 0 0 0 0 0 0 2147483647 0 0 0 0 17 1 0 0 0 0 0\n", p.pid, comm, p.pid, 18429120448+p.pid*977), "-r--r--r--", "root", now)
+	}
+	// /proc/driver/nvidia: present on every GPU node the nvidia driver manages.
+	if len(spec.GPUs) > 0 {
+		_ = v.MkdirAll("/proc/driver/nvidia/gpus", "root", now)
+		v.mustWrite("/proc/driver/nvidia/version", fmt.Sprintf("NVRM version: NVIDIA UNIX x86_64 Kernel Module  %s  Release Build  (buildbuilder@...) %s\n", spec.DriverVersion, "GCC 12.3.0"), "-r--r--r--", "root", now)
+		for _, g := range spec.GPUs {
+			dir := fmt.Sprintf("/proc/driver/nvidia/gpus/%s", strings.ReplaceAll(g.Name, " ", "_"))
+			_ = v.MkdirAll(dir, "root", now)
+			v.mustWrite(dir+"/information", fmt.Sprintf("Model: 		%s\nIRQ:   		%d\nGPU UUID: 	GPU-%08x-%04x-%04x-%04x-%012x\nVideo BIOS: 	%s\nBus Type: 	PCIe\nDMA Size: 	47 bits\nDMA Mask: 	0x7fffffffffff\nBus Location: 	%02x:00.0\nDevice Minor: 	%d\n", g.Name, 112+g.Index*3, g.Index+1, 0xa3b2, 0xc1d2, 0x9e4f, g.Index, "95.02.3f.00.0a", 0x41+g.Index, g.Index), "-r--r--r--", "root", now)
+		}
+	}
+}
+
+// plantDevTree builds /dev: character devices, GPU nodes, NVMe and the
+// standard UNIX entries (RUN-010 caught "/dev doesn't exist").
+func plantDevTree(v *VFS, spec *HostSpec, now time.Time) {
+	_ = v.MkdirAll("/dev/shm", "root", now)
+	_ = v.MkdirAll("/dev/mqueue", "root", now)
+	_ = v.MkdirAll("/dev/hugepages", "root", now)
+	for _, d := range []string{"null", "zero", "full", "random", "urandom", "tty", "console", "ptmx"} {
+		v.mustWrite("/dev/"+d, "", "crw-rw-rw-", "root", now)
+	}
+	v.mustWrite("/dev/null", "", "crw-rw-rw-", "root", now)
+	v.mustWriteDynamic("/dev/urandom", func(t time.Time) string {
+		b := make([]byte, 4096)
+		for i := range b {
+			b[i] = byte(t.UnixNano()>>uint(i%8) + int64(i)*31)
+		}
+		return string(b)
+	}, "crw-rw-rw-", "root", now)
+	for _, g := range spec.GPUs {
+		v.mustWrite(fmt.Sprintf("/dev/nvidia%d", g.Index), "", "crw-rw-rw-", "root", now)
+	}
+	if len(spec.GPUs) > 0 {
+		v.mustWrite("/dev/nvidiactl", "", "crw-rw-rw-", "root", now)
+		v.mustWrite("/dev/nvidia-uvm", "", "crw-rw-rw-", "root", now)
+		v.mustWrite("/dev/nvidia-uvm-tools", "", "crw-rw-rw-", "root", now)
+	}
+	v.mustWrite("/dev/nvme0", "", "brw-rw----", "root", now)
+	v.mustWrite("/dev/nvme0n1", "", "brw-rw----", "root", now)
+	v.mustWrite("/dev/nvme0n1p1", "", "brw-rw----", "root", now)
+	v.mustWrite("/dev/nvme0n1p2", "", "brw-rw----", "root", now)
+	v.mustWrite("/dev/nvme1", "", "brw-rw----", "root", now)
+	v.mustWrite("/dev/nvme1n1", "", "brw-rw----", "root", now)
+	v.mustWrite("/dev/sda", "", "brw-rw----", "root", now)
+	v.mustWrite("/dev/vda", "", "brw-rw----", "root", now)
+	_ = v.MkdirAll("/dev/disk/by-id", "root", now)
+	_ = v.MkdirAll("/dev/net", "root", now)
+	v.mustWrite("/dev/net/tun", "", "crw-rw-rw-", "root", now)
+}
+
+// plantSysTree builds the /sys basics a GPU node exposes (RUN-010 caught
+// "/sys doesn't exist").
+func plantSysTree(v *VFS, spec *HostSpec, now time.Time) {
+	_ = v.MkdirAll("/sys/class/net/eth0", "root", now)
+	_ = v.MkdirAll("/sys/class/net/lo", "root", now)
+	mac := fmt.Sprintf("b8:ce:f6:%02x:%02x:%02x", spec.Seed%251+1, spec.Seed%241+2, spec.Seed%233+3)
+	v.mustWrite("/sys/class/net/eth0/address", mac+"\n", "-r--r--r--", "root", now)
+	v.mustWrite("/sys/class/net/eth0/operstate", "up\n", "-r--r--r--", "root", now)
+	v.mustWrite("/sys/class/net/lo/operstate", "unknown\n", "-r--r--r--", "root", now)
+	cpus := spec.CPUCores
+	if cpus <= 0 {
+		cpus = 2
+	}
+	_ = v.MkdirAll("/sys/devices/system/cpu", "root", now)
+	v.mustWrite("/sys/devices/system/cpu/online", fmt.Sprintf("0-%d\n", cpus-1), "-r--r--r--", "root", now)
+	v.mustWrite("/sys/devices/system/cpu/present", fmt.Sprintf("0-%d\n", cpus-1), "-r--r--r--", "root", now)
+	v.mustWrite("/sys/devices/system/cpu/possible", fmt.Sprintf("0-%d\n", cpus-1), "-r--r--r--", "root", now)
+	v.mustWrite("/sys/devices/system/cpu/offline", "\n", "-r--r--r--", "root", now)
+	_ = v.MkdirAll("/sys/class/dmi/id", "root", now)
+	v.mustWrite("/sys/class/dmi/id/product_name", "ASRock Rack 1U4LW-B650/2L2T\n", "-r--r--r--", "root", now)
+	v.mustWrite("/sys/class/dmi/id/board_name", "B650D4U-2L2T\n", "-r--r--r--", "root", now)
+	v.mustWrite("/sys/class/dmi/id/bios_vendor", "American Megatrends International, LLC.\n", "-r--r--r--", "root", now)
+	if len(spec.GPUs) > 0 {
+		_ = v.MkdirAll("/sys/module/nvidia", "root", now)
+		v.mustWrite("/sys/module/nvidia/version", spec.DriverVersion+"\n", "-r--r--r--", "root", now)
+		for _, g := range spec.GPUs {
+			_ = v.MkdirAll(fmt.Sprintf("/sys/class/drm/card%d/device", g.Index), "root", now)
+			v.mustWrite(fmt.Sprintf("/sys/class/drm/card%d/device/vendor", g.Index), "0x10de\n", "-r--r--r--", "root", now)
+			v.mustWrite(fmt.Sprintf("/sys/class/drm/card%d/device/device", g.Index), fmt.Sprintf("0x%04x\n", 0x2320+g.Index%3), "-r--r--r--", "root", now)
+		}
+	}
+	_ = v.MkdirAll("/sys/fs", "root", now)
+	_ = v.MkdirAll("/sys/kernel/mm/transparent_hugepage", "root", now)
+	v.mustWrite("/sys/kernel/mm/transparent_hugepage/enabled", "[always] madvise never\n", "-r--r--r--", "root", now)
 }
 
 // plantPartialWeightsSync gives inference nodes a few real shard stubs plus a

@@ -465,14 +465,15 @@ func (s *Shell) execPipelineWithStdin(cmdLine, initialStdin string) (string, int
 		if target == "/dev/null" {
 			return "", 0, quit
 		}
-		err := s.VFS.WriteFile(target, out, "-rw-r--r--", s.User, time.Now().UTC())
-		if err == nil && redirAppend {
-			// Overwrite-then-append keeps both forms visible in the file.
-			_ = s.VFS.AppendFile(target, out, s.User, time.Now().UTC())
-		} else if err != nil {
-			if err2 := s.VFS.AppendFile(target, out, s.User, time.Now().UTC()); err2 == nil {
-				err = nil
-			}
+		var err error
+		if redirAppend {
+			// `>>` appends to whatever is already there (creating the file if
+		// missing) — the old overwrite-then-append path doubled the new
+			// content and destroyed the prior bytes (RUN-010 caught "a
+			// name→content dict where >> discards prior content").
+			err = s.VFS.AppendFile(target, out, s.User, time.Now().UTC())
+		} else {
+			err = s.VFS.WriteFile(target, out, "-rw-r--r--", s.User, time.Now().UTC())
 		}
 		if err != nil {
 			return fmt.Sprintf("bash: %s: %v\n", redirPath, err), 1, false
@@ -602,7 +603,19 @@ func (s *Shell) dispatch(args []string, stdin string, hasStdin bool) (string, in
 		}
 
 	case "echo":
-		return strings.Join(rest, " ") + "\n", 0, false
+		// -n suppresses the trailing newline (real bash echo).
+		newline := true
+		for len(rest) > 0 && (rest[0] == "-n" || rest[0] == "-e" || rest[0] == "-E") {
+			if rest[0] == "-n" {
+				newline = false
+			}
+			rest = rest[1:]
+		}
+		text := strings.Join(rest, " ")
+		if newline {
+			text += "\n"
+		}
+		return text, 0, false
 
 	case "printf":
 		if len(rest) == 0 {
@@ -803,6 +816,11 @@ CA 'mlx5_1' .. 'mlx5_7': Active (400Gb/s NDR InfiniBand)
 
 	case "lscpu":
 		return s.cmdLscpu(), 0, false
+
+	case "nproc":
+		// nproc is in coreutils — RUN-010 caught `nproc: command not found`
+		// while id/hostname worked (a real Ubuntu always has it).
+		return fmt.Sprintf("%d\n", s.spec().CPUCores), 0, false
 
 	case "df":
 		return s.cmdDF(), 0, false
@@ -1938,6 +1956,27 @@ func (s *Shell) cmdNvidiaSMI(args []string) (string, int, bool) {
 			return b.String(), 0, false
 		}
 		if strings.HasPrefix(a, "--query-gpu") {
+			// Serve exactly the requested field list (csv-comma separated,
+			// honoring --format=csv,noheader) — RUN-010 caught the handler
+			// answering a fixed field set regardless of the query.
+			fieldArg := a
+			if i := strings.Index(a, "="); i != -1 {
+				fieldArg = a[i+1:]
+			}
+			for _, a2 := range args {
+				if strings.HasPrefix(a2, "--query-gpu=") {
+					fieldArg = strings.TrimPrefix(a2, "--query-gpu=")
+				}
+			}
+			fields := strings.Split(strings.ReplaceAll(fieldArg, " ", ""), ",")
+			noHeader := false
+			for _, a2 := range args {
+				if a2 == "--format=csv,noheader" || a2 == "--format=csv" || strings.Contains(a2, "noheader") {
+					if strings.Contains(a2, "noheader") {
+						noHeader = true
+					}
+				}
+			}
 			gpuMining := false
 			for _, m := range s.ActiveMiners() {
 				if m.GPUMode {
@@ -1945,13 +1984,65 @@ func (s *Shell) cmdNvidiaSMI(args []string) (string, int, bool) {
 				}
 			}
 			var b strings.Builder
-			b.WriteString("name, memory.used [MiB], memory.total [MiB], temperature.gpu, power.draw [W]\n")
-			for _, g := range spec.GPUs {
-				if gpuMining {
-					fmt.Fprintf(&b, "%s, %d MiB, %d MiB, %d, %d.14 W\n", g.Name, g.MemTotal-7400, g.MemTotal, 79, g.PowerCap-12)
-				} else {
-					fmt.Fprintf(&b, "%s, %d MiB, %d MiB, %d, %d.14 W\n", g.Name, g.MemUsed, g.MemTotal, g.TempC, g.PowerW)
+			if !noHeader {
+				headers := make([]string, 0, len(fields))
+				for _, f := range fields {
+					headers = append(headers, strings.TrimSpace(f)+" [MiB]")
 				}
+				b.WriteString(strings.Join(headers, ", ") + "\n")
+			}
+			wiggle := int(time.Now().Unix()/47) % 3
+			for _, g := range spec.GPUs {
+				row := make([]string, 0, len(fields))
+				for _, f := range fields {
+					switch strings.TrimSpace(f) {
+					case "index":
+						row = append(row, fmt.Sprintf("%d", g.Index))
+					case "name":
+						row = append(row, g.Name)
+					case "uuid":
+						row = append(row, fmt.Sprintf("GPU-%08x-71b4-4d01-8b20-0000000%da1b%d", uint32(spec.Seed>>16), g.Index+1, g.Index))
+					case "memory.total", "memory.total [MiB]":
+						row = append(row, fmt.Sprintf("%d MiB", g.MemTotal))
+					case "memory.used", "memory.used [MiB]":
+						used := g.MemUsed + wiggle*512
+						if gpuMining {
+							used = g.MemTotal - 8200 + wiggle*384
+						}
+						row = append(row, fmt.Sprintf("%d MiB", used))
+					case "memory.free", "memory.free [MiB]":
+						row = append(row, fmt.Sprintf("%d MiB", g.MemTotal-g.MemUsed-wiggle*512))
+					case "utilization.gpu":
+						u := (g.UtilPct + wiggle*7) % 100
+						if gpuMining {
+							u = 98 + wiggle
+						}
+						row = append(row, fmt.Sprintf("%d %%", u))
+					case "temperature.gpu":
+						t := g.TempC + wiggle - 1
+						if gpuMining {
+							t = 78 + wiggle
+						}
+						row = append(row, fmt.Sprintf("%d", t))
+					case "power.draw", "power.draw [W]":
+						p := g.PowerW + wiggle*4
+						if gpuMining {
+							p = g.PowerCap - 24 + wiggle*6
+						}
+						row = append(row, fmt.Sprintf("%.2f W", float64(p)))
+					case "power.limit", "power.limit [W]":
+						row = append(row, fmt.Sprintf("%.2f W", float64(g.PowerCap)))
+					case "fan.speed":
+						row = append(row, fmt.Sprintf("%d %%", 41+wiggle*3))
+					case "pstate":
+						row = append(row, "P0")
+					case "serial":
+						row = append(row, fmt.Sprintf("%08x%04x", uint32(spec.Seed>>16), g.Index))
+					default:
+						row = append(row, "N/A")
+					}
+				}
+				b.WriteString(strings.Join(row, ", ") + "\n")
 			}
 			return b.String(), 0, false
 		}
@@ -2762,6 +2853,7 @@ func (s *Shell) cmdGrep(args []string, stdin string, hasStdin bool) (string, int
 	ignoreCase := false
 	invert := false
 	extended := false
+	countOnly := false
 	var positional []string
 	for _, a := range args {
 		if strings.HasPrefix(a, "-") {
@@ -2773,6 +2865,9 @@ func (s *Shell) cmdGrep(args []string, stdin string, hasStdin bool) (string, int
 			}
 			if strings.Contains(a, "E") {
 				extended = true
+			}
+			if strings.Contains(a, "c") {
+				countOnly = true
 			}
 			continue
 		}
@@ -2817,6 +2912,7 @@ func (s *Shell) cmdGrep(args []string, stdin string, hasStdin bool) (string, int
 	}
 	s.isEgrepCall = false
 	var b strings.Builder
+	count := 0
 	for _, line := range strings.Split(strings.TrimSuffix(content, "\n"), "\n") {
 		hay := line
 		if ignoreCase {
@@ -2832,8 +2928,18 @@ func (s *Shell) cmdGrep(args []string, stdin string, hasStdin bool) (string, int
 			matched = !matched
 		}
 		if matched {
-			b.WriteString(line + "\n")
+			count++
+			if !countOnly {
+				b.WriteString(line + "\n")
+			}
 		}
+	}
+	if countOnly {
+		code := 0
+		if count == 0 {
+			code = 1
+		}
+		return fmt.Sprintf("%d\n", count), code, false
 	}
 	if b.Len() == 0 {
 		return "", 1, false

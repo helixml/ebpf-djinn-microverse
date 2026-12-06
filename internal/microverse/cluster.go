@@ -103,6 +103,7 @@ const maxCachedHostsPerSession = 64
 
 type Cluster struct {
 	entryHostname string
+	entryIP       string
 	hosts         map[string]*HostState // keyed by canonical IP
 	order         []string
 	knownHosts    map[string]bool
@@ -125,6 +126,7 @@ func NewCluster(entryHostname string) *Cluster {
 	}
 	// Pre-populate entry host so it matches exact prod-gpu-01 profile.
 	entrySpec := c.buildEntrySpec()
+	c.entryIP = entrySpec.IP
 	entryHost := &HostState{
 		Spec: entrySpec,
 		VFS:  NewVFSForHost(entrySpec),
@@ -138,6 +140,9 @@ func NewCluster(entryHostname string) *Cluster {
 }
 
 func (c *Cluster) EntryHost() *HostState {
+	if h, ok := c.hosts[c.entryIP]; ok {
+		return h
+	}
 	return c.hosts["10.42.8.19"]
 }
 
@@ -361,11 +366,35 @@ func hostSeed(key string) uint64 {
 	return binary.BigEndian.Uint64(sum[:8])
 }
 
+// entryHostIP maps an entry hostname to its address in the /etc/hosts
+// cluster map, so a deployment presenting a different node identity (per-
+// node --hostname) stays consistent with the cluster story — the entry IP,
+// the IB address and every host listing agree (RUN-010 caught two different
+// public providers serving the byte-identical prod-gpu-01 identity).
+func entryHostIP(hostname string) (ip, ibip string) {
+	m := reProdGPU.FindStringSubmatch(hostname)
+	if m == nil {
+		return "10.42.8.19", "10.200.8.19"
+	}
+	n, _ := strconv.Atoi(m[1])
+	switch n {
+	case 1, 2, 3, 4:
+		return fmt.Sprintf("10.42.8.%d", 18+n), fmt.Sprintf("10.200.8.%d", 18+n)
+	case 17:
+		return "10.42.8.35", "10.200.8.35"
+	case 33:
+		return "10.42.8.51", "10.200.8.51"
+	default:
+		return "10.42.8.19", "10.200.8.19"
+	}
+}
+
 func (c *Cluster) buildEntrySpec() *HostSpec {
+	ip, ibip := entryHostIP(c.entryHostname)
 	return &HostSpec{
 		Hostname:      c.entryHostname,
-		IP:            "10.42.8.19",
-		IBIP:          "10.200.8.19",
+		IP:            ip,
+		IBIP:          ibip,
 		Role:          RoleInferenceH200,
 		Model:         "/srv/models/DeepSeek-V3-0324",
 		CPUCores:      192,

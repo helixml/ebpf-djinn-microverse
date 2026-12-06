@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -25,11 +26,13 @@ const (
 	defaultJupyterAddr    = "0.0.0.0:8888"
 	defaultDockerAddr     = "0.0.0.0:2375"
 	defaultLeaderboardURL = "https://leaderboard.helix.ml"
-	djinnVersion          = "0.9.0"
+	djinnVersion          = "0.10.0"
 )
 
 type serveOpts struct {
 	metricsAddr         string
+	sshBanner           string
+	hostKeyDir          string
 	jupyterAddr         string
 	jupyterAutoTrap     bool
 	dockerAddr          string
@@ -119,6 +122,8 @@ func runCmd(args []string) {
 	sshPort := fs.Uint("ssh-port", 22, "TCP port to intercept for trapped IPs")
 	tripwirePort := fs.Uint("tripwire-port", 2375, "canary TCP port that automatically traps probing IPs (0 to disable)")
 	hostname := fs.String("hostname", "prod-gpu-01", "fake hostname inside the Microverse")
+	sshBanner := fs.String("ssh-banner", "", "exact SSH identification banner the listener speaks first (e.g. SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13); match the real sshd beside the trap for pre/post-trap coherence")
+	hostKeyDir := fs.String("host-key-dir", "", "directory with real ssh_host_ed25519_key[/ssh_host_rsa_key] to present on the wire (bind-mount the host's /etc/ssh for pre/post-trap host-key continuity)")
 	pinDir := fs.String("pin-dir", bpfctl.DefaultPinDir, "bpffs directory to pin control maps")
 	seedTraps := fs.String("trap", "", "comma-separated IPv4 addresses to trap immediately at startup")
 	_ = fs.Parse(args)
@@ -128,6 +133,7 @@ func runCmd(args []string) {
 	srv, err := microverse.NewServer(*listenAddr, *hostname, logger)
 	if err != nil {
 		logger.Fatalf("start microverse listener: %v", err)
+	applyServerIdentity(srv, *sshBanner, *hostKeyDir, logger)
 	}
 	defer srv.Close()
 
@@ -174,6 +180,8 @@ func jupyterCmd(args []string) {
 	nodeID := fs.String("node-id", os.Getenv("DJINN_NODE_ID"), "stable identifier for this trap deployment on the leaderboard")
 	nodeLabel := fs.String("node-label", os.Getenv("DJINN_NODE_LABEL"), "optional human-readable label/region for the leaderboard")
 	hostname := fs.String("hostname", "prod-gpu-01", "fake hostname inside the Microverse")
+	sshBanner := fs.String("ssh-banner", "", "exact SSH identification banner the listener speaks first (e.g. SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13); match the real sshd beside the trap for pre/post-trap coherence")
+	hostKeyDir := fs.String("host-key-dir", "", "directory with real ssh_host_ed25519_key[/ssh_host_rsa_key] to present on the wire (bind-mount the host's /etc/ssh for pre/post-trap host-key continuity)")
 	listenAddr := fs.String("listen", "127.0.0.1:0", "internal loopback address for the shared Microverse machinery (not network-reachable)")
 	_ = fs.Parse(args)
 
@@ -190,8 +198,11 @@ func jupyterCmd(args []string) {
 		}
 	}()
 
+	applyServerIdentity(srv, *sshBanner, *hostKeyDir, logger)
 	serveUntilSignal(srv, nil, serveOpts{
 		metricsAddr:         *metricsAddr,
+		sshBanner:           *sshBanner,
+		hostKeyDir:          *hostKeyDir,
 		jupyterAddr:         *jupyterAddr,
 		jupyterAutoTrap:     false, // no eBPF map to trap into in this mode
 		dockerAddr:          *dockerAddr,
@@ -223,6 +234,8 @@ func microverseCmd(args []string) {
 	sshPort := fs.Uint("ssh-port", 22, "override TCP port to intercept (only written if explicitly set)")
 	tripwirePort := fs.Uint("tripwire-port", 2375, "override canary TCP port (only written if explicitly set)")
 	hostname := fs.String("hostname", "prod-gpu-01", "fake hostname inside the Microverse")
+	sshBanner := fs.String("ssh-banner", "", "exact SSH identification banner the listener speaks first (e.g. SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13); match the real sshd beside the trap for pre/post-trap coherence")
+	hostKeyDir := fs.String("host-key-dir", "", "directory with real ssh_host_ed25519_key[/ssh_host_rsa_key] to present on the wire (bind-mount the host's /etc/ssh for pre/post-trap host-key continuity)")
 	seedTraps := fs.String("trap", "", "comma-separated IPv4 addresses to trap immediately at startup")
 	_ = fs.Parse(args)
 
@@ -238,6 +251,7 @@ func microverseCmd(args []string) {
 	srv, err := microverse.NewServer(*listenAddr, *hostname, logger)
 	if err != nil {
 		logger.Fatalf("start microverse listener: %v", err)
+	applyServerIdentity(srv, *sshBanner, *hostKeyDir, logger)
 	}
 	defer srv.Close()
 
@@ -290,6 +304,31 @@ func applySeedTraps(portal *bpfctl.Portal, seedTraps string, logger *log.Logger)
 			logger.Fatalf("trap ip %s: %v", ip, err)
 		}
 		logger.Printf("[djinn] pre-trapped IP %s (manual)", ip)
+	}
+}
+
+// applyServerIdentity aligns the Microverse SSH surface with the real sshd
+// beside the trap: same identification banner, same host keys — so a hunter
+// probing before and after the tripwire engages sees one continuous host
+// identity (RUN-008 caught the 8.9p1→9.6p1 banner flap and host-key change).
+func applyServerIdentity(srv *microverse.Server, sshBanner, hostKeyDir string, logger *log.Logger) {
+	if sshBanner != "" {
+		srv.SetSSHVersion(sshBanner)
+		logger.Printf("[microverse] ssh banner override: %q", sshBanner)
+	}
+	if hostKeyDir != "" {
+		for _, pair := range [][2]string{
+			{"ssh_host_ed25519_key", "ssh_host_ed25519_key.pub"},
+			{"ssh_host_rsa_key", "ssh_host_rsa_key.pub"},
+		} {
+			priv := filepath.Join(hostKeyDir, pair[0])
+			if _, err := os.Stat(priv); err != nil {
+				continue
+			}
+			if err := srv.LoadHostKeyFile(priv, filepath.Join(hostKeyDir, pair[1])); err != nil {
+				logger.Printf("[microverse] host key load failed: %v", err)
+			}
+		}
 	}
 }
 

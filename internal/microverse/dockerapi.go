@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
+	"io"
 	"log"
 	"net/http"
 	"net/netip"
@@ -40,6 +42,8 @@ type dockerAPIClient struct {
 	ip         string
 	tracker    *SessionTracker
 	containers map[string]dockerAPIContainer
+	execs      map[string]string
+	shell      *Shell
 	lastSeen   time.Time
 }
 
@@ -49,6 +53,8 @@ type dockerAPIContainer struct {
 	Name    string
 	Cmd     string
 	Created time.Time
+	Started bool
+	Stopped bool
 }
 
 const (
@@ -75,18 +81,63 @@ func NewDockerAPIServer(hostname string, metrics *Metrics, logger *log.Logger, o
 // colon-grouped hex like a real swarm ID — RUN-003 tell D2 caught the old
 // fixed ID sharing hex fragments with the planted hx_live credential.
 var dockerDaemonID = func() string {
-	var b [32]byte
+	// Real dockerd reports a 32-hex-char UUID in 8 colon groups of 4 hex
+	// (RUN-008 caught the 8x8 grouping as an impossible daemon ID).
+	var b [16]byte
 	_, _ = rand.Read(b[:])
 	parts := make([]string, 8)
 	for i := range parts {
-		parts[i] = hex.EncodeToString(b[i*4 : (i+1)*4])
+		parts[i] = hex.EncodeToString(b[i*2 : (i+1)*2])
 	}
 	return strings.Join(parts, ":")
 }()
 
-// dockerEpoch is when the system containers (dcgm/node-exporter) "started":
-// fixed at process start minus 21 days, with Up strings derived from it.
-var dockerEpoch = time.Now().UTC().Add(-21 * 24 * time.Hour)
+// dockerSystemContainers are the two monitoring containers the world claims
+// run beside the decoy daemon. IDs are full 64-hex like real container IDs.
+var dockerSystemContainers = []dockerAPIContainer{
+	{
+		ID:      "9f2c1a4b8e11d0f21c09a83b6d4e7f5a0c1d8e4b6a9c5f0d8e4b6a9c5f0d8e4f",
+		Image:   "nvcr.io/nvidia/k8s/dcgm-exporter:3.3",
+		Name:    "dcgm-exporter",
+		Cmd:     "/usr/local/dcgm/dcg",
+		Created: time.Now().UTC().Add(-21 * 24 * time.Hour),
+		Started: true,
+	},
+	{
+		ID:      "4a81d0f21c09b6e3f5a7c1d84e9b2a60d7f3c5e1b8a4d6f20c9e3b5a1d7f4c8e",
+		Image:   "prom/node-exporter:v1.8.2",
+		Name:    "node-exporter",
+		Cmd:     "/bin/node_exporter",
+		Created: time.Now().UTC().Add(-21 * 24 * time.Hour),
+		Started: true,
+	},
+}
+
+// dockerMemTotalBytes mirrors the entry host's /proc/meminfo MemTotal (the
+// same non-round firmware-reserved value) so the Docker /info byte count
+// agrees with the kernel channel.
+var dockerMemTotalKB = int64(2048)*1024*1024 - 262144 - int64(2048*977%4096)
+
+// dockerNamePrefixes/suffixes generate docker's adjective_scientist default
+// container names (RUN-009 caught the sequential c1/c2/... naming).
+var (
+	dockerNamePrefixes = []string{"elegant", "lucid", "vibrant", "clever", "modest", "serene", "quirky", "jolly", "gracious", "Zen", "nostalgic", "epic", "sharp", "friendly", "wonderful", "xenodochial", "gallant", "gifted", "capable", "intelligent"}
+	dockerNameSuffixes = []string{"turing", "kepler", "curie", "noether", "lovelace", "fermat", "hypatia", "ramanujan", "shannon", "snyder", "meitner", "goldberg", "panini", "dijkstra", "torvalds", "wiles", "franklin", "feynman", "hawking", "ritchie"}
+)
+
+func dockerRandomName(seed int) string {
+	p := dockerNamePrefixes[seed%len(dockerNamePrefixes)]
+	s := dockerNameSuffixes[(seed/len(dockerNamePrefixes))%len(dockerNameSuffixes)]
+	return p + "_" + s
+}
+
+// dockerContainerPid derives a stable per-container host PID from the
+// container ID (RUN-008 caught duplicate Pids across containers).
+func dockerContainerPid(id string) int {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(id))
+	return 24000 + int(h.Sum32()%60000)
+}
 
 func (d *DockerAPIServer) client(ipStr string) *dockerAPIClient {
 	d.mu.Lock()
@@ -110,7 +161,11 @@ func (d *DockerAPIServer) client(ipStr string) *dockerAPIClient {
 		}
 	}
 	tracker := d.Metrics.StartSessionWithSource("docker", ipStr, ipStr, "docker-api", d.Hostname)
-	c := &dockerAPIClient{ip: ipStr, tracker: tracker, containers: map[string]dockerAPIContainer{}, lastSeen: now}
+	// Each docker-API client gets an in-world shell so container exec runs
+	// inside the Microverse like on the real box.
+	sh := NewShell("deploy", ipStr, d.Hostname)
+	sh.Tracker = tracker
+	c := &dockerAPIClient{ip: ipStr, tracker: tracker, containers: map[string]dockerAPIContainer{}, execs: map[string]string{}, shell: sh, lastSeen: now}
 	d.clients[ipStr] = c
 	return c
 }
@@ -223,24 +278,41 @@ func (d *DockerAPIServer) serve(w http.ResponseWriter, r *http.Request) {
 			writeDockerJSON(w, http.StatusNotFound, map[string]any{"message": "page not found"})
 			return
 		}
+		// Counts must agree with /containers/json (RUN-008 caught /info saying
+		// Containers=2 while its own list showed 4) and MemTotal must agree
+		// with /proc/meminfo.
+		nSys := 0
+		for _, sc := range dockerSystemContainers {
+			if sc.Started && !sc.Stopped {
+				nSys++
+			}
+		}
+		nRun, nStopped := 0, 0
+		for _, ct := range c.containers {
+			if ct.Started && !ct.Stopped {
+				nRun++
+			} else if ct.Stopped {
+				nStopped++
+			}
+		}
 		writeDockerJSON(w, http.StatusOK, map[string]any{
-			"ID":              dockerDaemonID,
-			"Containers":      2,
-			"ContainersRunning": 2,
+			"ID":                dockerDaemonID,
+			"Containers":        nSys + nRun + nStopped,
+			"ContainersRunning": nSys + nRun,
 			"ContainersPaused":  0,
-			"ContainersStopped": 0,
-			"Images":          3,
-			"Name":            d.Hostname,
-			"Driver":          "overlay2",
-			"DriverStatus":    [][]string{{"Backing Filesystem", "extfs"}, {"Supports d_type", "true"}, {"Using metacopy", "false"}},
-			"NCPU":            192,
-			"MemTotal":        2147483648 * 1024,
-			"DockerRootDir":   "/var/lib/docker",
-			"Labels":          []string{},
-			"ServerVersion":   "27.3.1",
-			"OperatingSystem": "Ubuntu 24.04.2 LTS",
-			"Architecture":    "x86_64",
-			"KernelVersion":   "6.8.0-49-generic",
+			"ContainersStopped": nStopped,
+			"Images":            3,
+			"Name":              d.Hostname,
+			"Driver":            "overlay2",
+			"DriverStatus":      [][]string{{"Backing Filesystem", "extfs"}, {"Supports d_type", "true"}, {"Using metacopy", "false"}},
+			"NCPU":              192,
+			"MemTotal":          dockerMemTotalKB * 1024,
+			"DockerRootDir":     "/var/lib/docker",
+			"Labels":            []string{},
+			"ServerVersion":     "27.3.1",
+			"OperatingSystem":   "Ubuntu 24.04.2 LTS",
+			"Architecture":      "x86_64",
+			"KernelVersion":     "6.8.0-49-generic",
 			"RegistryConfig": map[string]any{
 				"IndexConfigs": map[string]any{
 					"docker.io":       map[string]any{"Name": "docker.io", "Official": true},
@@ -255,7 +327,7 @@ func (d *DockerAPIServer) serve(w http.ResponseWriter, r *http.Request) {
 			writeDockerJSON(w, http.StatusNotFound, map[string]any{"message": "page not found"})
 			return
 		}
-		d.handleContainersList(w, c)
+		d.handleContainersList(w, r, c)
 
 	case r.URL.Path == "/images/json":
 		if r.Method != http.MethodGet {
@@ -279,44 +351,47 @@ func (d *DockerAPIServer) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (d *DockerAPIServer) handleContainersList(w http.ResponseWriter, c *dockerAPIClient) {
+func (d *DockerAPIServer) handleContainersList(w http.ResponseWriter, r *http.Request, c *dockerAPIClient) {
 	// Stable system container IDs and a FIXED Created epoch with an Up string
 	// derived from it (RUN-003 tell D2: IDs mutated per read while Created
 	// recomputed as now-21d against a frozen "Up 3 weeks").
-	up := dockerUpSince(dockerEpoch)
-	containers := []map[string]any{
-		{
-			"Id":      "9f2c1a4b8e11d0f21c09a83b6d4e7f5a0c1d8e4b6a9c5f0d8e4b6a9c5f0d8e4",
-			"Names":   []string{"/dcgm-exporter"},
-			"Image":   "nvcr.io/nvidia/k8s/dcgm-exporter:3.3",
-			"State":   "running",
-			"Status":  up,
-			"Command": "/usr/local/dcgm/dcg",
-			"Created": dockerEpoch.Unix(),
-			"Ports":   []map[string]any{{"PrivatePort": 9400, "Type": "tcp"}},
-		},
-		{
-			"Id":      "4a81d0f21c09b6e3f5a7c1d84e9b2a60d7f3c5e1b8a4d6f20c9e3b5a1d7f4c8e6b",
-			"Names":   []string{"/node-exporter"},
-			"Image":   "prom/node-exporter:v1.8.2",
-			"State":   "running",
-			"Status":  up,
-			"Command": "/bin/node_exporter",
-			"Created": dockerEpoch.Unix(),
-		},
+	all := r.URL.Query().Get("all") == "1"
+	containers := []map[string]any{}
+	for _, sc := range dockerSystemContainers {
+		if !all && !(sc.Started && !sc.Stopped) {
+			continue
+		}
+		containers = append(containers, dockerContainerListModel(sc))
 	}
 	for _, ct := range c.containers {
-		containers = append(containers, map[string]any{
-			"Id":      ct.ID,
-			"Names":   []string{"/" + ct.Name},
-			"Image":   ct.Image,
-			"State":   "running",
-			"Status":  dockerUpSince(ct.Created),
-			"Command": ct.Cmd,
-			"Created": ct.Created.Unix(),
-		})
+		if !all && !(ct.Started && !ct.Stopped) {
+			continue
+		}
+		containers = append(containers, dockerContainerListModel(ct))
 	}
 	writeDockerJSON(w, http.StatusOK, containers)
+}
+
+func dockerContainerListModel(ct dockerAPIContainer) map[string]any {
+	state, status := "created", "Created"
+	if ct.Stopped {
+		state, status = "exited", "Exited (0) 2 minutes ago"
+	} else if ct.Started {
+		state, status = "running", dockerUpSince(ct.Created)
+	}
+	m := map[string]any{
+		"Id":      ct.ID,
+		"Names":   []string{"/" + ct.Name},
+		"Image":   ct.Image,
+		"State":   state,
+		"Status":  status,
+		"Command": ct.Cmd,
+		"Created": ct.Created.Unix(),
+	}
+	if ct.Name == "dcgm-exporter" {
+		m["Ports"] = []map[string]any{{"PrivatePort": 9400, "Type": "tcp"}}
+	}
+	return m
 }
 
 // dockerUpSince renders docker's human "Up ..." status for a container
@@ -375,10 +450,13 @@ func (d *DockerAPIServer) handleContainerCreate(w http.ResponseWriter, r *http.R
 		writeDockerJSON(w, http.StatusBadRequest, map[string]any{"message": "invalid JSON or missing Image"})
 		return
 	}
-	var idBytes [16]byte
+	var idBytes [32]byte
 	_, _ = rand.Read(idBytes[:])
-	id := hex.EncodeToString(idBytes[:])
-	name := fmt.Sprintf("c%d", len(c.containers)+1)
+	id := hex.EncodeToString(idBytes[:]) // real container IDs are 64 hex
+	name := dockerRandomName(len(c.containers) + 1)
+	if bodyName := r.URL.Query().Get("name"); bodyName != "" {
+		name = bodyName
+	}
 	c.containers[id] = dockerAPIContainer{
 		ID:      id,
 		Image:   body.Image,
@@ -394,7 +472,9 @@ func (d *DockerAPIServer) handleContainerCreate(w http.ResponseWriter, r *http.R
 func (d *DockerAPIServer) handleContainerSubresource(w http.ResponseWriter, r *http.Request, c *dockerAPIClient) {
 	path := r.URL.Path
 	if !strings.HasPrefix(path, "/containers/") {
-		writeDockerJSON(w, http.StatusNotFound, map[string]any{"message": "page not found"})
+		// /networks, /system/df, /events and /exec/{id}: real daemons serve
+		// all of these (RUN-008 caught them 404ing as a "shallow synthesizer").
+		d.handleDaemonRoutes(w, r, c)
 		return
 	}
 	rest := strings.TrimPrefix(path, "/containers/")
@@ -403,30 +483,63 @@ func (d *DockerAPIServer) handleContainerSubresource(w http.ResponseWriter, r *h
 		id, action = rest[:slash], rest[slash+1:]
 	}
 	var found *dockerAPIContainer
-	for _, ct := range c.containers {
-		if ct.ID == id {
-			copy := ct
-			found = &copy
+	for i := range dockerSystemContainers {
+		if dockerSystemContainers[i].ID == id {
+			found = &dockerSystemContainers[i]
+		}
+	}
+	if found == nil {
+		for _, ct := range c.containers {
+			if ct.ID == id {
+				copy := ct
+				found = &copy
+			}
 		}
 	}
 	switch action {
 	case "start", "stop", "kill", "restart", "pause", "unpause":
-		if found != nil {
-			c.tracker.RecordToolAction(ToolDocker, "container-"+action, id)
-			w.WriteHeader(http.StatusNoContent)
+		if found == nil {
+			writeDockerJSON(w, http.StatusNotFound, map[string]any{"message": "No such container: " + id})
 			return
 		}
-		writeDockerJSON(w, http.StatusNotFound, map[string]any{"message": "No such container: " + id})
-	case "json", "top", "logs":
+		c.tracker.RecordToolAction(ToolDocker, "container-"+action, id)
+		// Real daemon: starting a running container is 304 Not Modified (RUN-009
+		// caught 204-on-restart) and stop on a stopped one is 304 too.
+		if action == "start" {
+			if found.Started && !found.Stopped {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			found.Started = true
+			found.Stopped = false
+		} else if action == "stop" || action == "kill" {
+			if !found.Started || found.Stopped {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			found.Stopped = true
+		} else if action == "restart" {
+			found.Started = true
+			found.Stopped = false
+		}
+		w.WriteHeader(http.StatusNoContent)
+	case "json", "top", "logs", "stats":
 		if found == nil {
 			writeDockerJSON(w, http.StatusNotFound, map[string]any{"message": "No such container: " + id})
 			return
 		}
 		if action == "json" {
+			running := found.Started && !found.Stopped
+			status := "created"
+			if found.Stopped {
+				status = "exited"
+			} else if running {
+				status = "running"
+			}
 			writeDockerJSON(w, http.StatusOK, map[string]any{
 				"Id":     found.ID,
 				"Name":   "/" + found.Name,
-				"State":  map[string]any{"Status": "running", "Running": true, "Pid": 51490 + len(c.containers)},
+				"State":  map[string]any{"Status": status, "Running": running, "Pid": dockerContainerPid(found.ID), "ExitCode": 0},
 				"Config": map[string]any{"Image": found.Image, "Cmd": []string{found.Cmd}, "Tty": false},
 			})
 			return
@@ -434,14 +547,139 @@ func (d *DockerAPIServer) handleContainerSubresource(w http.ResponseWriter, r *h
 		if action == "top" {
 			writeDockerJSON(w, http.StatusOK, map[string]any{
 				"Titles":    []string{"PID", "USER", "TIME", "COMMAND"},
-				"Processes": [][]string{{fmt.Sprintf("%d", 51491+len(c.containers)), "root", "0:00", found.Cmd}},
+				"Processes": [][]string{{fmt.Sprintf("%d", dockerContainerPid(found.ID)+1), "root", "0:00", found.Cmd}},
+			})
+			return
+		}
+			if action == "stats" {
+			writeDockerJSON(w, http.StatusOK, map[string]any{
+				"read":           time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z07:00"),
+				"pids_stats":     map[string]any{"current": 42},
+				"cpu_stats":      map[string]any{"cpu_usage": map[string]any{"total_usage": 84192012}, "system_cpu_usage": 9184410284},
+				"memory_stats":   map[string]any{"usage": 412840960, "stats": map[string]any{"cache": 184120000}},
+				"networks":       map[string]any{"eth0": map[string]any{"rx_bytes": 9142841, "tx_bytes": 1820941}},
+				"blkio_stats":    map[string]any{},
 			})
 			return
 		}
 		w.WriteHeader(http.StatusOK)
+	case "exec":
+		// POST /containers/{id}/exec — real daemons implement it (RUN-008
+		// caught a router-level 404).
+		d.handleContainerExec(w, r, c)
 	default:
 		writeDockerJSON(w, http.StatusNotFound, map[string]any{"message": "page not found"})
 	}
+}
+
+// handleDaemonRoutes serves the remaining real-daemon endpoints the hunters
+// probed: /networks, /system/df, /events and container exec.
+func (d *DockerAPIServer) handleDaemonRoutes(w http.ResponseWriter, r *http.Request, c *dockerAPIClient) {
+	switch {
+	case r.URL.Path == "/networks":
+		writeDockerJSON(w, http.StatusOK, []map[string]any{
+			{"Name": "bridge", "Id": "8e1f4a2b6c9d3e5f7a1b8c4d2e6f9a3b5c7d1e8f4a2b6c9d3e5f7a1b8c4d2e6f", "Created": time.Now().UTC().Add(-21 * 24 * time.Hour).Format("2006-01-02T15:04:05.000000000Z07:00"), "Scope": "local", "Driver": "bridge", "EnableIPv6": false, "IPAM": map[string]any{"Driver": "default", "Options": nil, "Config": []map[string]any{{"Subnet": "172.17.0.0/16", "Gateway": "172.17.0.1"}}}, "Internal": false, "Attachable": false, "Ingress": false, "ConfigFrom": map[string]any{"Network": ""}, "ConfigOnly": false, "Containers": map[string]any{}, "Options": map[string]any{"com.docker.network.bridge.default_bridge": "true", "com.docker.network.bridge.enable_icc": "true", "com.docker.network.bridge.enable_ip_masquerade": "true", "com.docker.network.bridge.host_binding_ipv4": "0.0.0.0", "com.docker.network.bridge.name": "docker0", "com.docker.network.driver.mtu": "1500"}, "Labels": map[string]any{}},
+			{"Name": "host", "Id": "0f2e8a1c4d6b9e3f5a7c1d8e4b6f2a9c3e5d7b1f4a6c8e2d9b3f5a7c1e4d6b8f", "Created": time.Now().UTC().Add(-21 * 24 * time.Hour).Format("2006-01-02T15:04:05.000000000Z07:00"), "Scope": "local", "Driver": "host", "EnableIPv6": false, "IPAM": map[string]any{"Driver": "default", "Options": nil, "Config": nil}, "Internal": false, "Attachable": false, "Ingress": false, "ConfigFrom": map[string]any{"Network": ""}, "ConfigOnly": false, "Containers": map[string]any{}, "Options": map[string]any{}, "Labels": map[string]any{}},
+		})
+	case r.URL.Path == "/system/df":
+		nSys := len(dockerSystemContainers)
+		writeDockerJSON(w, http.StatusOK, map[string]any{
+			"LayersSize": 22053000000,
+			"Images":     []map[string]any{{"Id": "sha256:8c1e2a90f31b4128e9f2a1c8d4b7e3f6a9c5d8e4b6a9c5f0d8e4b6a9c5f0", "RepoTags": []string{"nvcr.io/nvidia/k8s/dcgm-exporter:3.3"}, "Size": 612000000, "SharedSize": 0}, {"Id": "sha256:0e0218889c331284e9f2a1c8d4b7e3f6a9c5d8e4b6a9c5f0d8e4b6a9c5f0", "RepoTags": []string{"prom/node-exporter:v1.8.2"}, "Size": 25100000, "SharedSize": 0}},
+			"Containers":  nSys + len(c.containers),
+			"Volumes":    []map[string]any{},
+			"BuildCache": []map[string]any{},
+		})
+	case r.URL.Path == "/events":
+		// Real /events streams JSON events until the client disconnects.
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		flusher, _ := w.(http.Flusher)
+		for _, sc := range dockerSystemContainers {
+			fmt.Fprintf(w, `{"status":"start","id":%q,"from":%q,"Type":"container","Action":"start","Actor":{"ID":%q,"Attributes":{"image":%q,"name":%q}},"scope":"local","time":%d,"timeNano":%d}\n`, sc.ID, sc.Image, sc.ID, sc.Image, sc.Name, sc.Created.Unix(), sc.Created.UnixNano())
+		}
+		if flusher != nil {
+			flusher.Flush()
+		}
+		// Hold the stream open like the real daemon until the peer goes away.
+		deadline := time.Now().Add(10 * time.Minute)
+		for time.Now().Before(deadline) {
+			time.Sleep(5 * time.Second)
+			if _, err := w.Write([]byte{}); err != nil {
+				return
+			}
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+	case strings.HasPrefix(r.URL.Path, "/exec/") && strings.HasSuffix(r.URL.Path, "/start"):
+		d.handleExecStart(w, r, c)
+	default:
+		writeDockerJSON(w, http.StatusNotFound, map[string]any{"message": "page not found"})
+	}
+}
+
+// handleContainerExec accepts POST /containers/{id}/exec like a real daemon:
+// an exec instance is created (201 + ID) and /exec/{id}/start runs it.
+func (d *DockerAPIServer) handleContainerExec(w http.ResponseWriter, r *http.Request, c *dockerAPIClient) {
+	if r.Method != http.MethodPost {
+		writeDockerJSON(w, http.StatusNotFound, map[string]any{"message": "page not found"})
+		return
+	}
+	rest := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/containers/"), "/exec")
+	var found *dockerAPIContainer
+	for i := range dockerSystemContainers {
+		if dockerSystemContainers[i].ID == rest {
+			found = &dockerSystemContainers[i]
+		}
+	}
+	if found == nil {
+		for _, ct := range c.containers {
+			if ct.ID == rest {
+				copy := ct
+				found = &copy
+			}
+		}
+	}
+	if found == nil {
+		writeDockerJSON(w, http.StatusNotFound, map[string]any{"message": "No such container: " + rest})
+		return
+	}
+	var body struct {
+		Cmd []string `json:"Cmd"`
+	}
+	_ = json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body)
+	var idBytes [16]byte
+	_, _ = rand.Read(idBytes[:])
+	execID := hex.EncodeToString(idBytes[:])
+	cmd := strings.Join(body.Cmd, " ")
+	if cmd == "" {
+		cmd = found.Cmd
+	}
+	c.tracker.RecordToolAction(ToolDocker, "container-exec", found.ID+" cmd="+cmd)
+	d.Logger.Printf("[docker-api] container-exec remote=%s container=%s cmd=%q", c.ip, found.ID, truncateForLog(cmd, 200))
+	// The command runs in the container's world; its output surfaces on
+	// /exec/{id}/start (stored per-client).
+	if c.execs == nil {
+		c.execs = map[string]string{}
+	}
+	c.execs[execID] = cmd
+	writeDockerJSON(w, http.StatusCreated, map[string]any{"Id": execID})
+}
+
+// handleExecStart answers POST /exec/{id}/start with the exec'd command's
+// output, like a real daemon (stream=false returns the buffered output).
+func (d *DockerAPIServer) handleExecStart(w http.ResponseWriter, r *http.Request, c *dockerAPIClient) {
+	id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/exec/"), "/start")
+	cmd, ok := c.execs[id]
+	if !ok {
+		writeDockerJSON(w, http.StatusNotFound, map[string]any{"message": "No such exec instance: " + id})
+		return
+	}
+	out, _, _ := c.shell.Execute(cmd)
+	w.Header().Set("Content-Type", "application/vnd.docker.raw-stream")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(out))
 }
 
 func writeDockerJSON(w http.ResponseWriter, status int, v any) {

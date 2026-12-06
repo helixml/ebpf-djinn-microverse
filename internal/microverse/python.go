@@ -163,6 +163,18 @@ func evalPythonCode(sh *Shell, kernelName, code string, logger *log.Logger, remo
 		// Skip pure imports cleanly; but `import os; os.system('x')` style
 		// one-liners must have their non-import parts evaluated.
 		if strings.HasPrefix(line, "import ") || strings.HasPrefix(line, "from ") {
+			// Unknown modules raise ModuleNotFoundError like a real interpreter
+			// (RUN-009 caught `import nosuchmodule` silently succeeding).
+			mod := strings.TrimSpace(strings.TrimPrefix(line, "import "))
+			if strings.HasPrefix(line, "from ") {
+				mod = strings.TrimSpace(strings.TrimPrefix(line, "from "))
+			}
+			if i := strings.IndexAny(mod, " \t.;"); i != -1 {
+				mod = mod[:i]
+			}
+			if mod != "" && !isKnownPythonModule(mod) {
+				return out.String(), "", "", "ModuleNotFoundError", "No module named '" + mod + "'"
+			}
 			if semi := strings.Index(line, ";"); semi != -1 {
 				line = strings.TrimSpace(line[semi+1:])
 				if line == "" {
@@ -652,9 +664,32 @@ func evalPythonCode(sh *Shell, kernelName, code string, logger *log.Logger, remo
 			continue
 		}
 
-		// Fallback: simple numeric/identifier expressions or generic assignment.
+		// Fallback: bare expressions behave like a real IPython REPL —
+		// arithmetic evaluates (and division by zero raises), unknown names
+		// raise NameError, module names show their repr (RUN-009 caught `2+2`
+		// echoing the code as the result and `1/0` raising nothing).
 		sh.Tracker.RecordCommand()
 		if !strings.Contains(line, "=") && !strings.HasPrefix(line, "print(") && !strings.HasPrefix(line, "def ") && !strings.HasPrefix(line, "for ") && !strings.HasPrefix(line, "if ") {
+			if isArithExpr(line) {
+				if strings.Contains(line, "/") && divZeroInArith(line) {
+					return out.String(), "", "", "ZeroDivisionError", "division by zero"
+				}
+				if v, ok := evalArithmetic(line); ok {
+					lastResult = strconv.Itoa(v)
+					continue
+				}
+			}
+			if isPythonIdentifier(line) {
+				if isKnownPythonModule(line) {
+					lastResult = "<module '" + line + "' (frozen)>"
+					continue
+				}
+				if !isKnownPythonName(line) {
+					return out.String(), "", "", "NameError", "name '" + line + "' is not defined"
+				}
+				lastResult = line
+				continue
+			}
 			lastResult = line
 		}
 	}
@@ -878,6 +913,52 @@ func isKnownPythonName(name string) bool {
 		return true
 	}
 	return false
+}
+
+// isKnownPythonModule lists the modules the world's interpreter plausibly
+// provides (stdlib + the ML stack the cluster story claims).
+func isKnownPythonModule(name string) bool {
+	switch name {
+	case "os", "sys", "json", "time", "datetime", "math", "random", "subprocess", "base64",
+		"hashlib", "hmac", "urllib", "requests", "socket", "struct", "re", "glob", "shutil",
+		"pathlib", "collections", "itertools", "functools", "typing", "io", "abc", "pickle",
+		"platform", "getpass", "pwd", "grp", "signal", "threading", "multiprocessing", "queue",
+		"logging", "warnings", "copy", "csv", "gzip", "zipfile", "tarfile", "tempfile", "uuid",
+		"secrets", "string", "textwrap", "unittest", "traceback", "inspect", "importlib",
+		"numpy", "pandas", "torch", "torchvision", "transformers", "datasets", "accelerate",
+		"sglang", "vllm", "ray", "tqdm", "psutil", "yaml", "toml", "boto3", "botocore",
+		"openai", "anthropic", "huggingface_hub", "safetensors", "scipy", "sklearn", "matplotlib":
+		return true
+	}
+	return false
+}
+
+// isArithExpr reports whether line is a bare integer arithmetic expression
+// (digits, operators, parentheses, whitespace only).
+func isArithExpr(line string) bool {
+	if line == "" {
+		return false
+	}
+	for _, r := range line {
+		if !strings.ContainsRune("0123456789+-*/%() \t", r) {
+			return false
+		}
+	}
+	return strings.ContainsAny(line, "0123456789")
+}
+
+// isPythonIdentifier reports whether s is a bare python identifier.
+func isPythonIdentifier(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i, r := range s {
+		if r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (i > 0 && r >= '0' && r <= '9') {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 // renderPythonPrintArgs renders print("text", var, ...) inside a loop body:

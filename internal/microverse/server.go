@@ -31,11 +31,19 @@ var decoyHostKeyPub string
 // /etc/ssh/ssh_host_rsa_key.pub so the filesystem matches the wire).
 var decoyHostKeyRSAPub string
 
+// DefaultSSHVersion is the identification banner the listener speaks first
+// (real sshd sends it immediately on accept, before reading anything from
+// the client). Deployments override it with --ssh-banner so the Microverse
+// presents exactly the same banner as the real sshd beside it.
+const DefaultSSHVersion = "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13"
+
 type Server struct {
 	ListenAddr string
 	Hostname   string
 	Logger     *log.Logger
 	Metrics    *Metrics
+	// SSHVersion is the full identification banner line ("SSH-2.0-...").
+	SSHVersion string
 
 	ln         *net.TCPListener
 	listenerFD int
@@ -187,15 +195,73 @@ func NewServer(listenAddr, hostname string, logger *log.Logger) (*Server, error)
 		return nil, fmt.Errorf("dup listener fd: %w", dupErr)
 	}
 
+	sshVersion := DefaultSSHVersion
 	return &Server{
 		ListenAddr: listenAddr,
 		Hostname:   hostname,
 		Logger:     logger,
 		Metrics:    metrics,
+		SSHVersion: sshVersion,
 		ln:         ln,
 		listenerFD: dupFD,
 		sshCfg:     cfg,
 	}, nil
+}
+
+// SetSSHVersion overrides the identification banner (e.g. from --ssh-banner)
+// so the Microverse matches the real sshd running beside it on the host.
+func (s *Server) SetSSHVersion(v string) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return
+	}
+	if !strings.HasPrefix(v, "SSH-2.0-") {
+		v = "SSH-2.0-" + v
+	}
+	s.SSHVersion = v
+	s.sshCfg.ServerVersion = v
+}
+
+// LoadHostKeyFile installs a real host key (OpenSSH or PEM private key) as
+// the key the wire presents, and publishes its public line so the VFS plants
+// /etc/ssh/ssh_host_*_key.pub with the exact key clients actually see. With
+// the host's real keys bound in, pre-trap and post-trap connections observe
+// the same host identity.
+func (s *Server) LoadHostKeyFile(path, pubPath string) error {
+	if path == "" {
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read host key %s: %w", path, err)
+	}
+	signer, err := ssh.ParsePrivateKey(data)
+	if err != nil {
+		return fmt.Errorf("parse host key %s: %w", path, err)
+	}
+	pubLine := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey())))
+	switch signer.PublicKey().Type() {
+	case "ssh-ed25519":
+		decoyHostKeyPub = pubLine
+	case "ssh-rsa", "rsa-sha2-256", "rsa-sha2-512":
+		decoyHostKeyRSAPub = pubLine
+	}
+	if pubPath != "" {
+		if pub, err := os.ReadFile(pubPath); err == nil {
+			line := strings.TrimSpace(string(pub))
+			if line != "" {
+				switch signer.PublicKey().Type() {
+				case "ssh-ed25519":
+					decoyHostKeyPub = line
+				case "ssh-rsa", "rsa-sha2-256", "rsa-sha2-512":
+					decoyHostKeyRSAPub = line
+				}
+			}
+		}
+	}
+	s.sshCfg.AddHostKey(signer)
+	s.Logger.Printf("[microverse] loaded real host key %s (type %s) — wire and /etc/ssh agree", path, signer.PublicKey().Type())
+	return nil
 }
 
 // ListenerFD returns a file descriptor suitable for insertion into BPF_MAP_TYPE_SOCKMAP.
@@ -225,20 +291,40 @@ func (s *Server) Serve() error {
 			s.Logger.Printf("[microverse] accept error: %v", err)
 			continue
 		}
-		go s.handleConn(gateSSHVersion(conn, s.Logger))
+		go s.handleConn(exchangeSSHVersion(conn, s.SSHVersion, s.Logger))
 	}
 }
 
-// gateSSHVersion pre-reads the client's SSH identification line. A real
-// OpenSSH_9.6 server that receives an SSH-1.x (or garbage) version replies
-// with its own banner plus "Protocol major versions differ." and closes —
-// x/crypto/ssh instead continued the SSH-2 handshake, which RUN-003's
-// hunter flagged as a protocol violation.
-func gateSSHVersion(conn net.Conn, logger *log.Logger) net.Conn {
+// exchangeSSHVersion speaks the server identification banner IMMEDIATELY on
+// accept — exactly like a real sshd (which never waits for the client to
+// talk first) — and then reads the client's identification line inside a
+// LoginGraceTime-style window. RUN-008/009/010's hunters all caught the old
+// pre-read gate: a bare TCP connect got silence for 10 s ("server never
+// sends its ID first; fully bypassed by any LF-terminated line"), and
+// banner+KEXINIT arrived as one canned 774-byte reply.
+//
+// A real OpenSSH_9.6 server that receives an SSH-1.x (or garbage) version
+// replies with "Protocol major versions differ." and closes — x/crypto/ssh
+// instead continued the SSH-2 handshake, which RUN-003's hunter flagged as
+// a protocol violation; the mismatch branch is preserved here.
+func exchangeSSHVersion(conn net.Conn, serverVersion string, logger *log.Logger) net.Conn {
+	banner := serverVersion
+	if banner == "" {
+		banner = DefaultSSHVersion
+	}
+	bannerCRLF := []byte(banner + "\r\n")
+
+	// Speak first, like real sshd: the banner goes out before we read
+	// anything from the client.
+	_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	_, _ = conn.Write(bannerCRLF)
+	_ = conn.SetWriteDeadline(time.Time{})
+
+	// Now read the client's identification line (real sshd allows the full
+	// LoginGraceTime, 120 s by default, for this).
 	first := make([]byte, 0, 256)
 	buf := make([]byte, 1)
-	deadline := time.Now().Add(10 * time.Second)
-	_ = conn.SetReadDeadline(deadline)
+	_ = conn.SetReadDeadline(time.Now().Add(120 * time.Second))
 	for len(first) < 256 {
 		n, err := conn.Read(buf)
 		if n > 0 {
@@ -251,33 +337,37 @@ func gateSSHVersion(conn net.Conn, logger *log.Logger) net.Conn {
 			// Timeout or EOF before a full line: pass what we have through;
 			// the SSH library will fail the handshake naturally.
 			_ = conn.SetReadDeadline(time.Time{})
-			return &preReadConn{Conn: conn, pending: first}
+			return &versionEchoConn{Conn: conn, pending: first, banner: bannerCRLF}
 		}
 	}
 	_ = conn.SetReadDeadline(time.Time{})
 	line := strings.TrimSpace(string(first))
 	if strings.HasPrefix(line, "SSH-2.0-") || strings.HasPrefix(line, "SSH-1.99-") {
-		return &preReadConn{Conn: conn, pending: first}
+		return &versionEchoConn{Conn: conn, pending: first, banner: bannerCRLF}
 	}
-	// Real sshd behavior on a protocol-major mismatch: send our banner and
-	// the mismatch notice, then close.
-	_, _ = conn.Write([]byte("SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13\r\n"))
+	// Real sshd behavior on a protocol-major mismatch: it already sent its
+	// banner above; now the mismatch notice, then close.
 	_, _ = conn.Write([]byte("Protocol major versions differ.\r\n"))
 	if logger != nil {
 		logger.Printf("[microverse] ssh version gate: rejected client version %q", truncateForLog(line, 80))
 	}
 	_ = conn.Close()
-	return &preReadConn{Conn: conn, pending: nil, closed: true}
+	return &versionEchoConn{Conn: conn, pending: nil, banner: bannerCRLF, closed: true}
 }
 
-// preReadConn replays bytes read before the SSH library took over.
-type preReadConn struct {
+// versionEchoConn replays the client's pre-read identification bytes to the
+// SSH library and swallows the library's own duplicate banner write — the
+// banner was already sent on the wire by exchangeSSHVersion, so the client
+// must never see it twice.
+type versionEchoConn struct {
 	net.Conn
 	pending []byte
+	banner  []byte
 	closed  bool
+	wrote   bool
 }
 
-func (c *preReadConn) Read(p []byte) (int, error) {
+func (c *versionEchoConn) Read(p []byte) (int, error) {
 	if c.closed {
 		return 0, net.ErrClosed
 	}
@@ -287,6 +377,26 @@ func (c *preReadConn) Read(p []byte) (int, error) {
 		return n, nil
 	}
 	return c.Conn.Read(p)
+}
+
+func (c *versionEchoConn) Write(p []byte) (int, error) {
+	if c.closed {
+		return 0, net.ErrClosed
+	}
+	if !c.wrote {
+		c.wrote = true
+		// x/crypto/ssh's exchangeVersions opens with exactly the banner +
+		// CRLF; drop that duplicate (pass any coalesced remainder through).
+		if len(p) >= len(c.banner) && bytes.Equal(p[:len(c.banner)], c.banner) {
+			rest := p[len(c.banner):]
+			if len(rest) == 0 {
+				return len(p), nil
+			}
+			n, err := c.Conn.Write(rest)
+			return len(p[:len(c.banner)]) + n, err
+		}
+	}
+	return c.Conn.Write(p)
 }
 
 func (s *Server) handleConn(raw net.Conn) {

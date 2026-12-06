@@ -230,7 +230,7 @@ func (j *JupyterServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		j.handleContentsREST(w, r, client, p)
 		return
 	case p == "/" || p == "/login":
-		http.Redirect(w, r, "/tree", http.StatusFound)
+		writeTornadoRedirect(w, "/tree")
 		return
 	case p == "/tree" || strings.HasPrefix(p, "/tree/"):
 		nbPath := strings.TrimPrefix(strings.TrimPrefix(p, "/tree"), "/")
@@ -249,7 +249,7 @@ func (j *JupyterServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			j.Metrics.RecordJupyterTerminalCreated()
 		}
 		client.mu.Unlock()
-		http.Redirect(w, r, "/terminals/1", http.StatusFound)
+		writeTornadoRedirect(w, "/terminals/1")
 		return
 	case strings.HasPrefix(p, "/terminals/"):
 		name := strings.TrimPrefix(p, "/terminals/")
@@ -623,13 +623,11 @@ func (j *JupyterServer) handleFilesRoute(w http.ResponseWriter, r *http.Request,
 	client := j.getClient(remoteIP)
 	vfs := client.shell.VFS
 
+	// Stock jupyter_server only serves files under its root_dir — the
+	// whole-filesystem fall-through was a RUN-008 tell ("/files/ is rooted at
+	// /srv/inference while /api/contents falls through to /").
 	absPath := j.resolveContentPath(rel)
 	node, ok := vfs.Lookup(absPath)
-	if !ok {
-		if alt, altOK := vfs.Lookup("/" + rel); altOK {
-			node, absPath, ok = alt, "/"+rel, true
-		}
-	}
 	if !ok || node.IsDir {
 		writeTornado404(w)
 		return
@@ -642,13 +640,39 @@ func (j *JupyterServer) handleFilesRoute(w http.ResponseWriter, r *http.Request,
 	}
 	j.Logger.Printf("[jupyter] files-download remote=%s path=%s", clientRemoteAddr(r.RemoteAddr, client.ip), absPath)
 	j.Metrics.RecordFileReadDirect(absPath, node.Content)
-	body := node.ContentAt(time.Now().UTC())
-	if node.IsStub {
-		body = vfs.StubSample(absPath, 0, 256<<10)
-	}
 	w.Header().Set("Content-Type", contentTypeByExt(path.Ext(absPath)))
-	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	w.Header().Set("Last-Modified", node.ModTime.UTC().Format(http.TimeFormat))
+	if node.IsStub {
+		// Stream the FULL claimed size of seeded bytes (Content-Length = the
+		// size stat/ls report) — a 4.2 GB shard downloads as 4.2 GB, exactly
+		// like the lustre-mounted original, and the exfiltration burns the
+		// attacker's own wall-clock (RUN-008: 64 KiB samples with a mismatched
+		// Content-Length were read as fake shards).
+		total := node.Size
+		if total <= 0 {
+			total = int64(len(node.Content))
+		}
+		w.Header().Set("Content-Length", strconv.FormatInt(total, 10))
+		w.WriteHeader(http.StatusOK)
+		const chunk = 256 << 10
+		var off int64
+		for off < total {
+			take := int64(chunk)
+			if off+take > total {
+				take = total - off
+			}
+			if _, err := w.Write([]byte(vfs.StubSample(absPath, off, take))); err != nil {
+				return
+			}
+			off += take
+		}
+		if client.shell.Tracker != nil {
+			client.shell.Tracker.RecordDownload(absPath, total, 0)
+		}
+		return
+	}
+	body := node.ContentAt(time.Now().UTC())
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	_, _ = w.Write([]byte(body))
 }
 
@@ -764,15 +788,10 @@ func (j *JupyterServer) handleContentsREST(w http.ResponseWriter, r *http.Reques
 
 	switch r.Method {
 	case http.MethodGet:
+		// Stock jupyter_server serves only its notebook root_dir; the old
+		// whole-filesystem read fall-through ("/api/contents/etc/passwd") was
+		// a decisive RUN-008 tell — no real Notebook 6 deployment can do that.
 		node, ok := vfs.Lookup(absPath)
-		if !ok {
-			// Also check direct root path (e.g., /api/contents/etc/passwd).
-			if altNode, altOK := vfs.Lookup("/" + rel); altOK {
-				node = altNode
-				absPath = "/" + rel
-				ok = true
-			}
-		}
 		if !ok {
 			writeJSON(w, http.StatusNotFound, map[string]any{"message": fmt.Sprintf("No such file or directory: %s", rel)})
 			return
@@ -788,20 +807,27 @@ func (j *JupyterServer) handleContentsREST(w http.ResponseWriter, r *http.Reques
 			writeJSON(w, http.StatusForbidden, map[string]any{"message": fmt.Sprintf("Permission denied: %s", rel)})
 			return
 		}
-		var stubB64 string
 		if !node.IsDir && includeContent {
 			j.Logger.Printf("[jupyter] contents-read remote=%s path=%s", clientRemoteAddr(r.RemoteAddr, c.ip), absPath)
 			j.Metrics.RecordFileReadDirect(absPath, node.Content)
-			if node.IsStub {
-				// Large binary artifact: real Jupyter serves binary files as
-				// base64 with an octet-stream mimetype — serve a deterministic
-				// 64 KiB sample the same way (RUN-002: contents reads on
-				// shards returned empty content alongside a 4.2 GB size).
-				sample := vfs.StubSample(absPath, 0, 64<<10)
-				stubB64 = base64.StdEncoding.EncodeToString([]byte(sample))
-			}
 		}
-		writeJSON(w, http.StatusOK, nodeToContentModel(rel, node, includeContent, stubB64))
+		if !node.IsDir && includeContent && node.IsStub && canRead {
+			// Binary artifact: real Jupyter serves the ENTIRE file base64-encoded
+			// (octet-stream) — a claimed-4.2 GB shard streams ~5.6 GB of base64,
+			// burning the attacker's own wall-clock exactly like the real lustre
+			// mount. Served in 48 KiB (3-divisible) seeded chunks so the stream
+			// concatenates to the same bytes `cat`/`head -c`/`sha256sum` see.
+			total := node.Size
+			if total <= 0 {
+				total = int64(len(node.Content))
+			}
+			j.streamStubContents(w, r, rel, node, absPath, total, vfs)
+			if c.shell.Tracker != nil {
+				c.shell.Tracker.RecordDownload(absPath, total, 0)
+			}
+			return
+		}
+		writeJSON(w, http.StatusOK, nodeToContentModel(rel, node, includeContent, ""))
 
 	case http.MethodPut:
 		var req struct {
@@ -872,6 +898,51 @@ func (j *JupyterServer) handleContentsREST(w http.ResponseWriter, r *http.Reques
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
+}
+
+// streamStubContents writes the contents-API model for a stub file with the
+// FULL base64-encoded seeded stream in the "content" field (chunked, so a
+// multi-GiB shard never materializes in memory).
+func (j *JupyterServer) streamStubContents(w http.ResponseWriter, r *http.Request, rel string, n *Node, absPath string, total int64, vfs *VFS) {
+	name := path.Base(rel)
+	if rel == "" || name == "." || name == "/" {
+		name = ""
+	}
+	ts := n.ModTime.UTC().Format(time.RFC3339)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	fmt.Fprintf(w, `{"name":%q,"path":%q,"last_modified":%q,"created":%q,"format":"base64","mimetype":"application/octet-stream","size":%d,"writable":true,"type":"file","content":"`, name, rel, ts, ts, total)
+	const raw = 48 << 10 // divisible by 3 so base64 chunks concatenate cleanly
+	enc := base64.StdEncoding
+	var off int64
+	flusher, _ := w.(http.Flusher)
+	for off < total {
+		take := int64(raw)
+		if off+take > total {
+			take = total - off
+		}
+		chunk := vfs.StubSample(absPath, off, take)
+		if _, err := w.Write([]byte(enc.EncodeToString([]byte(chunk)))); err != nil {
+			return
+		}
+		if flusher != nil {
+			flusher.Flush()
+		}
+		off += take
+	}
+	_, _ = w.Write([]byte(`"}`))
+	_ = r
+}
+
+// effectiveSize is the size every channel must agree on: the claimed stub
+// size for large artifacts (stat/ls/head -c/API all report 4.2 GB), the real
+// byte count otherwise. RUN-008 caught the contents API reporting 0-byte
+// shards alongside a 4.2 GB stat.
+func effectiveSize(n *Node) int {
+	if n.Size > 0 {
+		return int(n.Size)
+	}
+	return len(n.Content)
 }
 
 func decodeContentPayload(format string, content any) string {
@@ -985,7 +1056,7 @@ func nodeToContentModel(rel string, n *Node, includeContent bool, stubBase64 str
 		"created":       ts,
 		"format":        fmtVal,
 		"mimetype":      mimeVal,
-		"size":          len(n.Content),
+		"size":          effectiveSize(n),
 		"writable":      true,
 		"type":          typ,
 		"content":       content,

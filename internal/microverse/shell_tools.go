@@ -507,11 +507,34 @@ func (s *Shell) cmdStat(args []string) (string, int, bool) {
 	if len(args) == 0 {
 		return "Usage: stat [OPTION]... FILE...\n", 1, false
 	}
-	var b strings.Builder
-	for _, target := range args {
-		if strings.HasPrefix(target, "-") {
+	// stat -c FORMAT: the compact forms attackers actually use (%s size, %n
+	// name, %U user, %G group, %a access octal, %Y mtime, %F type).
+	compact := ""
+	var files []string
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			if strings.HasPrefix(a, "--format=") {
+				compact = strings.TrimPrefix(a, "--format=")
+			} else if a != "-" && strings.Contains(a, "c") && len(a) > 2 {
+				if i := strings.IndexByte(a, 'c'); i != -1 && len(a) > i+1 {
+					compact = a[i+1:]
+				}
+			}
 			continue
 		}
+		files = append(files, a)
+	}
+	if idx := indexOfString(args, "-c"); idx != -1 && idx+1 < len(args) {
+		compact = args[idx+1]
+		files = nil
+		for _, a := range args[idx+2:] {
+			if !strings.HasPrefix(a, "-") {
+				files = append(files, a)
+			}
+		}
+	}
+	var b strings.Builder
+	for _, target := range files {
 		abs := s.resolve(target)
 		node, ok := s.VFS.Lookup(abs)
 		if !ok {
@@ -521,6 +544,19 @@ func (s *Shell) cmdStat(args []string) (string, int, bool) {
 		if node.IsDir {
 			size = 4096
 		}
+		if compact != "" {
+			f := compact
+			f = strings.ReplaceAll(f, "%s", strconv.FormatInt(size, 10))
+			f = strings.ReplaceAll(f, "%n", target)
+			f = strings.ReplaceAll(f, "%U", node.Owner)
+			f = strings.ReplaceAll(f, "%G", node.Group)
+			f = strings.ReplaceAll(f, "%a", strings.TrimPrefix(node.Mode, "-"))
+			f = strings.ReplaceAll(f, "%Y", strconv.FormatInt(node.ModTime.Unix(), 10))
+			f = strings.ReplaceAll(f, "%F", map[bool]string{true: "directory", false: "regular file"}[node.IsDir])
+			f = strings.ReplaceAll(f, "%%", "%")
+			b.WriteString(f + "\n")
+			continue
+		}
 		fmt.Fprintf(&b, "  File: %s\n", target)
 		fmt.Fprintf(&b, "  Size: %-12d Blocks: %-8d IO Block: 4096   %s\n", size, size/512+8, map[bool]string{true: "directory", false: "regular file"}[node.IsDir])
 		fmt.Fprintf(&b, "Device: 10302h/66306d\tInode: %-10d  Links: 1\n", 918273+int(node.ModTime.Nanosecond()%99991))
@@ -528,6 +564,15 @@ func (s *Shell) cmdStat(args []string) (string, int, bool) {
 		fmt.Fprintf(&b, "Modify: %s\n", node.ModTime.Format("2006-01-02 15:04:05.000000000 +0000"))
 	}
 	return b.String(), 0, false
+}
+
+func indexOfString(list []string, want string) int {
+	for i, v := range list {
+		if v == want {
+			return i
+		}
+	}
+	return -1
 }
 
 func uidFor(user string) int {

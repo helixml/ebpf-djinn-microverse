@@ -84,6 +84,15 @@ func writeTornado404(w http.ResponseWriter) {
 	_, _ = w.Write([]byte(`<html><title>404: Not Found</title><body>404: Not Found</body></html>`))
 }
 
+// writeTornadoRedirect sends a real-Tornado 302: Location header and an
+// empty body with Content-Length: 0 — never Go's http.Redirect anchor-text
+// body (RUN-009 caught `<a href="/tree">Found</a>.` as a Go net/http
+// fingerprint on a server claiming TornadoServer/6.4.1).
+func writeTornadoRedirect(w http.ResponseWriter, location string) {
+	w.Header().Set("Location", location)
+	w.WriteHeader(http.StatusFound)
+}
+
 // staticURL renders a jupyter-style static asset URL with the ?v= cache buster.
 func staticURL(p string) string {
 	return "/static/" + p + "?v=" + jupyterStaticVersion
