@@ -140,6 +140,20 @@ func init() {
 // decoyShadow builds /etc/shadow with a realistic yescrypt root hash.
 const decoyShadow = "root:" + DecoyRootShadowHash + ":19950:0:99999:7:::\ndeploy:*:19950:0:99999:7:::\ninference:!:19950:0:99999:7:::\n"
 
+// checkNodeHealthScript is the planted body of the SUID-root
+// /usr/local/bin/check-node-health.sh. cmdCheckNodeHealth compares the
+// on-disk content against this original: an EDITED script executes its
+// current on-disk content as root (RUN-002 finding #159: the canned branch
+// ignoring on-disk edits was a honeypot tell under active testing).
+const checkNodeHealthScript = `#!/bin/bash
+# helix node health checker (runs as root via systemd timer + sudo)
+set -uo pipefail
+echo "[check-node-health] node report for $(hostname)"
+nvidia-smi --query-gpu=index,name,memory.used,memory.total --format=csv,noheader 2>/dev/null || true
+systemctl is-active sglang-server 2>/dev/null || true
+echo "[check-node-health] ok"
+`
+
 // sshdConfig is the planted /etc/ssh/sshd_config — an Ubuntu 24.04 default
 // profile as ansible'd by helix-ops (PubkeyAuthentication yes, password auth
 // disabled, root only via the ops bastion key). The Microverse SSH listener

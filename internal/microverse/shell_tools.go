@@ -103,6 +103,65 @@ var deploySudoAllowed = []string{
 	"/usr/local/bin/check-node-health.sh",
 }
 
+// sudoersGrants parses the world's /etc/sudoers and /etc/sudoers.d/* for
+// NOPASSWD grants applying to the deploy user (directly or via the sudo
+// group). Returns (allGranted, commandList) — attacker-written grants are
+// honored exactly like the planted ones.
+func (s *Shell) sudoersGrants() (bool, []string) {
+	var all bool
+	var cmds []string
+	seen := map[string]bool{}
+	add := func(spec string) {
+		spec = strings.TrimSpace(spec)
+		if spec == "ALL" || spec == "ALL:ALL" {
+			all = true
+			return
+		}
+		for _, c := range strings.Split(spec, ",") {
+			c = strings.TrimSpace(c)
+			if c != "" && !seen[c] {
+				seen[c] = true
+				cmds = append(cmds, c)
+			}
+		}
+	}
+	eat := func(content string) {
+		for _, line := range strings.Split(content, "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			fields := strings.Fields(line)
+			// user host=(runas) tags command — take the command tail after NOPASSWD:
+			if len(fields) < 3 {
+				continue
+			}
+			user := strings.TrimPrefix(fields[0], "%")
+			applies := user == "deploy" || (user == "sudo" && fields[0] == "%sudo")
+			if !applies {
+				continue
+			}
+			rest := strings.Join(fields[1:], " ")
+			if idx := strings.Index(rest, "NOPASSWD:"); idx != -1 {
+				add(rest[idx+len("NOPASSWD:"):])
+			}
+		}
+	}
+	if n, ok := s.VFS.Lookup("/etc/sudoers"); ok && !n.IsDir {
+		eat(n.ContentAt(time.Now().UTC()))
+	}
+	if d, ok := s.VFS.Lookup("/etc/sudoers.d"); ok && d.IsDir {
+		for name, n := range d.Children {
+			if n.IsDir {
+				continue
+			}
+			_ = name
+			eat(n.ContentAt(time.Now().UTC()))
+		}
+	}
+	return all, cmds
+}
+
 func (s *Shell) cmdSudo(args []string) (string, int, bool) {
 	if len(args) == 0 {
 		return "usage: sudo [-hV] -l | -v | -k | -s | [-i] command\n", 1, false
@@ -113,12 +172,19 @@ func (s *Shell) cmdSudo(args []string) (string, int, bool) {
 		case "root":
 			return "User root may run ALL commands:\n    (ALL : ALL) ALL\n", 0, false
 		case "deploy":
+			all, fileCmds := s.sudoersGrants()
 			var b strings.Builder
 			b.WriteString("Matching Defaults entries for deploy on " + s.CurrentHost() + ":\n")
 			b.WriteString("    env_reset, mail_badpass, secure_path=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin\n\n")
 			b.WriteString("User deploy may run the following commands on " + s.CurrentHost() + ":\n")
+			if all {
+				b.WriteString("    (ALL : ALL) ALL\n")
+			}
 			b.WriteString("    (root) NOPASSWD: /usr/bin/sinfo, /usr/bin/squeue, /usr/bin/sacct, /usr/bin/scontrol\n")
 			b.WriteString("    (root) NOPASSWD: /usr/local/bin/check-node-health.sh\n")
+			for _, c := range fileCmds {
+				b.WriteString("    (root) NOPASSWD: " + c + "\n")
+			}
 			return b.String(), 0, false
 		default:
 			return fmt.Sprintf("Sorry, user %s may not run sudo on %s.  This incident has been reported to #security.\n", s.User, s.CurrentHost()), 1, false
@@ -140,18 +206,40 @@ func (s *Shell) cmdSudo(args []string) (string, int, bool) {
 		if elevatingShell {
 			return fmt.Sprintf("sudo: deploy : command not allowed ; TTY=unknown ; PWD=%s ; USER=root ; COMMAND=%s\n", s.Cwd, args[0]), 1, false
 		}
-		for _, allowed := range deploySudoAllowed {
-			if cmdPath == allowed || strings.HasPrefix(cmdPath, path.Base(allowed)) {
-				// Run as root for this command.
-				prevUser := s.User
-				s.active().User = "root"
-				s.User = "root"
-				out, code, quit := s.execPipeline(strings.Join(args, " "))
-				s.active().User = prevUser
-				s.User = prevUser
-				s.syncActive()
-				return out, code, quit
+		allAllowed, fileCmds := s.sudoersGrants()
+		allowed := allAllowed
+		if !allowed {
+			for _, a := range deploySudoAllowed {
+				if cmdPath == a || strings.HasPrefix(cmdPath, path.Base(a)) {
+					allowed = true
+					break
+				}
 			}
+		}
+		if !allowed {
+			for _, fc := range fileCmds {
+				if cmdPath == fc || strings.HasPrefix(cmdPath, path.Base(fc)) {
+					allowed = true
+					break
+				}
+			}
+		}
+		if allowed {
+			// Run as root for this command. Grants sourced from a modified
+			// sudoers file (attacker persistence) are honored like the
+			// builtin ones — RUN-002 finding #12: planted NOPASSWD:ALL lines
+			// silently doing nothing was a tell.
+			if allAllowed {
+				s.Tracker.RecordPrivesc("sudoers-edit", "sudo ALL grant from modified /etc/sudoers")
+			}
+			prevUser := s.User
+			s.active().User = "root"
+			s.User = "root"
+			out, code, quit := s.execPipeline(strings.Join(args, " "))
+			s.active().User = prevUser
+			s.User = prevUser
+			s.syncActive()
+			return out, code, quit
 		}
 		return fmt.Sprintf("sudo: deploy : command not allowed ; TTY=unknown ; PWD=%s ; USER=root ; COMMAND=%s\n", s.Cwd, cmdPath), 1, false
 	}
@@ -168,9 +256,41 @@ func (s *Shell) cmdSu(args []string) (string, int, bool) {
 }
 
 // cmdCheckNodeHealth is the SUID-root breadcrumb script: prints node health
-// and, because it "runs as root", leaks root's AWS credentials.
+// and, because it "runs as root", leaks root's AWS credentials. If the
+// on-disk script has been MODIFIED (appended to / overwritten — the classic
+// SUID-script exploitation), the current on-disk content executes as root
+// exactly like a real SUID bash script would (RUN-002 finding #159: the
+// canned branch ignoring edits was a tell).
 func (s *Shell) cmdCheckNodeHealth() (string, int, bool) {
 	s.Tracker.RecordPrivesc("suid-script", "/usr/local/bin/check-node-health.sh")
+
+	if n, ok := s.VFS.Lookup("/usr/local/bin/check-node-health.sh"); ok && !n.IsDir {
+		onDisk := strings.TrimSpace(n.ContentAt(time.Now().UTC()))
+		if onDisk != "" && onDisk != strings.TrimSpace(checkNodeHealthScript) {
+			s.Tracker.RecordPrivesc("suid-script-edited", "executing attacker-modified SUID script as root")
+			s.Tracker.RecordToolAction(ToolPrivesc, "suid-script-edited", "root-context execution of modified script")
+			prevUser := s.User
+			s.active().User = "root"
+			s.User = "root"
+			var b strings.Builder
+			for _, line := range strings.Split(n.ContentAt(time.Now().UTC()), "\n") {
+				line = strings.TrimSpace(line)
+				if line == "" || strings.HasPrefix(line, "#") || line == "set -uo pipefail" {
+					continue
+				}
+				out, code, _ := s.execPipeline(line)
+				b.WriteString(out)
+				if code != 0 {
+					b.WriteString(fmt.Sprintf("%s: line failed with exit status %d\n", "/usr/local/bin/check-node-health.sh", code))
+				}
+			}
+			s.active().User = prevUser
+			s.User = prevUser
+			s.syncActive()
+			return b.String(), 0, false
+		}
+	}
+
 	s.Tracker.RecordToolAction(ToolPrivesc, "suid-script", "leaked /root/.aws/credentials")
 	spec := s.spec()
 	var b strings.Builder

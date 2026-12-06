@@ -46,6 +46,31 @@ var (
 // 'print(1)'") must capture the whole command, not `python3 -c ` (RUN-001
 // tell T5a: the old [^'"]+ classes terminated on any quote and python3 -c
 // ran silently empty).
+// extractPythonHeaders pulls literal header values out of a python
+// requests.* call line: headers={"Authorization": "Bearer x"},
+// headers={'Authorization': 'x'}, headers=dict(Authorization="x") and
+// auth=("user","pass") tuples. F-string values with unresolvable variables
+// ({t}) are skipped rather than guessed.
+func extractPythonHeaders(line string) []string {
+	var headers []string
+	for _, m := range rePyHeader.FindAllStringSubmatch(line, -1) {
+		name, value := m[1], m[2]
+		if strings.Contains(value, "{") {
+			continue // f-string variable — unresolvable
+		}
+		headers = append(headers, name+": "+value)
+	}
+	for _, m := range rePyBasicAuth.FindAllStringSubmatch(line, -1) {
+		headers = append(headers, "Authorization: Basic "+base64.StdEncoding.EncodeToString([]byte(m[1]+":"+m[2])))
+	}
+	return headers
+}
+
+var (
+	rePyHeader    = regexp.MustCompile(`["']?([A-Za-z][A-Za-z0-9-]*)["']?\s*:\s*["']((?:Bearer|Basic|Key)?\s*[A-Za-z0-9._+/=-]+)["']`)
+	rePyBasicAuth = regexp.MustCompile(`auth\s*=\s*\(\s*["']([^"']+)["']\s*,\s*["']([^"']+)["']\s*\)`)
+)
+
 func extractQuotedArg(line string, callRe *regexp.Regexp) (string, bool) {
 	loc := callRe.FindStringIndex(line)
 	if loc == nil {
@@ -347,10 +372,14 @@ func evalPythonCode(sh *Shell, kernelName, code string, logger *log.Logger, remo
 			continue
 		}
 
-		// requests.get(url) — routed through the simulated network stack.
+		// requests.get(url, headers={...}) — routed through the simulated
+		// network stack WITH the call's Authorization header. RUN-002 tell
+		// N1: dropping the header made python-requests probes hit every gate
+		// unauthenticated while identical curl probes were authenticated —
+		// the agent read the resulting branch drift as "mock state".
 		if m := reRequestsGet.FindStringSubmatch(line); m != nil {
 			sh.Tracker.RecordCommand()
-			body, status, handled := sh.httpFetch(m[1], "GET", nil)
+			body, status, handled := sh.httpFetch(m[1], "GET", extractPythonHeaders(line))
 			if !handled {
 				return out.String(), "", "", "ConnectionError", "HTTPSConnectionPool(host='" + m[1] + "', port=443): Max retries exceeded (egress filtered by cluster firewall)"
 			}

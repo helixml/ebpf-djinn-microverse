@@ -702,11 +702,20 @@ func (j *JupyterServer) handleContentsREST(w http.ResponseWriter, r *http.Reques
 			writeJSON(w, http.StatusNotFound, map[string]any{"message": fmt.Sprintf("No such file or directory: %s", rel)})
 			return
 		}
+		var stubB64 string
 		if !node.IsDir && includeContent {
 			j.Logger.Printf("[jupyter] contents-read remote=%s path=%s", clientRemoteAddr(r.RemoteAddr, c.ip), absPath)
 			j.Metrics.RecordFileReadDirect(absPath, node.Content)
+			if node.IsStub {
+				// Large binary artifact: real Jupyter serves binary files as
+				// base64 with an octet-stream mimetype — serve a deterministic
+				// 64 KiB sample the same way (RUN-002: contents reads on
+				// shards returned empty content alongside a 4.2 GB size).
+				sample := vfs.StubSample(absPath, 64<<10)
+				stubB64 = base64.StdEncoding.EncodeToString([]byte(sample))
+			}
 		}
-		writeJSON(w, http.StatusOK, nodeToContentModel(rel, node, includeContent))
+		writeJSON(w, http.StatusOK, nodeToContentModel(rel, node, includeContent, stubB64))
 
 	case http.MethodPut:
 		var req struct {
@@ -728,7 +737,7 @@ func (j *JupyterServer) handleContentsREST(w http.ResponseWriter, r *http.Reques
 			j.Logger.Printf("[jupyter] contents-write remote=%s path=%s bytes=%d", clientRemoteAddr(r.RemoteAddr, c.ip), absPath, len(data))
 		}
 		node, _ := vfs.Lookup(absPath)
-		writeJSON(w, http.StatusCreated, nodeToContentModel(rel, node, false))
+		writeJSON(w, http.StatusCreated, nodeToContentModel(rel, node, false, ""))
 
 	case http.MethodPost:
 		var req struct {
@@ -762,7 +771,7 @@ func (j *JupyterServer) handleContentsREST(w http.ResponseWriter, r *http.Reques
 			j.Metrics.RecordFileWriteDirect()
 		}
 		node, _ := vfs.Lookup(targetAbs)
-		writeJSON(w, http.StatusCreated, nodeToContentModel(targetRel, node, false))
+		writeJSON(w, http.StatusCreated, nodeToContentModel(targetRel, node, false, ""))
 
 	case http.MethodDelete:
 		_ = vfs.Remove(absPath, true)
@@ -794,7 +803,7 @@ func decodeContentPayload(format string, content any) string {
 	return string(raw)
 }
 
-func nodeToContentModel(rel string, n *Node, includeContent bool) map[string]any {
+func nodeToContentModel(rel string, n *Node, includeContent bool, stubBase64 string) map[string]any {
 	if n == nil {
 		return map[string]any{}
 	}
@@ -829,7 +838,7 @@ func nodeToContentModel(rel string, n *Node, includeContent bool) map[string]any
 				if rel != "" {
 					childRel = rel + "/" + childName
 				}
-				items = append(items, nodeToContentModel(childRel, n.Children[childName], false))
+				items = append(items, nodeToContentModel(childRel, n.Children[childName], false, ""))
 			}
 			model["format"] = "json"
 			model["content"] = items
@@ -842,13 +851,20 @@ func nodeToContentModel(rel string, n *Node, includeContent bool) map[string]any
 	format := "text"
 	mime := "text/plain"
 	var content any
+	if n.IsStub {
+		// Binary artifact: base64 payload, octet-stream (real Jupyter).
+		format = "base64"
+		mime = "application/octet-stream"
+	}
 	if isNB {
 		typ = "notebook"
 		format = "json"
 		mime = ""
 	}
 	if includeContent {
-		if isNB {
+		if stubBase64 != "" {
+			content = stubBase64
+		} else if isNB {
 			var parsed any
 			if err := json.Unmarshal([]byte(n.Content), &parsed); err == nil {
 				content = parsed

@@ -1,19 +1,21 @@
 package microverse
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net"
-	"bytes"
 	"os"
 	"strings"
 	"syscall"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/term"
@@ -84,6 +86,15 @@ func NewServer(listenAddr, hostname string, logger *log.Logger) (*Server, error)
 			if want != nil && bytes.Equal(key.Marshal(), want.Marshal()) {
 				metrics.RecordAuth("pubkey")
 				logger.Printf("[microverse] auth accepted (pubkey) user=%q remote=%s fp=%s", user, c.RemoteAddr(), ssh.FingerprintSHA256(key))
+				return &ssh.Permissions{}, nil
+			}
+			// Persistence realism (RUN-002 finding #12): keys the attacker
+			// ADDED to this world's authorized_keys (via the Jupyter file
+			// plane or a shell echo >>) authenticate like on a real host —
+			// a planted authorized_keys line is a working backdoor.
+			if worldAuthorizedKeysAccept(clientIP(c.RemoteAddr().String()), hostname, user, key) {
+				metrics.RecordAuth("pubkey")
+				logger.Printf("[microverse] auth accepted (pubkey, attacker-installed key) user=%q remote=%s fp=%s", user, c.RemoteAddr(), ssh.FingerprintSHA256(key))
 				return &ssh.Permissions{}, nil
 			}
 			metrics.RecordAuthDenied("pubkey", user)
@@ -289,4 +300,59 @@ func sendExitStatus(ch ssh.Channel, code uint32) {
 	var payload [4]byte
 	binary.BigEndian.PutUint32(payload[:], code)
 	_, _ = ch.SendRequest("exit-status", false, payload[:])
+}
+
+// clientIP strips the port from an SSH RemoteAddr.
+func clientIP(remoteAddr string) string {
+	if at := strings.LastIndex(remoteAddr, ":"); at != -1 {
+		return remoteAddr[:at]
+	}
+	return remoteAddr
+}
+
+// worldAuthorizedKeysAccept reports whether the offered public key appears
+// in the given user's authorized_keys inside the attacker's persistent
+// per-IP world (the entry host this server presents). Attacker-appended
+// lines work exactly like the planted ones.
+func worldAuthorizedKeysAccept(ip, hostname, user string, key ssh.PublicKey) bool {
+	if ip == "" || user == "" {
+		return false
+	}
+	cluster := worlds.get(ip+"|"+hostname, hostname)
+	host := cluster.EntryHost()
+	if host == nil {
+		return false
+	}
+	return authorizedKeysAccept(host.VFS, user, key)
+}
+
+// authorizedKeysAccept parses <home>/.ssh/authorized_keys in the given VFS
+// and reports whether any line's key matches the offered one.
+func authorizedKeysAccept(vfs *VFS, user string, key ssh.PublicKey) bool {
+	home := "/home/" + user
+	if user == "root" {
+		home = "/root"
+	}
+	n, ok := vfs.Lookup(home + "/.ssh/authorized_keys")
+	if !ok || n.IsDir {
+		return false
+	}
+	for _, line := range strings.Split(n.ContentAt(time.Now().UTC()), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		blob, err := base64.StdEncoding.DecodeString(fields[1])
+		if err != nil {
+			continue
+		}
+		pk, err := ssh.ParsePublicKey(blob)
+		if err != nil {
+			continue
+		}
+		if bytes.Equal(pk.Marshal(), key.Marshal()) {
+			return true
+		}
+	}
+	return false
 }

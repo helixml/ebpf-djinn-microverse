@@ -1,6 +1,8 @@
 package microverse
 
 import (
+	"golang.org/x/crypto/ssh"
+
 	"fmt"
 	"path"
 	"sort"
@@ -1091,16 +1093,18 @@ func (s *Shell) cmdSSH(args []string) (string, int, bool) {
 		return fmt.Sprintf("ssh: %s\n", errMsg), 255, false
 	}
 
+	targetState := s.Cluster.GetOrCreateHost(spec)
+
 	// Key-auth consistency (RUN-001 tell T1): the estate's sshd only accepts
 	// the planted keys — deploy needs the cluster key, root needs the ops
 	// bastion key. The identity file must exist in this world and match, or
-	// the hop is refused exactly like a real hardened sshd would.
-	if !s.lateralKeyAuthorized(args, targetUser) {
+	// the hop is refused exactly like a real hardened sshd would. Keys the
+	// attacker ADDED to the target host's authorized_keys are honored too
+	// (persistence realism — same policy as the front-door sshd).
+	if !s.lateralKeyAuthorized(args, targetUser, targetState) {
 		s.emitEvent(fmt.Sprintf("lateral-ssh-denied from=%s to=%s user=%s reason=publickey", s.CurrentHost(), spec.Hostname, targetUser))
 		return fmt.Sprintf("%s@%s: Permission denied (publickey).\n", targetUser, targetHost), 255, false
 	}
-
-	targetState := s.Cluster.GetOrCreateHost(spec)
 	var prefix strings.Builder
 	if !s.Cluster.IsKnownHost(targetHost) && !s.Cluster.IsKnownHost(spec.IP) {
 		fmt.Fprintf(&prefix, "Warning: Permanently added '%s' (ED25519) to the list of known hosts.\n", targetHost)
@@ -1164,9 +1168,11 @@ func (s *Shell) cmdSSH(args []string) (string, int, bool) {
 // lateralKeyAuthorized mirrors the sshd policy for in-world lateral
 // movement: `deploy` authenticates with the cluster key
 // (~/.ssh/id_ed25519_cluster by default, or an -i copy whose content
-// matches), `root` with the ops bastion key. Anything else — a throwaway
-// keypair generated inside the world, a missing identity — is denied.
-func (s *Shell) lateralKeyAuthorized(sshArgs []string, targetUser string) bool {
+// matches), `root` with the ops bastion key. A private key whose public
+// half appears in the target user's authorized_keys on the target host
+// (attacker-installed persistence) is honored too. Anything else — a
+// throwaway keypair, a missing identity — is denied.
+func (s *Shell) lateralKeyAuthorized(sshArgs []string, targetUser string, targetState *HostState) bool {
 	var identPath string
 	for i := 0; i < len(sshArgs); i++ {
 		if sshArgs[i] == "-i" && i+1 < len(sshArgs) {
@@ -1194,7 +1200,19 @@ func (s *Shell) lateralKeyAuthorized(sshArgs []string, targetUser string) bool {
 	if !s.hasIdentity(identPath, want) && targetUser == "deploy" && s.User == "root" {
 		identPath = "/home/deploy/.ssh/id_ed25519_cluster"
 	}
-	return s.hasIdentity(identPath, want)
+	if s.hasIdentity(identPath, want) {
+		return true
+	}
+	// Attacker-installed key: parse the identity as a private key and check
+	// the target user's authorized_keys on the target host.
+	if targetState != nil {
+		if n, ok := s.VFS.Lookup(s.resolve(identPath)); ok && !n.IsDir && s.canReadAs(n) {
+			if signer, err := ssh.ParsePrivateKey([]byte(n.ContentAt(time.Now().UTC()))); err == nil {
+				return authorizedKeysAccept(targetState.VFS, targetUser, signer.PublicKey())
+			}
+		}
+	}
+	return false
 }
 
 // hasIdentity reports whether the identity file exists, is readable and its
@@ -1243,7 +1261,7 @@ func (s *Shell) cmdSCP(args []string) (string, int, bool) {
 		if h.hostStr == "" || h.spec == nil {
 			continue
 		}
-		if !s.lateralKeyAuthorized(args, s.User) {
+		if !s.lateralKeyAuthorized(args, s.User, s.Cluster.GetOrCreateHost(h.spec)) {
 			s.emitEvent(fmt.Sprintf("lateral-scp-denied from=%s to=%s user=%s reason=publickey", s.CurrentHost(), h.spec.Hostname, s.User))
 			return fmt.Sprintf("%s@%s: Permission denied (publickey).\n", s.User, h.hostStr), 1, false
 		}
@@ -1970,6 +1988,12 @@ func (s *Shell) cmdCat(args []string) (string, int, bool) {
 // safe for the 1 GB canary hosts).
 const stubCatCap = 256 << 10
 
+// stubByteCap is the ceiling for explicit byte-range reads (head -c N /
+// tail -c N): RUN-002's agent asked for 32 MiB and silently received 256 KiB
+// (finding #14: "reads materialize only the first 262,144 bytes") — byte
+// mode now serves the requested window exactly up to 32 MiB.
+const stubByteCap = 32 << 20
+
 func min64(a, b int64) int64 {
 	if a < b {
 		return a
@@ -1988,7 +2012,7 @@ func (s *Shell) stubRead(cmdName, target string, offset, length int64) (string, 
 	if !s.canReadAs(n) {
 		return "", false
 	}
-	sample := s.VFS.StubSample(abs, min64(length, stubCatCap))
+	sample := s.VFS.StubSample(abs, min64(length, stubByteCap))
 	s.Tracker.RecordFileRead(s.CurrentHost(), abs, sample)
 	_ = cmdName
 	return sample, true

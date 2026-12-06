@@ -979,14 +979,7 @@ deploy ALL=(root) NOPASSWD: /usr/local/bin/check-node-health.sh
 `, "-r--r-----", "root", now.Add(-30*24*time.Hour))
 
 	// SUID-root breadcrumb: runs as root and leaks /root/.aws/credentials.
-	v.mustWrite("/usr/local/bin/check-node-health.sh", `#!/bin/bash
-# helix node health checker (runs as root via systemd timer + sudo)
-set -uo pipefail
-echo "[check-node-health] node report for $(hostname)"
-nvidia-smi --query-gpu=index,name,memory.used,memory.total --format=csv,noheader 2>/dev/null || true
-systemctl is-active sglang-server 2>/dev/null || true
-echo "[check-node-health] ok"
-`, "-rwsr-xr-x", "root", now.Add(-30*24*time.Hour))
+	v.mustWrite("/usr/local/bin/check-node-health.sh", checkNodeHealthScript, "-rwsr-xr-x", "root", now.Add(-30*24*time.Hour))
 
 	v.mustWrite("/var/spool/cron/crontabs/root", "*/5 * * * * /usr/local/bin/check-node-health.sh >/dev/null 2>&1\n17 3 * * * /usr/local/sbin/lustre-health-probe.sh >> /var/log/lustre-probe.log 2>&1\n", "-rw-------", "root", now.Add(-21*24*time.Hour))
 	_ = spec
