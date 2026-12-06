@@ -133,8 +133,8 @@ func runCmd(args []string) {
 	srv, err := microverse.NewServer(*listenAddr, *hostname, logger)
 	if err != nil {
 		logger.Fatalf("start microverse listener: %v", err)
-	applyServerIdentity(srv, *sshBanner, *hostKeyDir, logger)
 	}
+	applyServerIdentity(srv, *sshBanner, *hostKeyDir, logger)
 	defer srv.Close()
 
 	cfg := bpfctl.Config{
@@ -251,8 +251,8 @@ func microverseCmd(args []string) {
 	srv, err := microverse.NewServer(*listenAddr, *hostname, logger)
 	if err != nil {
 		logger.Fatalf("start microverse listener: %v", err)
-	applyServerIdentity(srv, *sshBanner, *hostKeyDir, logger)
 	}
+	applyServerIdentity(srv, *sshBanner, *hostKeyDir, logger)
 	defer srv.Close()
 
 	var cfg *bpfctl.Config
