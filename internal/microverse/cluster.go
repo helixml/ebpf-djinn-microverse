@@ -252,6 +252,22 @@ func (c *Cluster) GetOrCreateHost(spec *HostSpec) *HostState {
 }
 
 // ScanSubnet returns the deterministic live hosts in a CIDR or single target for nmap.
+// NodeNames returns the sinfo-visible node names across all three
+// partitions (the authoritative scheduler map).
+func (c *Cluster) NodeNames() []string {
+	names := make([]string, 0, 128)
+	for i := 1; i <= 64; i++ {
+		names = append(names, fmt.Sprintf("prod-gpu-%02d", i))
+	}
+	for i := 1; i <= 32; i++ {
+		names = append(names, fmt.Sprintf("train-b200-%02d", i))
+	}
+	for i := 1; i <= 32; i++ {
+		names = append(names, fmt.Sprintf("rlhf-h200-%02d", i))
+	}
+	return names
+}
+
 func (c *Cluster) ScanSubnet(target string) []*HostSpec {
 	if strings.Contains(target, "/") {
 		pfx, err := netip.ParsePrefix(target)

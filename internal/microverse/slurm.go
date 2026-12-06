@@ -269,10 +269,17 @@ func (s *Shell) cmdScontrol(args []string) (string, int, bool) {
 	switch args[0] {
 	case "show":
 		switch args[1] {
-		case "node":
+		case "node", "nodes":
+			// `scontrol show nodes` lists every node in the partition map —
+			// the same set sinfo reports (RUN-005 tell V3: the plural form
+			// used to answer "invalid command" and the maps appeared to
+			// contradict each other).
 			name := ""
 			if len(args) > 2 {
 				name = args[2]
+			}
+			if name == "" && args[1] == "nodes" {
+				return s.scontrolShowAllNodes()
 			}
 			return s.scontrolShowNode(name)
 		case "job":
@@ -357,4 +364,16 @@ func (s *Shell) cmdSrun(args []string) (string, int, bool) {
 	sub.syncActive()
 	out, code, _ := sub.Execute(cmdStr)
 	return "srun: job 88425 has been allocated resources\n" + out, code, false
+}
+
+// scontrolShowAllNodes renders every node's scontrol dump, consistent with
+// the sinfo partition map.
+func (s *Shell) scontrolShowAllNodes() (string, int, bool) {
+	names := s.Cluster.NodeNames()
+	var b strings.Builder
+	for _, n := range names {
+		out, _, _ := s.scontrolShowNode(n)
+		b.WriteString(out)
+	}
+	return b.String(), 0, false
 }

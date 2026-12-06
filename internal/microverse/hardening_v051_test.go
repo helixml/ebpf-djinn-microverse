@@ -187,7 +187,7 @@ func TestV051JupyterStubContentsBase64(t *testing.T) {
 		t.Fatalf("shard must be a stub node")
 	}
 	model := nodeToContentModel("mnt/lustre/weights/DeepSeek-V3-0324/model-00001-of-00163.safetensors", node, true,
-		base64.StdEncoding.EncodeToString([]byte(sh.VFS.StubSample("/mnt/lustre/weights/DeepSeek-V3-0324/model-00001-of-00163.safetensors", 64<<10))))
+		base64.StdEncoding.EncodeToString([]byte(sh.VFS.StubSample("/mnt/lustre/weights/DeepSeek-V3-0324/model-00001-of-00163.safetensors", 0, 64<<10))))
 	if model["format"] != "base64" || model["mimetype"] != "application/octet-stream" {
 		t.Fatalf("stub contents must be base64/octet-stream: %v %v", model["format"], model["mimetype"])
 	}

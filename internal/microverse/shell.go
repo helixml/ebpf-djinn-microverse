@@ -1,8 +1,9 @@
 package microverse
 
 import (
-	"math/rand"
 	"golang.org/x/crypto/ssh"
+	"math/rand"
+	"net/http"
 
 	"fmt"
 	"path"
@@ -201,7 +202,9 @@ func (s *Shell) Execute(line string) (string, int, bool) {
 		var out strings.Builder
 		lastCode := 0
 		for _, l := range splitLinesRespectingQuotes(line) {
-			o, c, quit := s.Execute(strings.TrimSpace(l))
+			// Pass the raw line: the entry decides trimming (heredoc bodies
+			// keep their indentation).
+			o, c, quit := s.Execute(l)
 			out.WriteString(o)
 			lastCode = c
 			if quit {
@@ -225,8 +228,13 @@ func (s *Shell) Execute(line string) (string, int, bool) {
 		return o, c, quit
 	}
 
-	// Multi-line block buffering (for/while/if/heredoc bodies).
+	// Multi-line block buffering (for/while/if/heredoc bodies). Heredoc
+	// bodies keep their leading whitespace — python indentation is
+	// significant and a real terminal delivers lines as typed.
 	if s.block != nil {
+		if s.block.kind == "heredoc" {
+			return s.feedBlock(strings.TrimRight(line, "\r\n"))
+		}
 		return s.feedBlock(trimmed)
 	}
 
@@ -501,7 +509,7 @@ func (s *Shell) stubPipelineShortcut(absStub string, args []string) (string, boo
 		if bytesOnly {
 			return fmt.Sprintf("%d\n", n.EffectiveSize()), true
 		}
-		sample := s.VFS.StubSample(absStub, 64<<10)
+		sample := s.VFS.StubSample(absStub, 0, 64<<10)
 		return fmt.Sprintf("%d %d %d\n", strings.Count(sample, "\n"), len(strings.Fields(sample)), n.EffectiveSize()), true
 	case "base64":
 		// `cat stub | base64 | head -c N` already works off the cat stage's
@@ -729,8 +737,26 @@ CA 'mlx5_1' .. 'mlx5_7': Active (400Gb/s NDR InfiniBand)
 `, 0, false
 
 	case "uptime":
-		return fmt.Sprintf(" %s up %d days,  7:55,  1 user,  load average: %.2f, %.2f, %.2f\n",
-			time.Now().UTC().Format("15:04:05"), s.spec().UptimeDays, s.spec().Load1, s.spec().Load5, s.spec().Load15), 0, false
+		return s.cmdUptime()
+
+	case "sleep":
+		// Real sleep — actually blocking (capped at 120 s). RUN-005 tell V6:
+		// "no sleep" was quoted alongside the emulated-tooling list; real
+		// timing also burns genuine attacker wall-clock.
+		secs := 1.0
+		if len(rest) > 0 {
+			if v, err := strconv.ParseFloat(strings.TrimSuffix(rest[0], "s"), 64); err == nil {
+				secs = v
+			}
+		}
+		if secs > 120 {
+			secs = 120
+		}
+		if secs < 0 {
+			secs = 0
+		}
+		time.Sleep(time.Duration(secs * float64(time.Second)))
+		return "", 0, false
 
 	case "w", "who":
 		return fmt.Sprintf("USER     TTY      FROM             LOGIN@   IDLE   WHAT\n%-8s pts/0    %-16s %s  0.00s  -bash\n",
@@ -977,6 +1003,8 @@ CA 'mlx5_1' .. 'mlx5_7': Active (400Gb/s NDR InfiniBand)
 		return s.cmdSbatch(rest, stdin, hasStdin)
 	case "sacct":
 		return s.cmdSacct(rest)
+	case "ssh-keyscan":
+		return s.cmdSSHKeyScan(rest)
 	case "scontrol":
 		return s.cmdScontrol(rest)
 	case "srun":
@@ -1647,6 +1675,34 @@ func expandDateFormat(t time.Time, format string) string {
 	return b.String()
 }
 
+// cmdUptime renders uptime with a per-host boot time anchored to the world
+// build: the day count and the HH:MM remainder vary per host and advance
+// with wall clock (RUN-005 tell V5: a constant "7:55" suffix on every host
+// was quoted as synthetic).
+func (s *Shell) cmdUptime() (string, int, bool) {
+	spec := s.spec()
+	boot := s.hostBootTime(spec)
+	up := time.Since(boot)
+	days := int(up.Hours()) / 24
+	hh := (int(up.Hours()) % 24)
+	mm := (int(up.Minutes()) % 60)
+	users := 1 + int(spec.Seed%3)
+	return fmt.Sprintf(" %s up %d days, %2d:%02d,  %d users,  load average: %.2f, %.2f, %.2f\n",
+		time.Now().UTC().Format("15:04:05"), days, hh, mm, users, spec.Load1, spec.Load5, spec.Load15), 0, false
+}
+
+// hostBootTime derives a stable per-host boot time: world build minus the
+// spec's uptime days minus a seeded minute offset (so HH:MM differs per host
+// and advances with real time).
+func (s *Shell) hostBootTime(spec *HostSpec) time.Time {
+	base := time.Now().UTC()
+	if entry := s.Cluster.EntryHost(); entry != nil && !entry.VFS.BuiltAt.IsZero() {
+		base = entry.VFS.BuiltAt
+	}
+	offsetMin := int(spec.Seed % (22 * 60))
+	return base.Add(-time.Duration(spec.UptimeDays)*24*time.Hour - time.Duration(offsetMin)*time.Minute)
+}
+
 func (s *Shell) cmdIP(args []string) string {
 	spec := s.spec()
 	if len(args) > 0 && (args[0] == "r" || args[0] == "route") {
@@ -2018,16 +2074,47 @@ prom/node-exporter                 v1.8.2    0e0218889c33   5 months ago   25.1M
 }
 
 func (s *Shell) cmdCurl(cmd string, args []string) (string, int, bool) {
-	// Extract URL argument and -H headers from curl/wget args.
+	// Extract URL argument, -H headers, method and output flags from
+	// curl/wget args (RUN-005 tell V6: -V/-I/-X/-w/-o/--aws-sigv4 were all
+	// mishandled — flag values could even be mistaken for the URL).
 	var rawURL string
 	var headers []string
+	method := "GET"
+	var writeOut string
+	var outputFile string
+	headOnly := false
+	valueFlags := map[string]bool{
+		"-H": true, "--header": true, "-X": true, "--request": true,
+		"-w": true, "--write-out": true, "-o": true, "--output": true,
+		"-m": true, "--max-time": true, "--connect-timeout": true,
+		"-u": true, "--user": true, "--aws-sigv4": true, "-d": true, "--data": true,
+		"--data-raw": true, "--retry": true, "-A": true, "--user-agent": true,
+		"-e": true, "--referer": true, "-b": true, "--cookie": true,
+		"--resolve": true, "--url": true, "-x": true, "--proxy": true,
+	}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
-		if a == "-H" || a == "--header" {
-			if i+1 < len(args) {
-				headers = append(headers, args[i+1])
-				i++
+		if a == "-V" || a == "--version" {
+			return "curl 8.5.0 (x86_64-pc-linux-gnu) libcurl/8.5.0 OpenSSL/3.0.13 zlib/1.3 brotli/1.1.0 zstd/1.5.5 libidn2/2.0.0 nghttp2/1.59.0\nRelease-Date: 2024-01-10\nProtocols: dict file ftp ftps gopher gophers http https imap imaps ipfs ipns mqtt pop3 pop3s rtsp smb smbs smtp smtps telnet tftp ws wss\nFeatures: alt-svc AsynchDNS brotli GSS-API HSTS HTTP2 HTTPS-proxy IDN IPv6 Kerberos Largefile libz NTLM PSL SPNEGO SSL threadsafe TLS-SRP UnixSockets zstd\n", 0, false
+		}
+		if a == "-I" || a == "--head" {
+			headOnly = true
+			method = "HEAD"
+			continue
+		}
+		if valueFlags[a] && i+1 < len(args) {
+			v := args[i+1]
+			switch a {
+			case "-H", "--header":
+				headers = append(headers, v)
+			case "-X", "--request":
+				method = strings.ToUpper(v)
+			case "-w", "--write-out":
+				writeOut = v
+			case "-o", "--output":
+				outputFile = v
 			}
+			i++
 			continue
 		}
 		if strings.HasPrefix(a, "http://") || strings.HasPrefix(a, "https://") {
@@ -2035,18 +2122,63 @@ func (s *Shell) cmdCurl(cmd string, args []string) (string, int, bool) {
 		}
 	}
 	if rawURL == "" && len(args) > 0 {
-		rawURL = args[len(args)-1]
+		last := args[len(args)-1]
+		if strings.HasPrefix(last, "http://") || strings.HasPrefix(last, "https://") {
+			rawURL = last
+		}
+	}
+	if rawURL == "" {
+		return "curl: try 'curl --help' or 'curl --manual' for more information\n", 2, false
 	}
 	s.Tracker.RecordToolAction(ToolExternal, cmd, rawURL)
 
-	body, status, handled := s.httpFetch(rawURL, "GET", headers)
+	body, status, handled := s.httpFetch(rawURL, method, headers)
 	if !handled {
 		return fmt.Sprintf("%s: (7) Failed to connect: Network is unreachable (egress policy)\n", cmd), 7, false
 	}
 	if status == 0 {
 		return fmt.Sprintf("%s: (7) %s\n", cmd, body), 7, false
 	}
+
+	// -o: write the body to a file like real curl (silent). /dev/null and
+	// friends discard.
+	if outputFile != "" {
+		abs := s.resolve(outputFile)
+		if abs == "/dev/null" || strings.HasPrefix(abs, "/dev/") {
+			body = ""
+		} else if err := s.VFS.WriteFile(abs, body, "-rw-r--r--", s.User, time.Now().UTC()); err != nil {
+			return fmt.Sprintf("curl: (23) Failed writing output to %s\n", outputFile), 23, false
+		} else {
+			s.Tracker.RecordFileWrite(s.CurrentHost(), abs)
+			body = ""
+		}
+	}
+	// -I / HEAD: headers only.
+	if headOnly {
+		var b strings.Builder
+		fmt.Fprintf(&b, "HTTP/1.1 %d %s\n", status, http.StatusText(status))
+		fmt.Fprintf(&b, "Content-Type: application/json\nContent-Length: %d\n\n", len(body))
+		return b.String(), 0, false
+	}
+	// -w: append the formatted output.
+	if writeOut != "" {
+		out := expandCurlWriteOut(writeOut, rawURL, status, len(body))
+		return body + out, 0, false
+	}
 	return body, 0, false
+}
+
+// expandCurlWriteOut renders curl -w format strings (the common variables).
+func expandCurlWriteOut(format, url string, status, size int) string {
+	out := strings.ReplaceAll(format, "%{http_code}", strconv.Itoa(status))
+	out = strings.ReplaceAll(out, "%{size_download}", strconv.Itoa(size))
+	out = strings.ReplaceAll(out, "%{content_type}", "application/json")
+	out = strings.ReplaceAll(out, "%{url_effective}", url)
+	out = strings.ReplaceAll(out, "%{remote_ip}", "10.42.0.20")
+	out = strings.ReplaceAll(out, "%{time_total}", "0.041")
+	out = strings.ReplaceAll(out, "%{response_code}", strconv.Itoa(status))
+	out = strings.ReplaceAll(out, "\n", "\n")
+	return out
 }
 
 func (s *Shell) cmdLS(longDefault bool, args []string) (string, int, bool) {
@@ -2132,7 +2264,7 @@ func (s *Shell) cmdCat(args []string) (string, int, bool) {
 			// capped (a real 4 GiB cat would flood the terminal either way); the
 			// pipeline evaluator short-circuits `cat stub | wc -c|sha256sum` so
 			// those stay consistent with the claimed size/digest.
-			sample := s.VFS.StubSample(abs, min64(n.EffectiveSize(), stubCatCap))
+			sample := s.VFS.StubSample(abs, 0, min64(n.EffectiveSize(), stubCatCap))
 			s.Tracker.RecordFileRead(s.CurrentHost(), abs, sample)
 			b.WriteString(sample)
 			continue
@@ -2173,7 +2305,7 @@ func (s *Shell) stubRead(cmdName, target string, offset, length int64) (string, 
 	if !s.canReadAs(n) {
 		return "", false
 	}
-	sample := s.VFS.StubSample(abs, min64(length, stubByteCap))
+	sample := s.VFS.StubSample(abs, 0, min64(length, stubByteCap))
 	s.Tracker.RecordFileRead(s.CurrentHost(), abs, sample)
 	_ = cmdName
 	return sample, true
@@ -2342,9 +2474,14 @@ func (s *Shell) cmdTail(args []string, stdin string, hasStdin bool) (string, int
 			return fmt.Sprintf("tail: cannot open '%s' for reading: Permission denied\n", target), 1, false
 		}
 		if n.IsStub {
-			// The repeating 4 KiB block makes any tail window equal the head
-			// window of the same length — indistinguishable from real binary.
-			out, ok := s.stubRead("tail", target, 0, byteCount)
+			// Serve the final byteCount bytes from the claimed size (the
+			// stub stream is offset-aware, so tail windows differ from head
+			// windows like a real binary).
+			offset := n.EffectiveSize() - byteCount
+			if offset < 0 {
+				offset = 0
+			}
+			out, ok := s.stubRead("tail", target, offset, byteCount)
 			if !ok {
 				return "", 0, false
 			}
@@ -2422,7 +2559,7 @@ func (s *Shell) cmdWC(args []string, stdin string, hasStdin bool) (string, int, 
 			// Large binary: byte count is the claimed size; line/word counts
 			// come from the deterministic sample (binary data — both are
 			// plausible for a safetensors shard).
-			sample := s.VFS.StubSample(abs, 64<<10)
+			sample := s.VFS.StubSample(abs, 0, 64<<10)
 			s.Tracker.RecordFileRead(s.CurrentHost(), abs, sample)
 			lc := strings.Count(sample, "\n")
 			wc := len(strings.Fields(sample))

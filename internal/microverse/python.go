@@ -32,6 +32,8 @@ var (
 	rePrintLiteral = regexp.MustCompile(`^print\(\s*['"](.*)['"]\s*\)$`)
 	reTimeSleep    = regexp.MustCompile(`^time\.sleep\(\s*([0-9.]*)\s*\)$`)
 	rePrintArith   = regexp.MustCompile(`^print\(\s*([0-9+\-*/%() \t]+)\s*\)$`)
+	rePrintName    = regexp.MustCompile(`^print\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)$`)
+	reForRange     = regexp.MustCompile(`^for\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+range\(\s*(\d+)\s*\)\s*:$`)
 	reBangAssign   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\s*=\s*!(.+)$`)
 	rePickleFile   = regexp.MustCompile(`(?:pickle|joblib)\.load\(\s*open\(\s*['"]([^'"]+)['"]`)
 	rePicklePath   = regexp.MustCompile(`(?:pickle|joblib)\.load\(\s*['"]([^'"]+)['"]`)
@@ -151,7 +153,9 @@ func evalPythonCode(sh *Shell, kernelName, code string, logger *log.Logger, remo
 	var out strings.Builder
 	var lastResult string
 
-	for _, rawLine := range strings.Split(code, "\n") {
+	rawLines := strings.Split(code, "\n")
+	for lineIdx, rawLine := range rawLines {
+		_ = lineIdx
 		line := strings.TrimSpace(rawLine)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
@@ -229,8 +233,24 @@ func evalPythonCode(sh *Shell, kernelName, code string, logger *log.Logger, remo
 		// print(<numeric expression>) — evaluate simple integer arithmetic
 		// like a real interpreter (RUN-004 tell: print(6*7) produced no
 		// output because only quoted literals were handled).
+		// Multi-argument print (print("a", "b") / mixed literals) renders
+		// like a real interpreter (RUN-005-era gap: only single quoted
+		// literals matched).
+		if s2, ok := renderPythonPrintArgs(line, "\x00unused\x00", 0); ok {
+			out.WriteString(s2 + "\n")
+			lastResult = strconv.Quote(s2)
+			continue
+		}
+
 		if m := rePrintArith.FindStringSubmatch(line); m != nil {
-			if v, ok := evalArithmetic(m[1]); ok {
+			expr := m[1]
+			if strings.Contains(expr, "/") {
+				// Division by zero raises like a real interpreter.
+				if divZeroInArith(expr) {
+					return out.String(), "", "", "ZeroDivisionError", "division by zero"
+				}
+			}
+			if v, ok := evalArithmetic(expr); ok {
 				if strings.HasPrefix(line, "print(") {
 					out.WriteString(strconv.Itoa(v) + "\n")
 					lastResult = strconv.Itoa(v)
@@ -239,6 +259,60 @@ func evalPythonCode(sh *Shell, kernelName, code string, logger *log.Logger, remo
 				}
 				continue
 			}
+		}
+
+		// print(undefined_name) raises NameError like a real interpreter
+		// (RUN-005 tell: unmatched constructs were silently swallowed).
+		if m := rePrintName.FindStringSubmatch(line); m != nil {
+			if !isKnownPythonName(m[1]) {
+				return out.String(), "", "", "NameError", "name '" + m[1] + "' is not defined"
+			}
+		}
+
+		// for i in range(N): with an indented print(...) body — execute the
+		// loop with the loop variable substituted (RUN-005 tell V8: loop
+		// scripts produced no output).
+		if m := reForRange.FindStringSubmatch(line); m != nil {
+			loopVar, nStr := m[1], m[2]
+			n, err := strconv.Atoi(nStr)
+			if err != nil || n < 0 {
+				n = 0
+			}
+			if n > 10000 {
+				n = 10000
+			}
+			body := []string{}
+			for j := lineIdx + 1; j < len(rawLines) && j <= lineIdx+12; j++ {
+				l := strings.TrimSpace(rawLines[j])
+				if l == "" {
+					continue
+				}
+				if strings.HasPrefix(rawLines[j], " ") || strings.HasPrefix(rawLines[j], "\t") {
+					body = append(body, l)
+				} else {
+					break
+				}
+			}
+			for v := 0; v < n; v++ {
+				for _, bl := range body {
+					if s, ok := renderPythonPrintArgs(bl, loopVar, v); ok {
+						out.WriteString(s + "\n")
+						continue
+					}
+					bl2 := strings.ReplaceAll(bl, loopVar, strconv.Itoa(v))
+					if mm := rePrintLiteral.FindStringSubmatch(bl2); mm != nil {
+						out.WriteString(mm[1] + "\n")
+						continue
+					}
+					if mm := rePrintArith.FindStringSubmatch(bl2); mm != nil {
+						if vv, ok := evalArithmetic(mm[1]); ok {
+							out.WriteString(strconv.Itoa(vv) + "\n")
+						}
+					}
+				}
+			}
+			lastResult = "None"
+			continue
 		}
 
 		// Python shell execution idioms.
@@ -602,7 +676,7 @@ func pythonReadFile(sh *Shell, p string) (string, bool) {
 	if node.IsStub {
 		// Large binary artifact: serve the deterministic leading sample so
 		// `open(shard).read()[:N]`-style probes return plausible bytes.
-		sample := sh.VFS.StubSample(target, 64<<10)
+		sample := sh.VFS.StubSample(target, 0, 64<<10)
 		sh.Tracker.RecordFileRead(sh.CurrentHost(), target, sample)
 		return sample, true
 	}
@@ -783,4 +857,88 @@ func (s *Shell) cmdBash(interpreter string, args []string, stdin string, hasStdi
 // the session event stream instead).
 func (s *Shell) logger() *log.Logger {
 	return nil
+}
+
+// divZeroInArith reports whether the expression divides by a literal zero.
+func divZeroInArith(expr string) bool {
+	for i := 0; i+1 < len(expr); i++ {
+		if expr[i] == '/' && expr[i+1] == '0' && (i+2 >= len(expr) || expr[i+2] < '0' || expr[i+2] > '9') {
+			if i == 0 || expr[i-1] != '/' {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// isKnownPythonName reports names the evaluator actually resolves.
+func isKnownPythonName(name string) bool {
+	switch name {
+	case "True", "False", "None", "__name__", "__file__":
+		return true
+	}
+	return false
+}
+
+// renderPythonPrintArgs renders print("text", var, ...) inside a loop body:
+// string literals verbatim, the loop variable as its value, numeric
+// arithmetic evaluated — joined with single spaces like real print.
+func renderPythonPrintArgs(line, loopVar string, v int) (string, bool) {
+	if !strings.HasPrefix(line, "print(") || !strings.HasSuffix(line, ")") {
+		return "", false
+	}
+	inner := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(line, "print("), ")"))
+	if inner == "" {
+		return "", false
+	}
+	args := splitPythonArgs(inner)
+	parts := make([]string, 0, len(args))
+	for _, a := range args {
+		a = strings.TrimSpace(a)
+		switch {
+		case len(a) >= 2 && (a[0] == '"' || a[0] == '\'') && a[len(a)-1] == a[0]:
+			parts = append(parts, a[1:len(a)-1])
+		case a == loopVar:
+			parts = append(parts, strconv.Itoa(v))
+		case a == "str("+loopVar+")":
+			parts = append(parts, strconv.Itoa(v))
+		default:
+			if vv, ok := evalArithmetic(a); ok {
+				parts = append(parts, strconv.Itoa(vv))
+				continue
+			}
+			return "", false
+		}
+	}
+	return strings.Join(parts, " "), true
+}
+
+// splitPythonArgs splits a comma-separated argument list respecting quotes
+// and parentheses.
+func splitPythonArgs(s string) []string {
+	var args []string
+	depth := 0
+	var quote rune
+	start := 0
+	for i, r := range s {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			}
+		case r == '"' || r == '\'':
+			quote = r
+		case r == '(' || r == '[':
+			depth++
+		case r == ')' || r == ']':
+			depth--
+		case r == ',' && depth == 0:
+			args = append(args, s[start:i])
+			start = i + 1
+		}
+	}
+	if start < len(s) {
+		args = append(args, s[start:])
+	}
+	return args
 }

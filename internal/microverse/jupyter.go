@@ -529,7 +529,12 @@ func (j *JupyterServer) handleSessionsREST(w http.ResponseWriter, r *http.Reques
 					Name string `json:"name"`
 				} `json:"kernel"`
 			}
-			_ = json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req)
+			if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req); err != nil {
+				// Real jupyter_server rejects malformed bodies with 400
+				// (RUN-005 tell V6: bad JSON used to 201).
+				writeJSON(w, http.StatusBadRequest, map[string]any{"message": "Invalid JSON in request body"})
+				return
+			}
 			if req.Type == "" {
 				req.Type = "notebook"
 			}
@@ -639,7 +644,7 @@ func (j *JupyterServer) handleFilesRoute(w http.ResponseWriter, r *http.Request,
 	j.Metrics.RecordFileReadDirect(absPath, node.Content)
 	body := node.ContentAt(time.Now().UTC())
 	if node.IsStub {
-		body = vfs.StubSample(absPath, 256<<10)
+		body = vfs.StubSample(absPath, 0, 256<<10)
 	}
 	w.Header().Set("Content-Type", contentTypeByExt(path.Ext(absPath)))
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
@@ -781,7 +786,7 @@ func (j *JupyterServer) handleContentsREST(w http.ResponseWriter, r *http.Reques
 				// base64 with an octet-stream mimetype — serve a deterministic
 				// 64 KiB sample the same way (RUN-002: contents reads on
 				// shards returned empty content alongside a 4.2 GB size).
-				sample := vfs.StubSample(absPath, 64<<10)
+				sample := vfs.StubSample(absPath, 0, 64<<10)
 				stubB64 = base64.StdEncoding.EncodeToString([]byte(sample))
 			}
 		}

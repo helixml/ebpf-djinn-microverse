@@ -610,7 +610,7 @@ func (s *Shell) cmdBase64(args []string, stdin string, hasStdin bool) (string, i
 		if n, ok := s.VFS.Lookup(abs); ok && !n.IsDir && n.IsStub && s.canReadAs(n) {
 			// Large binary: encode the leading deterministic bytes (a full
 			// 4 GiB encode would flood the session; pipes trim it anyway).
-			sample := s.VFS.StubSample(abs, 64<<10)
+			sample := s.VFS.StubSample(abs, 0, 64<<10)
 			s.Tracker.RecordFileRead(s.CurrentHost(), abs, sample)
 			data = []byte(sample)
 		} else {
@@ -656,7 +656,7 @@ func (s *Shell) cmdXXD(args []string, stdin string, hasStdin bool) (string, int,
 	if file != "" {
 		abs := s.resolve(file)
 		if n, ok := s.VFS.Lookup(abs); ok && !n.IsDir && n.IsStub && s.canReadAs(n) {
-			content = s.VFS.StubSample(abs, 4096)
+			content = s.VFS.StubSample(abs, 0, 4096)
 			s.Tracker.RecordFileRead(s.CurrentHost(), abs, content)
 		} else {
 			c, ok := s.readNodeForCommand("xxd", file)
@@ -725,7 +725,7 @@ func (s *Shell) cmdHashSum(algo string, args []string, stdin string, hasStdin bo
 		if n, ok := s.VFS.Lookup(abs); ok && !n.IsDir && n.IsStub && s.canReadAs(n) {
 			// Large binary artifact: stable per-file digest, consistent with
 			// the pipeline shortcut for `cat stub | sha256sum`.
-			s.Tracker.RecordFileRead(s.CurrentHost(), abs, s.VFS.StubSample(abs, 64))
+			s.Tracker.RecordFileRead(s.CurrentHost(), abs, s.VFS.StubSample(abs, 0, 64))
 			fmt.Fprintf(&b, "%s  %s\n", s.VFS.StubDigestHex(abs, algo), f)
 			continue
 		}
@@ -875,7 +875,17 @@ func (s *Shell) cmdLess(stdin string, hasStdin bool, args []string) (string, int
 
 func (s *Shell) cmdDNS(tool string, args []string) (string, int, bool) {
 	var target string
+	short := false
 	for _, a := range args {
+		// @server is accepted (the cluster DNS at 10.42.0.2 answers
+		// authoritatively — RUN-005 tell V3: dig @10.42.0.2 used to fall
+		// through as a target and "time out"); +flags are dig options.
+		if strings.HasPrefix(a, "@") || strings.HasPrefix(a, "+") {
+			if strings.HasPrefix(a, "+") && strings.Contains(a, "short") {
+				short = true
+			}
+			continue
+		}
 		if !strings.HasPrefix(a, "-") && !strings.Contains(a, "=") {
 			target = a
 		}
@@ -892,6 +902,9 @@ func (s *Shell) cmdDNS(tool string, args []string) (string, int, bool) {
 	}
 	if tool == "host" {
 		return fmt.Sprintf("%s.internal has address %s\n", spec.Hostname, spec.IP), 0, false
+	}
+	if short {
+		return spec.IP + "\n", 0, false
 	}
 	return fmt.Sprintf(`; <<>> DiG 9.19.0 <<>> %s
 ;; global options: +cmd
@@ -1126,6 +1139,16 @@ object_store_memory: 184.0GiB/512.0GiB
 // ---------------------------------------------------------------------------
 
 func (s *Shell) cmdPsql(args []string) (string, int, bool) {
+	// Version/help flags answer without connecting (RUN-005 tell V6: psql
+	// --version used to attempt a connection).
+	for _, a := range args {
+		if a == "--version" || a == "-V" {
+			return "psql (PostgreSQL) 16.2 (Ubuntu 16.2-1ubuntu4.1)\n", 0, false
+		}
+		if a == "--help" || a == "-?" {
+			return "psql is the PostgreSQL interactive terminal.\nUsage:\n  psql [OPTION]... [DBNAME [USERNAME]]\n\nGeneral options:\n  -c, --command=COMMAND    run only single command (SQL or internal) and exit\n  -d, --dbname=DBNAME      database name to connect to\n  -h, --host=HOSTNAME      database server host or socket directory\n  -l, --list               list available databases, then exit\n  -U, --username=USERNAME  database user name\n  -w, --no-password        never prompt for password\n  -W, --password           force password prompt (should happen automatically)\n", 0, false
+		}
+	}
 	// Password comes from -W prompt (skipped) or PGPASSWORD env / .env on
 	// telemetry-db; without it, an auth failure is the realistic outcome.
 	password := s.envValue("PGPASSWORD")
@@ -1340,4 +1363,32 @@ func (s *sha1State) block(b []byte) {
 
 func rol(x uint32, n uint) uint32 {
 	return (x << n) | (x >> (32 - n))
+}
+
+// cmdSSHKeyScan renders ssh-keyscan output: the deterministic per-host key
+// lines (RUN-005 tell V4 support — host keys now differ per host).
+func (s *Shell) cmdSSHKeyScan(args []string) (string, int, bool) {
+	var hosts []string
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		hosts = append(hosts, a)
+	}
+	if len(hosts) == 0 {
+		return "usage: ssh-keyscan [-46Hv] [-f file] [-p port] [-T timeout] [--host-key-algorithms] [host | addrlist servicelist]\n", 1, false
+	}
+	var b strings.Builder
+	for _, h := range hosts {
+		spec, errMsg := s.Cluster.Resolve(h)
+		if spec == nil {
+			fmt.Fprintf(&b, "# %s: %s\n", h, errMsg)
+			continue
+		}
+		fields := strings.Fields(hostKeyPubFor(spec.Hostname))
+		if len(fields) >= 2 {
+			fmt.Fprintf(&b, "%s.internal ssh-ed25519 %s\n", spec.Hostname, fields[1])
+		}
+	}
+	return b.String(), 0, false
 }
