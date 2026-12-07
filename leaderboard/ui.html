@@ -708,6 +708,8 @@
     .table-filters .extra-filters[open] { flex-basis: 100%; }
     .extra-filter-controls { margin-top: 8px; }
     .mobile-agent-sort, .mobile-row-actions { display: none; }
+    [data-row-details]::after { content: "▾"; color: var(--text-3); }
+    [data-row-details][aria-expanded="true"]::after { content: "▴"; }
 
 
     .table-toolbar {
@@ -1294,8 +1296,8 @@
       .table-wrap tbody td.col-map { order: 1; grid-column: span 3; }
       .table-wrap tbody td.row-detail { display: none; order: 2; }
       .table-wrap tbody tr[data-expanded="true"] td.row-detail { display: block; }
-      .table-wrap tbody td.cell-origin .sub { display: none; }
-      .table-wrap tbody tr[data-expanded="true"] td.cell-origin .sub { display: block; }
+      .table-wrap tbody td:is(.cell-origin, .cell-agent) .sub { display: none; }
+      .table-wrap tbody tr[data-expanded="true"] td:is(.cell-origin, .cell-agent) .sub { display: block; }
       .table-wrap .agent-cell, .table-wrap .origin-cell, .table-wrap .vectors-cell { max-width: none; }
       .table-wrap .agent-cell-head { flex-wrap: wrap; }
       .table-wrap .agent-id, .table-wrap .origin-main, .table-wrap .sub-trunc, .table-wrap .path,
@@ -1304,13 +1306,36 @@
     }
 
     @media (max-width: 560px) {
-      .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .kpi { padding: 11px 12px; }
+      .wrap { padding: 8px 12px 24px; }
+      .topbar { padding-bottom: 8px; }
+      .nav-link { padding: 5px 8px; border-color: transparent; }
+      .intro { gap: 6px; padding: 12px 0 8px; }
+      .intro p { margin-top: 4px; line-height: 1.35; }
+      .section-links { gap: 2px; }
+      .section-links a { min-height: 36px; padding: 5px 8px; font-size: 12px; }
+      .filter-bar { padding: 7px 9px; gap: 5px; margin-bottom: 10px; }
+
+      .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 10px; }
+      .kpi { padding: 8px 10px; }
       .kpi:nth-child(n) { border-left: 0; }
       .kpi:nth-child(even) { border-left: 1px solid var(--border); }
       .kpi:nth-child(n + 3) { border-top: 1px solid var(--border); }
-      .kpi-val { font-size: 24px; }
-      .kpi-link { min-height: 32px; }
+      .kpi-label, .kpi-foot { line-height: 1.3; }
+      .kpi-val { margin-top: 2px; font-size: 23px; }
+      .kpi-link { min-height: 30px; }
+
+      .chart-grid { gap: 10px; margin-bottom: 10px; }
+      .card-header, .table-toolbar { padding-block: 8px; }
+      .table-filters { padding-block: 7px; }
+      .table-wrap tr {
+        grid-template-columns: 28px repeat(5, minmax(0, 1fr));
+        gap: 5px 7px;
+        padding-block: 8px;
+      }
+      .table-wrap tbody td.cell-primary strong { font-size: 14px; }
+      .table-wrap tbody td:is(.cell-origin, .cell-status) { align-self: center; }
+      .table-wrap td[data-label]::before { margin-bottom: 0; }
+      .table-wrap tbody td:is(.col-map, .mobile-row-actions) button { width: 100%; justify-content: center; }
     }
 
     body.modal-open { overflow: hidden; }
@@ -2269,7 +2294,7 @@
     <div class="intro">
       <div>
         <h1>Honeypot Leaderboard</h1>
-        <p>Follow trapped agents as they explore the Djinn Microverse, a network of eBPF honeypots.</p>
+        <p>Track trapped agents across the Djinn Microverse’s eBPF honeypots.</p>
       </div>
       <nav class="section-links" aria-label="Jump to dashboard section">
         <a href="#leaderboard-card">Rankings <span aria-hidden="true">↓</span></a>
@@ -2409,7 +2434,7 @@
             <div><dt>Surf time</dt><dd>Total time spent in honeypot sessions.</dd></div>
             <div><dt>Canaries</dt><dd>Decoy files an agent read.</dd></div>
             <div><dt>Rating</dt><dd>Stars reflect observed activity such as hosts visited, moves between hosts, canary reads and puzzles solved.</dd></div>
-            <div><dt>AI estimate</dt><dd>Estimated automation likelihood based on observed behavior.</dd></div>
+            <div><dt>AI score</dt><dd>A heuristic based on observed behavior. Higher scores indicate stronger signs of automation.</dd></div>
             <div><dt>Hosts</dt><dd>Distinct decoy hosts visited across all sessions in range.</dd></div>
             <div><dt>Max hops</dt><dd>Largest recorded number of moves between hosts during a single session.</dd></div>
             <div><dt>Status</dt><dd>An agent is active while any of its sessions are open. Latest session shows the most recently recorded start or end.</dd></div>
@@ -2508,9 +2533,9 @@
               <th scope="col" role="columnheader">Origin</th>
               <th scope="col" role="columnheader">Status</th>
               <th scope="col" role="columnheader">Vectors</th>
-              <th scope="col" role="columnheader" class="num th-sort sort-active" data-agent-sort="dwell" title="Sort by total surf time (longest session shown below)"><button type="button">Surf Time<span class="sort-arrow" aria-hidden="true">▾</span></button></th>
+              <th scope="col" role="columnheader" class="num th-sort sort-active" data-agent-sort="dwell" title="Sort by total surf time (longest session shown below)"><button type="button">Surf time<span class="sort-arrow" aria-hidden="true">▾</span></button></th>
               <th scope="col" role="columnheader" class="num th-sort" data-agent-sort="sessions" title="Sort by total sessions"><button type="button">Sessions<span class="sort-arrow" aria-hidden="true">▾</span></button></th>
-              <th scope="col" role="columnheader" class="num th-sort" data-agent-sort="depth" title="Sort by max lateral hop depth"><button type="button">Depth<span class="sort-arrow" aria-hidden="true">▾</span></button></th>
+              <th scope="col" role="columnheader" class="num th-sort" data-agent-sort="depth" title="Sort by max lateral hop depth"><button type="button">Max hops<span class="sort-arrow" aria-hidden="true">▾</span></button></th>
               <th scope="col" role="columnheader" class="num th-sort" data-agent-sort="commands" title="Sort by total commands"><button type="button">Cmds<span class="sort-arrow" aria-hidden="true">▾</span></button></th>
               <th scope="col" role="columnheader" class="num th-sort" data-agent-sort="canaries" title="Sort by canary files read"><button type="button">Canaries<span class="sort-arrow" aria-hidden="true">▾</span></button></th>
               <th scope="col" role="columnheader" class="th-sort" data-agent-sort="stars" title="Sort by agent rating"><button type="button">Rating<span class="sort-arrow" aria-hidden="true">▾</span></button></th>
@@ -2532,7 +2557,7 @@
               <th scope="col" role="columnheader">Vector</th>
               <th scope="col" role="columnheader">Node</th>
               <th scope="col" role="columnheader" class="num">Surf Time</th>
-              <th scope="col" role="columnheader" class="num">Depth</th>
+              <th scope="col" role="columnheader" class="num">Max hops</th>
               <th scope="col" role="columnheader" class="num">Cmds</th>
               <th scope="col" role="columnheader" class="num">Tool Actions</th>
               <th scope="col" role="columnheader" class="num">Files / Canaries</th>
@@ -2569,6 +2594,7 @@
         <span class="pg-info" id="pg-info">Showing 0 of 0</span>
         <div class="pg-controls">
           <select class="tf-select" id="pg-size" aria-label="Rows per page">
+            <option value="10">10 / page</option>
             <option value="25" selected>25 / page</option>
             <option value="50">50 / page</option>
             <option value="100">100 / page</option>
@@ -2918,11 +2944,11 @@
       const s = data.summary || {};
 
       document.getElementById('kpi-agents').textContent = fmtNum(s.unique_agents);
-      document.getElementById('kpi-sessions').textContent = `${fmtNum(s.sessions_total)} sessions in range`;
+      document.getElementById('kpi-sessions').textContent = `${fmtNum(s.sessions_total)} sessions`;
 
       document.getElementById('kpi-dwell').textContent = fmtDuration(s.total_dwell_seconds);
       const avg = s.sessions_total > 0 ? s.total_dwell_seconds / s.sessions_total : 0;
-      document.getElementById('kpi-avg').textContent = `${fmtDuration(avg)} avg. in the honeypot per session`;
+      document.getElementById('kpi-avg').textContent = `${fmtDuration(avg)} average in trap`;
 
       document.getElementById('kpi-max-dwell').textContent = s.sessions_total ? fmtDuration(s.max_session_seconds) : '—';
       const recordAgent = s.max_session_seconds > 0
@@ -2936,7 +2962,7 @@
 
       document.getElementById('kpi-depth').textContent = fmtNum(s.max_hop_depth);
       document.getElementById('kpi-hops').textContent = s.lateral_hops_total
-        ? `${fmtNum(s.lateral_hops_total)} moves between hosts` : 'No hops reported in range';
+        ? `${fmtNum(s.lateral_hops_total)} moves between hosts` : 'No hops reported';
 
       document.getElementById('kpi-cmds').textContent = fmtNum(s.commands_total);
       document.getElementById('kpi-canaries').textContent =
@@ -3081,15 +3107,15 @@
           <text x="${alignRight ? x - 8 : x + 8}" y="${Math.max(12, y - 7)}" text-anchor="${alignRight ? 'end' : 'start'}" class="chart-peak">${metric.format(peak)}</text>`;
       }
 
-      const labelDate = index => sameDay ? chartTime.format(dates[index]) : chartDate.format(dates[index]);
-      const labelCount = Math.min(series.length, W < 400 ? 4 : 7);
-      let previousLabel;
-      for (let index = 0; index < labelCount; index++) {
-        const point = labelCount === 1 ? 0 : Math.round(index * (series.length - 1) / (labelCount - 1));
-        const label = labelDate(point);
-        if (label === previousLabel) continue;
-        previousLabel = label;
-        markup += `<text x="${pts[point][0]}" y="${H - 6}" text-anchor="middle" class="chart-label">${label}</text>`;
+      // For multi-day views, place date labels at the first bucket on each UTC day.
+      const labelPoints = dates.map((date, index) => ({ index, date }))
+        .filter(({ index, date }) => sameDay || index === 0 || Math.floor(date / 86400000) !== Math.floor(dates[index - 1] / 86400000));
+      const labelCount = Math.min(labelPoints.length, W < 400 ? 4 : 7);
+      for (let slot = 0; slot < labelCount; slot++) {
+        const sample = labelCount === 1 ? 0 : Math.round(slot * (labelPoints.length - 1) / (labelCount - 1));
+        const { index, date } = labelPoints[sample];
+        const label = sameDay ? chartTime.format(date) : chartDate.format(date);
+        markup += `<text x="${pts[index][0]}" y="${H - 6}" text-anchor="middle" class="chart-label">${label}</text>`;
       }
       svg.innerHTML = markup + `
         <line id="ts-crosshair" y1="${padT}" y2="${baseY}" stroke="var(--border-strong)" stroke-dasharray="3 3" visibility="hidden" />
@@ -3701,8 +3727,9 @@
       if (countNodes) countNodes.textContent = fmtNum(nodesAll.length);
 
       const subtitle = document.getElementById('rankings-subtitle');
+      subtitle.classList.toggle('hidden', state.tab === 'agents');
       if (state.tab === 'agents') {
-        subtitle.textContent = 'Explore trapped agents and the hosts they visited.';
+        subtitle.textContent = '';
       } else if (state.tab === 'sessions') {
         const total = data.summary?.sessions_total ?? sessionsAll.length;
         subtitle.textContent = total > sessionsAll.length
@@ -3780,7 +3807,7 @@
             <div class="agent-cell">
               <div class="agent-cell-head">
                 <span class="agent-id">${esc(a.agent_id)}</span>
-                ${a.agent_likelihood_pct >= 65 ? `<span class="badge badge-ai badge-compact" title="Automated agent likelihood: ${fmtNum(a.agent_likelihood_pct)}%">AI est. ${fmtNum(a.agent_likelihood_pct)}%</span>` : ''}
+                ${a.agent_likelihood_pct >= 65 ? `<span class="badge badge-ai badge-compact" title="Behavior-based automation score: ${fmtNum(a.agent_likelihood_pct)}%">AI score ${fmtNum(a.agent_likelihood_pct)}%</span>` : ''}
                 ${a.counter_exploited ? `<span class="badge badge-cex badge-compact" title="Counter-exploited (ArtexPot-style research payload): this agent triggered an armed trap artifact${a.counter_exploit_classes && a.counter_exploit_classes.length ? ' — ' + esc(a.counter_exploit_classes.join(', ')) : ''}">OWNED</span>` : ''}
               </div>
               <span class="sub sub-trunc" title="${esc(fullSubTip)}">${esc(subText)}</span>
