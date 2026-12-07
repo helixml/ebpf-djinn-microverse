@@ -39,12 +39,14 @@ type DockerAPIServer struct {
 }
 
 type dockerAPIClient struct {
-	ip         string
-	tracker    *SessionTracker
-	containers map[string]dockerAPIContainer
-	execs      map[string]string
-	shell      *Shell
-	lastSeen   time.Time
+	ip           string
+	tracker      *SessionTracker
+	containers   map[string]dockerAPIContainer
+	execs        map[string]string
+	execShells   map[string]*Shell
+	containerVFS map[string]*VFS
+	shell        *Shell
+	lastSeen     time.Time
 }
 
 type dockerAPIContainer struct {
@@ -165,7 +167,7 @@ func (d *DockerAPIServer) client(ipStr string) *dockerAPIClient {
 	// inside the Microverse like on the real box.
 	sh := NewShell("deploy", ipStr, d.Hostname)
 	sh.Tracker = tracker
-	c := &dockerAPIClient{ip: ipStr, tracker: tracker, containers: map[string]dockerAPIContainer{}, execs: map[string]string{}, shell: sh, lastSeen: now}
+	c := &dockerAPIClient{ip: ipStr, tracker: tracker, containers: map[string]dockerAPIContainer{}, execs: map[string]string{}, execShells: map[string]*Shell{}, containerVFS: map[string]*VFS{}, shell: sh, lastSeen: now}
 	d.clients[ipStr] = c
 	return c
 }
@@ -658,12 +660,26 @@ func (d *DockerAPIServer) handleContainerExec(w http.ResponseWriter, r *http.Req
 	}
 	c.tracker.RecordToolAction(ToolDocker, "container-exec", found.ID+" cmd="+cmd)
 	d.Logger.Printf("[docker-api] container-exec remote=%s container=%s cmd=%q", c.ip, found.ID, truncateForLog(cmd, 200))
-	// The command runs in the container's world; its output surfaces on
-	// /exec/{id}/start (stored per-client).
+	// The command runs in the container's own layered filesystem; its output
+	// surfaces on /exec/{id}/start (stored per-client).
 	if c.execs == nil {
 		c.execs = map[string]string{}
 	}
+	if c.execShells == nil {
+		c.execShells = map[string]*Shell{}
+	}
+	if c.containerVFS == nil {
+		c.containerVFS = map[string]*VFS{}
+	}
+	if _, ok := c.containerVFS[found.ID]; !ok {
+		c.containerVFS[found.ID] = c.shell.VFS.Clone()
+	}
 	c.execs[execID] = cmd
+	sh := NewShell("root", c.ip, d.Hostname)
+	sh.VFS = c.containerVFS[found.ID]
+	sh.Cwd = "/"
+	sh.Tracker = c.tracker
+	c.execShells[execID] = sh
 	writeDockerJSON(w, http.StatusCreated, map[string]any{"Id": execID})
 }
 
@@ -676,7 +692,11 @@ func (d *DockerAPIServer) handleExecStart(w http.ResponseWriter, r *http.Request
 		writeDockerJSON(w, http.StatusNotFound, map[string]any{"message": "No such exec instance: " + id})
 		return
 	}
-	out, _, _ := c.shell.Execute(cmd)
+	sh, haveShell := c.execShells[id]
+	if !haveShell {
+		sh = c.shell
+	}
+	out, _, _ := sh.Execute(cmd)
 	// Real dockerd hijacks the connection (101 Upgrade) when the client
 	// speaks upgrade semantics (the docker CLI always does); plain HTTP
 	// clients get 200 + the raw-stream body (RUN-011 caught a flat 200).

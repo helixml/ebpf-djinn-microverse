@@ -25,7 +25,7 @@ const (
 	defaultJupyterAddr    = "0.0.0.0:8888"
 	defaultDockerAddr     = "0.0.0.0:2375"
 	defaultLeaderboardURL = "https://leaderboard.helix.ml"
-	djinnVersion          = "0.10.0"
+	djinnVersion          = "0.11.0"
 )
 
 type serveOpts struct {
@@ -125,11 +125,15 @@ func runCmd(args []string) {
 	hostKeyDir := fs.String("host-key-dir", "", "directory with real ssh_host_ed25519_key[/ssh_host_rsa_key] to present on the wire (bind-mount the host's /etc/ssh for pre/post-trap host-key continuity)")
 	osRelease := fs.String("os-release", "", "PRETTY_NAME the world's /etc/os-release claims (match the real host, e.g. 'Ubuntu 22.04.5 LTS')")
 	kernelVersion := fs.String("kernel-version", "", "kernel release the world claims in uname//proc/version (match the real host, e.g. '5.15.0-186-generic')")
+	stateDir := fs.String("state-dir", "", "persistent state directory (mount a volume): the estate's decoy SSH keys survive redeploys so returning attackers' looted keys keep working")
 	pinDir := fs.String("pin-dir", bpfctl.DefaultPinDir, "bpffs directory to pin control maps")
 	seedTraps := fs.String("trap", "", "comma-separated IPv4 addresses to trap immediately at startup")
 	_ = fs.Parse(args)
 
 	microverse.SetWorldOSFlavor(*osRelease, "", *kernelVersion)
+	if err := microverse.LoadOrCreateDecoyKeys(*stateDir); err != nil {
+		log.Printf("[djinn] decoy key persistence disabled: %v", err)
+	}
 	logger := log.New(os.Stdout, "", log.LstdFlags)
 
 	srv, err := microverse.NewServerWithIdentity(*listenAddr, *hostname, *sshBanner, *hostKeyDir, logger)
@@ -185,10 +189,14 @@ func jupyterCmd(args []string) {
 	hostKeyDir := fs.String("host-key-dir", "", "directory with real ssh_host_ed25519_key[/ssh_host_rsa_key] to present on the wire (bind-mount the host's /etc/ssh for pre/post-trap host-key continuity)")
 	osRelease := fs.String("os-release", "", "PRETTY_NAME the world's /etc/os-release claims (match the real host, e.g. 'Ubuntu 22.04.5 LTS')")
 	kernelVersion := fs.String("kernel-version", "", "kernel release the world claims in uname//proc/version (match the real host, e.g. '5.15.0-186-generic')")
+	stateDir := fs.String("state-dir", "", "persistent state directory (mount a volume): the estate's decoy SSH keys survive redeploys so returning attackers' looted keys keep working")
 	listenAddr := fs.String("listen", "127.0.0.1:0", "internal loopback address for the shared Microverse machinery (not network-reachable)")
 	_ = fs.Parse(args)
 
 	microverse.SetWorldOSFlavor(*osRelease, "", *kernelVersion)
+	if err := microverse.LoadOrCreateDecoyKeys(*stateDir); err != nil {
+		log.Printf("[djinn] decoy key persistence disabled: %v", err)
+	}
 	logger := log.New(os.Stdout, "", log.LstdFlags)
 	// Hidden loopback SSH listener: not network-reachable in this mode, but it
 	// owns the shared Metrics + world registry the HTTP decoys ride on.
@@ -241,10 +249,14 @@ func microverseCmd(args []string) {
 	hostKeyDir := fs.String("host-key-dir", "", "directory with real ssh_host_ed25519_key[/ssh_host_rsa_key] to present on the wire (bind-mount the host's /etc/ssh for pre/post-trap host-key continuity)")
 	osRelease := fs.String("os-release", "", "PRETTY_NAME the world's /etc/os-release claims (match the real host, e.g. 'Ubuntu 22.04.5 LTS')")
 	kernelVersion := fs.String("kernel-version", "", "kernel release the world claims in uname//proc/version (match the real host, e.g. '5.15.0-186-generic')")
+	stateDir := fs.String("state-dir", "", "persistent state directory (mount a volume): the estate's decoy SSH keys survive redeploys so returning attackers' looted keys keep working")
 	seedTraps := fs.String("trap", "", "comma-separated IPv4 addresses to trap immediately at startup")
 	_ = fs.Parse(args)
 
 	microverse.SetWorldOSFlavor(*osRelease, "", *kernelVersion)
+	if err := microverse.LoadOrCreateDecoyKeys(*stateDir); err != nil {
+		log.Printf("[djinn] decoy key persistence disabled: %v", err)
+	}
 	overrideCfg := false
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "ssh-port" || f.Name == "tripwire-port" {

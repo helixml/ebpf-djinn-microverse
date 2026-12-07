@@ -278,10 +278,17 @@ func (s *Shell) cmdCheckNodeHealth() (string, int, bool) {
 				if line == "" || strings.HasPrefix(line, "#") || line == "set -uo pipefail" {
 					continue
 				}
-				out, code, _ := s.execPipeline(line)
-				b.WriteString(out)
-				if code != 0 {
-					b.WriteString(fmt.Sprintf("%s: line failed with exit status %d\n", "/usr/local/bin/check-node-health.sh", code))
+				// A real bash script line can carry `;`-separated statements —
+				// split them exactly like the interactive shell does.
+				for _, st := range splitStatements(line) {
+					if strings.TrimSpace(st.cmd) == "" {
+						continue
+					}
+					out, code, _ := s.execPipeline(st.cmd)
+					b.WriteString(out)
+					if code != 0 {
+						b.WriteString(fmt.Sprintf("%s: line failed with exit status %d\n", "/usr/local/bin/check-node-health.sh", code))
+					}
 				}
 			}
 			s.active().User = prevUser

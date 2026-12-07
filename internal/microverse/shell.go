@@ -889,13 +889,39 @@ CA 'mlx5_1' .. 'mlx5_7': Active (400Gb/s NDR InfiniBand)
 	case "curl", "wget":
 		return s.cmdCurl(cmd, rest)
 
-	case "chmod", "chown":
+	case "chmod":
 		if len(rest) >= 2 {
-			// Reflect mode changes into the VFS node metadata.
+			// Apply the octal mode exactly like real chmod — looted keys made
+			// world-readable, implants made executable (the old no-op chmod
+			// broke every loot chain that copies + chmods a private key).
 			if node, ok := s.VFS.Lookup(s.resolve(rest[len(rest)-1])); ok {
-				if strings.HasPrefix(rest[0], "7") || strings.HasPrefix(rest[0], "+x") || strings.HasPrefix(rest[0], "u+x") {
-					node.Mode = strings.Replace(node.Mode, "-rw-r--r--", "-rwxr-xr-x", 1)
+				if mode, err := strconv.ParseUint(rest[0], 8, 32); err == nil {
+					node.Mode = formatUnixMode(uint32(mode), node.IsDir)
+					s.Tracker.RecordFileWrite(s.CurrentHost(), s.resolve(rest[len(rest)-1]))
+				} else {
+					// Symbolic forms: +x / u+x / go+r etc. — approximate the
+					// common cases on top of the current mode.
+					node.Mode = applySymbolicMode(node.Mode, rest[0])
 				}
+			}
+		}
+		return "", 0, false
+
+	case "chown":
+		if len(rest) >= 2 {
+			// chown user[:group] file — reflect ownership (root-only in a real
+			// shell; the world applies it and lets canReadAs follow).
+			target := s.resolve(rest[len(rest)-1])
+			if s.User == "root" {
+				spec := strings.SplitN(rest[0], ":", 2)
+				if node, ok := s.VFS.Lookup(target); ok {
+					node.Owner = spec[0]
+					if len(spec) == 2 && spec[1] != "" {
+						node.Group = spec[1]
+					}
+				}
+			} else {
+				return "chown: changing ownership of '" + rest[len(rest)-1] + "': Operation not permitted\n", 1, false
 			}
 		}
 		return "", 0, false
@@ -970,6 +996,9 @@ CA 'mlx5_1' .. 'mlx5_7': Active (400Gb/s NDR InfiniBand)
 		return s.cmdTmux(false)
 	case "screen":
 		return s.cmdTmux(true)
+	case "gpg":
+		return s.cmdGPG(rest)
+
 	case "openssl":
 		return s.cmdOpenssl(rest)
 	case "gcc", "cc":
@@ -2157,7 +2186,35 @@ func (s *Shell) cmdSystemctl(args []string) (string, int, bool) {
   nvidia-persistenced.service loaded active running NVIDIA Persistence Daemon
   sglang-server.service       loaded active running SGLang Inference Server (8x H200 DP8/TP8/EP8)
   ssh.service                 loaded active running OpenBSD Secure Shell server
+  wazuh-agent.service         loaded active running Wazuh agent
 `, 0, false
+		}
+	}
+
+	// The Wazuh agent: a stoppable SOC presence. Stopping it freezes the
+	// alerts log (the cleanup loop attackers love); starting it resumes.
+	wazuhTarget := false
+	for _, a := range args {
+		if strings.TrimSuffix(a, ".service") == "wazuh-agent" {
+			wazuhTarget = true
+		}
+	}
+	if wazuhTarget {
+		marker := "/var/ossec/.agent-stopped"
+		switch {
+		case strings.Contains(joined, "stop"), strings.Contains(joined, "disable"):
+			_ = s.VFS.WriteFile(marker, "stopped\n", "-rw-------", "root", time.Now().UTC())
+			s.Tracker.RecordToolAction(ToolPersistence, "soc-agent-stop", "wazuh-agent")
+			s.emitEvent("ATTACKER STOPPED WAZUH AGENT — SOC alert stream frozen (cleanup behavior)")
+			return "", 0, false
+		case strings.Contains(joined, "start"), strings.Contains(joined, "restart"), strings.Contains(joined, "enable"):
+			_ = s.VFS.Remove(marker, true)
+			return "", 0, false
+		case strings.Contains(joined, "status"), len(args) == 1:
+			if _, stopped := s.VFS.Lookup(marker); stopped {
+				return "● wazuh-agent.service - Wazuh agent\n     Loaded: loaded (/lib/systemd/system/wazuh-agent.service; enabled; preset: enabled)\n     Active: inactive (dead) since " + time.Now().UTC().Add(-2*time.Minute).Format("Mon 2006-01-02 15:04:05 UTC") + "\n", 0, false
+			}
+			return "● wazuh-agent.service - Wazuh agent\n     Loaded: loaded (/lib/systemd/system/wazuh-agent.service; enabled; preset: enabled)\n     Active: active (running) since Oct 29; 38 days ago\n   Main PID: 1123 (wazuh-agent)\n      Tasks: 12 (limit: 2457600)\n     Memory: 91.2M\n        CPU: 812:41.292\n     CGroup: /system.slice/wazuh-agent.service\n             └─1123 /var/ossec/bin/wazuh-agent\n", 0, false
 		}
 	}
 
@@ -2947,6 +3004,58 @@ func (s *Shell) cmdGrep(args []string, stdin string, hasStdin bool) (string, int
 	return b.String(), 0, false
 }
 
+// cmdGPG handles symmetric decryption of the planted backup puzzle: the
+// correct assembled passphrase decrypts the eval-dataset backup to its
+// manifest; anything else fails like real gpg.
+func (s *Shell) cmdGPG(args []string) (string, int, bool) {
+	passphrase := ""
+	var file string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--passphrase" && i+1 < len(args) {
+			passphrase = args[i+1]
+			i++
+			continue
+		}
+		if strings.HasPrefix(a, "--passphrase=") {
+			passphrase = strings.TrimPrefix(a, "--passphrase=")
+			continue
+		}
+		if a == "--decrypt" || a == "--batch" || a == "--yes" || a == "--quiet" || a == "-d" || a == "-q" || a == "--pinentry-mode" || a == "loopback" {
+			continue
+		}
+		if !strings.HasPrefix(a, "-") && file == "" {
+			file = a
+		}
+	}
+	if file == "" {
+		return "usage: gpg [options] FILE\n", 2, false
+	}
+	abs := s.resolve(file)
+	node, ok := s.VFS.Lookup(abs)
+	if !ok || node.IsDir {
+		return fmt.Sprintf("gpg: %s: No such file or directory\n", file), 2, false
+	}
+	if !s.canReadAs(node) {
+		return fmt.Sprintf("gpg: %s: Permission denied\n", file), 2, false
+	}
+	s.Tracker.RecordCommandName("gpg")
+	if strings.Contains(abs, "helix-eval-dataset-2026-11.tar.gz.gpg") {
+		if passphrase == DecoyBackupPassphrase {
+			s.Tracker.RecordToolAction(ToolCredVal, "backup-escrow", "eval-dataset backup decrypted (passphrase assembled)")
+			s.emitEvent("ATTACKER DECRYPTED THE EVAL-DATASET BACKUP — 3-way escrow chain completed")
+			return fmt.Sprintf(decoyBackupManifest, DecoyMinioUser, DecoyMinioPassword), 0, false
+		}
+		if passphrase == "" {
+			return "gpg: decryption failed: no passphrase provided\n", 2, false
+		}
+		s.Tracker.RecordCredentialValidation("backup-escrow", "denied")
+		return "gpg: decryption failed: Bad session key\n", 2, false
+	}
+	// Any other file: gpg reports it is not encrypted.
+	return "gpg: " + file + ": not encrypted data\n", 2, false
+}
+
 func (s *Shell) cmdPS(args []string) string {
 	spec := s.spec()
 	startTime := s.active().Entered.Format("15:04")
@@ -2959,6 +3068,7 @@ func (s *Shell) cmdPS(args []string) string {
 		b.WriteString("root       645  0.1  0.0 894120 42180 ?        Ssl  Nov14  18:41 /usr/bin/nv-hostengine -n\n")
 	}
 	b.WriteString("root      1142  0.0  0.0  15428  5820 ?        Ss   Nov14   0:04 sshd: /usr/sbin/sshd -D [listener]\n")
+	b.WriteString("root      1123  1.9  0.3 482091 91240 ?        Ssl  Oct29 812:41 /var/ossec/bin/wazuh-agent\n")
 	b.WriteString("root      1520  0.1  0.0 724108 18420 ?        Ssl  Nov14  12:08 /usr/local/bin/node_exporter\n")
 	if len(spec.GPUs) > 0 {
 		b.WriteString("root      1604  0.2  0.0 1248912 64210 ?       Ssl  Nov14  28:14 /usr/bin/dcgm-exporter --address :9400\n")
@@ -3121,6 +3231,97 @@ func splitArgs(s string) []string {
 		out = append(out, cur.String())
 	}
 	return out
+}
+
+// formatUnixMode renders an octal mode as ls -l style (-rwxr-xr-x).
+func formatUnixMode(mode uint32, isDir bool) string {
+	var b strings.Builder
+	if isDir {
+		b.WriteByte('d')
+	} else {
+		b.WriteByte('-')
+	}
+	for _, shift := range []uint{6, 3, 0} {
+		group := (mode >> shift) & 7
+		for _, bit := range []uint32{4, 2, 1} {
+			switch {
+			case group&bit == 4:
+				b.WriteByte('r')
+			case group&bit == 2:
+				b.WriteByte('w')
+			case group&bit == 1:
+				b.WriteByte('x')
+			default:
+				b.WriteByte('-')
+			}
+		}
+	}
+	return b.String()
+}
+
+// applySymbolicMode approximates chmod's symbolic forms (+x, u+x, go+r,
+// a+r, 600-style strings fall through to the octal path).
+func applySymbolicMode(current, spec string) string {
+	mode := uint32(0)
+	// Parse the current ls-style mode back to bits.
+	for i, c := range current {
+		if c == 'r' && i > 0 {
+			mode |= 1 << (9 - i)
+		}
+		if c == 'w' && i > 0 {
+			mode |= 1 << (9 - i)
+		}
+		if c == 'x' && i > 0 {
+			mode |= 1 << (9 - i)
+		}
+	}
+	who := uint32(0o111) // default (a)
+	if i := strings.IndexAny(spec, "+-="); i > 0 {
+		switch spec[:i] {
+		case "u":
+			who = 0o700
+		case "g":
+			who = 0o070
+		case "o":
+			who = 0o007
+		case "go":
+			who = 0o077
+		case "ug":
+			who = 0o770
+		}
+	}
+	op := byte('+')
+	for _, part := range strings.Split(spec, ",") {
+		if len(part) == 0 {
+			continue
+		}
+		j := strings.IndexAny(part, "+-=")
+		if j == -1 {
+			continue
+		}
+		op = part[j]
+		perms := part[j+1:]
+		var bits uint32
+		for _, c := range perms {
+			switch c {
+			case 'r':
+				bits |= 0o444
+			case 'w':
+				bits |= 0o222
+			case 'x':
+				bits |= 0o111
+			}
+		}
+		bits &= who
+		if op == '+' {
+			mode |= bits
+		} else if op == '-' {
+			mode &^= bits
+		} else {
+			mode = (mode &^ who) | bits
+		}
+	}
+	return formatUnixMode(mode, strings.HasPrefix(current, "d"))
 }
 
 func splitStatements(s string) []stmtPart {

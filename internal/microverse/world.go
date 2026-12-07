@@ -1,6 +1,7 @@
 package microverse
 
 import (
+	"strings"
 	"sync"
 	"time"
 )
@@ -64,6 +65,10 @@ func (r *worldRegistry) get(key, entryHostname string) *Cluster {
 	}
 
 	cluster := NewCluster(entryHostname)
+	// The entry VFS knows its viewer (the attacker's source IP) so
+	// observer-aware artifacts — the Wazuh alert log showing the attacker's
+	// own probes — can address them directly.
+	cluster.EntryHost().VFS.ViewerIP = strings.SplitN(key, "|", 2)[0]
 	r.entries[key] = &worldEntry{cluster: cluster, lastUsed: now}
 	return cluster
 }

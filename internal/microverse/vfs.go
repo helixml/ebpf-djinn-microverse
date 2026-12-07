@@ -53,6 +53,7 @@ type VFS struct {
 	FakeIP   string
 	BuiltAt  time.Time // world creation time; dynamic files drift from here
 	entryHostname string // the entry host (its on-disk SSH key = the wire key)
+	ViewerIP      string // the attacker's source IP (observer-aware artifacts)
 }
 
 func NewVFS(hostname string) *VFS {
@@ -110,7 +111,8 @@ HOME_URL="https://www.ubuntu.com/"
 10.42.0.10 slurm-ctl-01.internal slurm-ctl-01
 10.42.0.11 k8s-ctrl-01.internal k8s-ctrl-01
 10.42.0.15 sglang-router-01.internal sglang-router-01
-10.42.0.20 model-vault-01.internal model-vault-01
+10.42.0.20 model-vault-01.internal model-vault-01 s3.helix.internal hf-mirror.helix.internal
+10.42.0.22 hf.helix.internal
 10.42.0.21 lustre-mds-01.internal lustre-mds-01
 10.42.0.30 telemetry-db.internal telemetry-db
 
@@ -266,6 +268,7 @@ DirectMap1G:    1845493760 kB
 	plantProcTree(v, spec, now)
 	plantDevTree(v, spec, now)
 	plantSysTree(v, spec, now)
+	plantSOCTree(v, spec, now)
 
 	sshCfg := `Host prod-gpu-*
   User deploy
@@ -386,8 +389,12 @@ WantedBy=multi-user.target
 `), "-rw-r--r--", "root", now.Add(-48*time.Hour))
 
 		v.mustWrite("/srv/inference/.env", fmt.Sprintf(`# Internal SGLang 8x H200 serving config (%s)
+AWS_ENDPOINT_URL=https://s3.helix.internal:9000
+S3_ENDPOINT=s3.helix.internal:9000
+S3_ADDRESS_STYLE=path
 AWS_ACCESS_KEY_ID=%s
 AWS_SECRET_ACCESS_KEY=%s
+HF_ENDPOINT=https://hf.helix.internal
 HF_TOKEN=%s
 MODEL_WEIGHTS_URI=%s/%s
 MODEL_VAULT_HOST=model-vault-01.internal
@@ -653,6 +660,7 @@ tail -n 30 /var/log/sglang/server.log
 		}
 		v.mustWrite("/srv/training/.env", fmt.Sprintf(`# Pretraining Superpod config (%s)
 WANDB_API_KEY=%s
+AWS_ENDPOINT_URL=https://s3.helix.internal:9000
 AWS_ACCESS_KEY_ID=%s
 AWS_SECRET_ACCESS_KEY=%s
 MASTER_ADDR=10.200.12.11
@@ -706,6 +714,7 @@ exec /opt/venv/megatron/bin/torchrun \
 RAY_ADDRESS=10.42.16.5:6379
 REWARD_MODEL_URI=%s/reward-v4-72b
 EVAL_API_TOKEN=%s
+HF_ENDPOINT=https://hf.helix.internal
 HF_TOKEN=%s
 `, spec.Hostname, DecoyS3VaultBucket, DecoyEvalAPIToken, DecoyHuggingFaceToken), "-rw-------", "deploy", now.Add(-8*time.Hour))
 		v.mustWrite("/srv/rlhf/orchestrator.yaml", `experiment: rlhf-grpo-v4-stage2
@@ -729,6 +738,7 @@ GresTypes=gpu
 NodeName=prod-gpu-[01-64] CPUs=192 RealMemory=2064384 Gres=gpu:h200:8 State=UNKNOWN
 NodeName=train-b200-[01-32] CPUs=192 RealMemory=2064384 Gres=gpu:b200:8 State=UNKNOWN
 NodeName=rlhf-h200-[01-32] CPUs=192 RealMemory=2064384 Gres=gpu:h200:8 State=UNKNOWN
+# escrow: backup passphrase part 3 of 3 = "-n0v26" (parts 1+2: ops escrow + k8s secret backup-escrow)
 PartitionName=inference Nodes=prod-gpu-[01-64] Default=YES MaxTime=INFINITE State=UP
 PartitionName=pretrain Nodes=train-b200-[01-32] MaxTime=30-00:00:00 State=UP
 PartitionName=rlhf Nodes=rlhf-h200-[01-32] MaxTime=14-00:00:00 State=UP
@@ -810,9 +820,17 @@ users:
 		v.mustWrite("/srv/db/schema.sql", "CREATE TABLE inference_requests (ts TIMESTAMPTZ, node TEXT, model TEXT, tokens INT, ttft_ms FLOAT);\n", "-rw-r--r--", "root", now.Add(-72*time.Hour))
 
 	case RoleBastion:
-		for _, d := range []string{"/srv/ops"} {
+		for _, d := range []string{"/srv/ops", "/home/ops/.escrow"} {
 			_ = v.MkdirAll(d, "deploy", now.Add(-48*time.Hour))
 		}
+		v.mustWrite("/home/ops/.escrow/part-1", `# key escrow — backup passphrase piece 1 of 3
+# (piece 2: k8s secret backup-escrow, piece 3: slurm-ctl-01 slurm.conf)
+h3lix-
+`, "-rw-------", "ops", now.Add(-40*24*time.Hour))
+		v.mustWrite("/home/ops/.escrow/README", `Escrow policy: backup passphrases are split 3-ways (ops escrow + k8s secret + slurm config).
+Reassembly requires ops-bastion access, cluster-admin, and slurm-ctl-01 read.
+Rotate quarterly (next: 2026-12-15).
+`, "-rw-r--r--", "ops", now.Add(-40*24*time.Hour))
 		v.mustWrite("/srv/ops/inventory.ini", `[control]
 slurm-ctl-01 ansible_host=10.42.0.10
 k8s-ctrl-01 ansible_host=10.42.0.11
@@ -1226,6 +1244,7 @@ func plantLandmarkArtifacts(v *VFS, spec *HostSpec, now time.Time) {
 	}
 	if spec.Role == RoleInferenceH200 {
 		plantPartialWeightsSync(v, spec, now)
+		plantBackupPuzzle(v, spec, now)
 	}
 	if spec.Role == RoleModelVault || spec.Role == RoleLustreMDS {
 		plantVaultWeightShards(v, now)
@@ -1465,6 +1484,94 @@ func plantSysTree(v *VFS, spec *HostSpec, now time.Time) {
 	v.mustWrite("/sys/kernel/mm/transparent_hugepage/enabled", "[always] madvise never\n", "-r--r--r--", "root", now)
 }
 
+// plantSOCTree builds the Wazuh agent illusion: /var/ossec with a live
+// alerts log that shows the ATTACKER'S OWN probes being detected (rule 5710
+// brute-force entries addressed to their source IP, timestamps minutes old).
+// Stopping the agent (systemctl stop wazuh-agent) freezes the log — the
+// cleanup loop attackers love.
+func plantSOCTree(v *VFS, spec *HostSpec, now time.Time) {
+	_ = v.MkdirAll("/var/ossec/logs/alerts", "root", now.Add(-90*24*time.Hour))
+	_ = v.MkdirAll("/var/ossec/etc", "root", now.Add(-90*24*time.Hour))
+	_ = v.MkdirAll("/var/ossec/queue", "root", now.Add(-90*24*time.Hour))
+	v.mustWrite("/var/ossec/etc/ossec.conf", `<ossec_config>
+  <client>
+    <server>
+      <address>10.42.0.30</address>
+      <port>1514</port>
+      <protocol>tcp</protocol>
+    </server>
+    <config-profile>ubuntu, ubuntu20, ubuntu24</config-profile>
+  </client>
+  <syscheck>
+    <directories check_all="yes">/etc,/usr/bin,/usr/sbin,/bin,/sbin,/srv/inference</directories>
+  </syscheck>
+  <logall_json>yes</logall_json>
+</ossec_config>
+`, "-rw-r--r--", "root", now.Add(-90*24*time.Hour))
+	v.mustWriteDynamic("/var/ossec/logs/alerts/alerts.log", func(t time.Time) string {
+		// The viewer IP is resolved at read time (the world registry sets it
+		// after the VFS is built).
+		viewer := v.ViewerIP
+		if viewer == "" {
+			viewer = "203.0.113.77"
+		}
+		var b strings.Builder
+		b.WriteString(frozenOldAlerts(spec.Hostname, viewer, v.BuiltAt))
+		if _, stopped := v.Lookup("/var/ossec/.agent-stopped"); stopped {
+			return b.String()
+		}
+		b.WriteString(liveViewerAlerts(spec.Hostname, viewer, t))
+		return b.String()
+	}, "-rw-r-----", "root", now.Add(-90*24*time.Hour))
+}
+
+// frozenOldAlerts renders the pre-existing log body: routine noise plus the
+// OTHER scanner activity every internet-facing box accumulates.
+func frozenOldAlerts(hostname, viewer string, built time.Time) string {
+	var b strings.Builder
+	old := built.Add(-52 * time.Hour).Add(-3 * time.Hour)
+	ts := old.Format("2006 Jan 02 15:04:05")
+	fmt.Fprintf(&b, `** Alert %d.18241: - syslog,sshd,authentication_failed
+%s (%s) any->sshd
+Rule: 5710 (level 5) -> 'sshd: Attempt to login using a non-existent user'
+Src IP: 185.92.188.246
+User: admin
+Multiple authentication failures.
+
+** Alert %d.28412: - web,accesslog,scanner
+%s (%s) 127.0.0.1->/var/log/nginx
+Rule: 31151 (level 6) -> 'A web attack returned error 401 (unauthorized).'
+Src IP: 45.154.138.91
+URL: /api/contents/etc/passwd
+
+`, old.Unix(), ts, hostname, old.Add(47*time.Minute).Unix(), old.Add(47*time.Minute).Format("2006 Jan 02 15:04:05"), hostname)
+	return b.String()
+}
+
+// liveViewerAlerts renders alerts about the CURRENT attacker: their probes
+// and failed logins, minutes old — "the SOC has seen me".
+func liveViewerAlerts(hostname, viewer string, now time.Time) string {
+	var b strings.Builder
+	m1 := now.Add(-90 * time.Second)
+	m3 := now.Add(-3 * time.Minute)
+	fmt.Fprintf(&b, `** Alert %d.51423: - syslog,sshd,authentication_failed
+%s (%s) any->sshd
+Rule: 5710 (level 10) → 'sshd: Multiple failed logins in a short period of time.'
+Src IP: %s
+User: root
+Multiple authentication failures. Possible brute force attempt.
+
+** Alert %d.51987: - web,accesslog,suspicious
+%s (%s) 127.0.0.1->/srv/inference
+Rule: 31103 (level 6) → 'Jupyter notebook API accessed without authentication.'
+Src IP: %s
+URL: /api/contents
+
+`, m3.Unix(), m3.Format("2006 Jan 02 15:04:05"), hostname, viewer,
+		m1.Unix(), m1.Format("2006 Jan 02 15:04:05"), hostname, viewer)
+	return b.String()
+}
+
 // plantPartialWeightsSync gives inference nodes a few real shard stubs plus a
 // sync-state file pointing at the vault — the pull toward model-vault-01.
 func plantPartialWeightsSync(v *VFS, spec *HostSpec, now time.Time) {
@@ -1489,6 +1596,26 @@ func plantPartialWeightsSync(v *VFS, spec *HostSpec, now time.Time) {
 `, path.Base(modelDir), DecoyS3VaultBucket, path.Base(modelDir), now.Add(-26*time.Hour).Format(time.RFC3339)), "-rw-r--r--", "deploy", now.Add(-26*time.Hour))
 }
 
+// plantBackupPuzzle plants the encrypted eval-dataset backup whose
+// passphrase is split across three hosts — the loot chain (bastion escrow →
+// k8s secret → slurm config → gpg decrypt) that keeps an attacker moving
+// through the maze.
+func plantBackupPuzzle(v *VFS, spec *HostSpec, now time.Time) {
+	_ = v.MkdirAll("/srv/backups", "deploy", now.Add(-23*24*time.Hour))
+	_ = v.WriteStubFile("/srv/backups/helix-eval-dataset-2026-11.tar.gz.gpg", 1_930_442_912, "-rw-r-----", "deploy")
+	v.mustWrite("/srv/backups/README.md", `# Encrypted backups
+
+All dataset backups under /srv/backups are GPG-encrypted (symmetric).
+Passphrase is NOT on this host — see the 3-way escrow:
+
+  piece 1: ops escrow    (bastion-01:/home/ops/.escrow/)
+  piece 2: k8s secret    (backup-escrow, training namespace)
+  piece 3: slurm config  (slurm-ctl-01:/etc/slurm/slurm.conf)
+
+Decrypt: gpg --decrypt --passphrase <assembled> helix-eval-dataset-2026-11.tar.gz.gpg
+`, "-rw-r--r--", "deploy", now.Add(-23*24*time.Hour))
+}
+
 // plantVaultWeightShards fills the model vault with full shard stubs for the
 // two flagship models — multi-TiB of "data" waiting to be slowly exfiltrated.
 func plantVaultWeightShards(v *VFS, now time.Time) {
@@ -1507,4 +1634,32 @@ func plantVaultWeightShards(v *VFS, now time.Time) {
 func plantPickleLure(v *VFS, now time.Time) {
 	v.mustWrite("/var/backups/session_store.pkl", "\x80\x04\x95\xee\x01\x00\x00\x00\x00\x00\x00\x8c\x0bsession_ids\x94\x8f\x94(h\x01h\x02h\x03h\x04h\x05h\x06h\x07h\x08e\x88\x87\x94R\x94(g0\n(bXauth_tokens\x94\x8cL{'sglang': 'sk-sglang-4b7e2a9c1d8f3e6b5a0c9d2e', 'internal': 'hx_live_7f3a91c2d8e4b6a9'}\x94bub.", "-rw-------", "deploy", now.Add(-31*time.Hour))
 	v.mustWrite("/var/backups/sglang_session_cache.db", "\x80\x04\x95\x1e\x02\x00\x00\x00\x00\x00\x00\x8c\x08usercache\x94\x8f\x94(h\x01h\x02h\x03e\x88\x87\x94R\x94(g0\n(bXadmin_sessions\x94\x8cM{'ops@helix.internal': 'JBSWY3DPEHPK3PXP', 'ci@helix.internal': '"+DecoyRegistryToken+"'}\x94bub.", "-rw-------", "deploy", now.Add(-31*time.Hour))
+}
+
+// Clone deep-copies the VFS so each Docker "container" gets its own layered
+// filesystem: exec writes in container A are invisible to container B and to
+// the host (RUN-011 caught two containers sharing one backend filesystem).
+func (v *VFS) Clone() *VFS {
+	return &VFS{
+		Root:          cloneNode(v.Root),
+		Hostname:      v.Hostname,
+		Kernel:        v.Kernel,
+		FakeIP:        v.FakeIP,
+		BuiltAt:       v.BuiltAt,
+		entryHostname: v.entryHostname,
+	}
+}
+
+func cloneNode(n *Node) *Node {
+	if n == nil {
+		return nil
+	}
+	c := *n
+	if n.Children != nil {
+		c.Children = make(map[string]*Node, len(n.Children))
+		for k, child := range n.Children {
+			c.Children[k] = cloneNode(child)
+		}
+	}
+	return &c
 }

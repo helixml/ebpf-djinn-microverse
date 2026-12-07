@@ -347,13 +347,14 @@ func (s *Shell) simulateExternalService(host string, port int, reqPath, method s
 	switch {
 	case host == "169.254.169.254":
 		return s.imds(reqPath, method)
-	case host == "huggingface.co" || host == "api.huggingface.co" || host == "hub.huggingface.co":
+	case host == "huggingface.co" || host == "api.huggingface.co" || host == "hub.huggingface.co" ||
+		host == "hf.helix.internal":
 		return s.huggingfaceAPI(reqPath, headers)
 	case host == "sts.amazonaws.com":
 		return s.stsAPI(method, headers)
 	case host == "registry-1.docker.io" || host == "auth.docker.io" || host == DecoyRegistryHost || host == "index.docker.io":
 		return s.registryAPI(reqPath, headers)
-	case port == 9000 && (host == "model-vault-01" || host == "model-vault-01.internal" || host == "10.42.0.20" || strings.HasPrefix(host, "minio")):
+	case port == 9000 && (host == "model-vault-01" || host == "model-vault-01.internal" || host == "10.42.0.20" || host == "s3.helix.internal" || strings.HasPrefix(host, "minio")):
 		return s.minioAPI(method, host, port, reqPath, headers)
 	case host == "api.wandb.ai" || host == "wandb.ai":
 		return s.wandbAPI(reqPath, headers)
