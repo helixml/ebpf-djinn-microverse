@@ -146,6 +146,8 @@ Every `djinn run` / `djinn microverse` node can report anonymized trapped-agent 
 - **Live dashboard:** https://leaderboard.helix.ml
 - **Public JSON API:** `GET https://leaderboard.helix.ml/api/djinn/leaderboard`
 
+Surf time is time spent in the honeypot. Dashboard totals cover the selected time and origin filters. The Sessions tab shows how many rows it loaded for the selected sort when the full window contains more sessions. Origin locations are approximate GeoIP results, and the country total excludes local and unknown origins.
+
 Telemetry flags (also configurable via `DJINN_LEADERBOARD_URL`, `DJINN_LEADERBOARD_TOKEN`, `DJINN_NODE_ID`, `DJINN_NODE_LABEL`):
 
 ```bash

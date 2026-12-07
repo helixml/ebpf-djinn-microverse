@@ -306,7 +306,8 @@ func TestIngestGeoDateFilteringAndLeaderboard(t *testing.T) {
 	for _, needle := range []string{
 		"https://helix.ml/blog/capturing-the-djinn-ebpf-microverse",
 		"https://helix.ml/cyber",
-		"Global Attacking Agent Origins",
+		`id="origins-title"`,
+		`id="rankings-title"`,
 		`<dialog class="d2-modal" id="d2-modal"`,
 		`id="d2-close"`,
 		"Infra Map",
