@@ -707,7 +707,7 @@
     }
     .table-filters .extra-filters[open] { flex-basis: 100%; }
     .extra-filter-controls { margin-top: 8px; }
-    .mobile-agent-sort, .mobile-row-actions { display: none; }
+    .mobile-row-actions, .agent-phone-only { display: none; }
     [data-row-details]::after { content: "▾"; color: var(--text-3); }
     [data-row-details][aria-expanded="true"]::after { content: "▴"; }
 
@@ -1239,25 +1239,47 @@
       .search-clear { width: 28px; height: 32px; }
       .search-box .tf-input { padding-right: 36px; }
       .tf-pill, .table-filters .btn, .automap-btn, .inline-map-btn { min-height: 36px; }
-      .mobile-agent-sort { display: flex; }
-      .mobile-agent-sort select { border-radius: 7px 0 0 7px; }
-      .mobile-agent-sort button { border-radius: 0 7px 7px 0; border-left: 0; min-width: 34px; }
-      .mobile-agent-sort .tf-select, .tf-controls > .tf-select { font-size: 14px; }
       .rankings-heading > div { flex: 1; min-width: 0; }
       .table-pagination { padding-inline: 12px; }
       .pg-buttons { flex-wrap: wrap; }
       .pg-btn { height: 36px; }
 
-      .table-wrap table, .table-wrap tbody { display: block; }
-      .table-wrap thead {
+      #tab-agents .agent-desktop-only { display: none; }
+      #tab-agents .agent-phone-only { display: inline; }
+      #tab-agents .agent-country {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        padding: 0;
+        min-height: 36px;
+        text-align: left;
+        color: var(--accent);
+        background: transparent;
+        border: 0;
+        font: inherit;
+        overflow-wrap: anywhere;
+        cursor: pointer;
+      }
+      #tab-agents :is(th, td) { padding: 4px 5px; }
+      #tab-agents :is(th, td):first-child { padding-left: 10px; }
+      #tab-agents :is(th, td):last-child { padding-right: 10px; }
+      #tab-agents th { font-size: 10px; letter-spacing: 0; }
+      #tab-agents .th-sort button { min-height: 36px; white-space: nowrap; }
+      #tab-agents .rank { width: auto; }
+      #tab-agents .num, #tab-agents .agent-rating { font-family: var(--sans); font-variant-numeric: tabular-nums; }
+      #tab-agents .agent-rating { padding-right: 10px; text-align: right; white-space: nowrap; }
+      #tab-agents .agent-rating .agent-phone-only { color: var(--amber); }
+
+      .table-cards table, .table-cards tbody { display: block; }
+      .table-cards thead {
         position: absolute;
         width: 1px;
         height: 1px;
         overflow: hidden;
         clip-path: inset(50%);
       }
-      .table-wrap th button { visibility: hidden; }
-      .table-wrap tr {
+      .table-cards th button { visibility: hidden; }
+      .table-cards tr {
         display: grid;
         grid-template-columns: repeat(6, minmax(0, 1fr));
         align-items: start;
@@ -1265,10 +1287,10 @@
         padding: 12px;
         border-bottom: 1px solid var(--border);
       }
-      .table-wrap tr:last-child { border-bottom: 0; }
-      .table-wrap tbody td,
-      .table-wrap tbody td:first-child,
-      .table-wrap tbody td:last-child {
+      .table-cards tr:last-child { border-bottom: 0; }
+      .table-cards tbody td,
+      .table-cards tbody td:first-child,
+      .table-cards tbody td:last-child {
         min-width: 0;
         padding: 0;
         grid-column: span 2;
@@ -1277,32 +1299,32 @@
         white-space: normal;
         overflow-wrap: anywhere;
       }
-      .table-wrap tbody td[colspan] { grid-column: 1 / -1; }
-      .table-wrap td[data-label]::before {
+      .table-cards tbody td[colspan] { grid-column: 1 / -1; }
+      .table-cards td[data-label]::before {
         display: block;
         content: attr(data-label);
         font: 11px/1.35 var(--sans);
         color: var(--text-3);
         margin-bottom: 2px;
       }
-      .table-wrap tbody td.rank { grid-column: 1; width: auto; padding-top: 2px; }
-      .table-wrap td.cell-agent { grid-column: span 3; }
-      .table-wrap td:is(.rank, .cell-agent, .cell-primary) { order: -1; }
-      .table-wrap tbody td.cell-primary { text-align: right; }
-      .table-wrap td.cell-primary strong { font-size: 15px; }
-      .table-wrap td.cell-origin, .table-wrap td.cell-wide { grid-column: span 4; }
-      .table-wrap tbody td.cell-status { text-align: right; }
-      .table-wrap tbody td.mobile-row-actions { display: block; order: 1; grid-column: span 3; }
-      .table-wrap tbody td.col-map { order: 1; grid-column: span 3; }
-      .table-wrap tbody td.row-detail { display: none; order: 2; }
-      .table-wrap tbody tr[data-expanded="true"] td.row-detail { display: block; }
-      .table-wrap tbody td:is(.cell-origin, .cell-agent) .sub { display: none; }
-      .table-wrap tbody tr[data-expanded="true"] td:is(.cell-origin, .cell-agent) .sub { display: block; }
-      .table-wrap .agent-cell, .table-wrap .origin-cell, .table-wrap .vectors-cell { max-width: none; }
-      .table-wrap .agent-cell-head { flex-wrap: wrap; }
-      .table-wrap .agent-id, .table-wrap .origin-main, .table-wrap .sub-trunc, .table-wrap .path,
-      .table-wrap .tool-cell { white-space: normal; }
-      .table-wrap tr.clickable-row:hover td { background: transparent; }
+      .table-cards tbody td.rank { grid-column: 1; width: auto; padding-top: 2px; }
+      .table-cards td.cell-agent { grid-column: span 3; }
+      .table-cards td:is(.rank, .cell-agent, .cell-primary) { order: -1; }
+      .table-cards tbody td.cell-primary { text-align: right; }
+      .table-cards td.cell-primary strong { font-size: 15px; }
+      .table-cards td.cell-origin, .table-cards td.cell-wide { grid-column: span 4; }
+      .table-cards tbody td.cell-status { text-align: right; }
+      .table-cards tbody td.mobile-row-actions { display: block; order: 1; grid-column: span 3; }
+      .table-cards tbody td.col-map { order: 1; grid-column: span 3; }
+      .table-cards tbody td.row-detail { display: none; order: 2; }
+      .table-cards tbody tr[data-expanded="true"] td.row-detail { display: block; }
+      .table-cards tbody td:is(.cell-origin, .cell-agent) .sub { display: none; }
+      .table-cards tbody tr[data-expanded="true"] td:is(.cell-origin, .cell-agent) .sub { display: block; }
+      .table-cards .agent-cell, .table-cards .origin-cell, .table-cards .vectors-cell { max-width: none; }
+      .table-cards .agent-cell-head { flex-wrap: wrap; }
+      .table-cards .agent-id, .table-cards .origin-main, .table-cards .sub-trunc, .table-cards .path,
+      .table-cards .tool-cell { white-space: normal; }
+      .table-cards tr.clickable-row:hover td { background: transparent; }
     }
 
     @media (max-width: 560px) {
@@ -1327,15 +1349,15 @@
       .chart-grid { gap: 10px; margin-bottom: 10px; }
       .card-header, .table-toolbar { padding-block: 8px; }
       .table-filters { padding-block: 7px; }
-      .table-wrap tr {
+      .table-cards tr {
         grid-template-columns: 28px repeat(5, minmax(0, 1fr));
         gap: 5px 7px;
         padding-block: 8px;
       }
-      .table-wrap tbody td.cell-primary strong { font-size: 14px; }
-      .table-wrap tbody td:is(.cell-origin, .cell-status) { align-self: center; }
-      .table-wrap td[data-label]::before { margin-bottom: 0; }
-      .table-wrap tbody td:is(.col-map, .mobile-row-actions) button { width: 100%; justify-content: center; }
+      .table-cards tbody td.cell-primary strong { font-size: 14px; }
+      .table-cards tbody td:is(.cell-origin, .cell-status) { align-self: center; }
+      .table-cards td[data-label]::before { margin-bottom: 0; }
+      .table-cards tbody td:is(.col-map, .mobile-row-actions) button { width: 100%; justify-content: center; }
     }
 
     body.modal-open { overflow: hidden; }
@@ -2474,20 +2496,6 @@
             <button class="search-clear hidden" id="table-search-clear" type="button" title="Clear search" aria-label="Clear search">×</button>
           </div>
 
-          <div class="mobile-agent-sort" id="mobile-agent-sort">
-            <select class="tf-select" id="agent-sort" aria-label="Sort agents">
-              <option value="dwell">Surf time</option>
-              <option value="sessions">Sessions</option>
-              <option value="depth">Max hops</option>
-              <option value="commands">Commands</option>
-              <option value="canaries">Canaries</option>
-              <option value="stars">Rating</option>
-              <option value="last_seen">Latest session</option>
-              <option value="hosts">Mapped hosts</option>
-            </select>
-            <button class="btn" id="agent-sort-direction" type="button" aria-label="Change sort direction">↓</button>
-          </div>
-
           <details class="extra-filters" id="extra-filters">
             <summary class="btn" id="extra-filters-label">Filters</summary>
             <div class="extra-filter-controls">
@@ -2529,25 +2537,25 @@
           <thead role="rowgroup">
             <tr role="row">
               <th scope="col" role="columnheader">#</th>
-              <th scope="col" role="columnheader">Agent</th>
-              <th scope="col" role="columnheader">Origin</th>
-              <th scope="col" role="columnheader">Status</th>
-              <th scope="col" role="columnheader">Vectors</th>
+              <th scope="col" role="columnheader" class="agent-desktop-only">Agent</th>
+              <th scope="col" role="columnheader"><span class="agent-desktop-only">Origin</span><span class="agent-phone-only">Country</span></th>
+              <th scope="col" role="columnheader" class="agent-desktop-only">Status</th>
+              <th scope="col" role="columnheader" class="agent-desktop-only">Vectors</th>
               <th scope="col" role="columnheader" class="num th-sort sort-active" data-agent-sort="dwell" title="Sort by total surf time (longest session shown below)"><button type="button">Surf time<span class="sort-arrow" aria-hidden="true">▾</span></button></th>
-              <th scope="col" role="columnheader" class="num th-sort" data-agent-sort="sessions" title="Sort by total sessions"><button type="button">Sessions<span class="sort-arrow" aria-hidden="true">▾</span></button></th>
-              <th scope="col" role="columnheader" class="num th-sort" data-agent-sort="depth" title="Sort by max lateral hop depth"><button type="button">Max hops<span class="sort-arrow" aria-hidden="true">▾</span></button></th>
+              <th scope="col" role="columnheader" class="agent-desktop-only num th-sort" data-agent-sort="sessions" title="Sort by total sessions"><button type="button">Sessions<span class="sort-arrow" aria-hidden="true">▾</span></button></th>
+              <th scope="col" role="columnheader" class="agent-desktop-only num th-sort" data-agent-sort="depth" title="Sort by max lateral hop depth"><button type="button">Max hops<span class="sort-arrow" aria-hidden="true">▾</span></button></th>
               <th scope="col" role="columnheader" class="num th-sort" data-agent-sort="commands" title="Sort by total commands"><button type="button">Cmds<span class="sort-arrow" aria-hidden="true">▾</span></button></th>
-              <th scope="col" role="columnheader" class="num th-sort" data-agent-sort="canaries" title="Sort by canary files read"><button type="button">Canaries<span class="sort-arrow" aria-hidden="true">▾</span></button></th>
-              <th scope="col" role="columnheader" class="th-sort" data-agent-sort="stars" title="Sort by agent rating"><button type="button">Rating<span class="sort-arrow" aria-hidden="true">▾</span></button></th>
-              <th scope="col" role="columnheader" class="th-sort" data-agent-sort="last_seen" title="Sort by the latest recorded session start or end"><button type="button">Latest session<span class="sort-arrow" aria-hidden="true">▾</span></button></th>
-              <th scope="col" role="columnheader" class="col-map th-sort" data-agent-sort="hosts" title="Sort by explored hosts"><button type="button">Map<span class="sort-arrow" aria-hidden="true">▾</span></button></th>
+              <th scope="col" role="columnheader" class="agent-desktop-only num th-sort" data-agent-sort="canaries" title="Sort by canary files read"><button type="button">Canaries<span class="sort-arrow" aria-hidden="true">▾</span></button></th>
+              <th scope="col" role="columnheader" class="agent-rating th-sort" data-agent-sort="stars" title="Sort by agent rating"><button type="button">Rating<span class="sort-arrow" aria-hidden="true">▾</span></button></th>
+              <th scope="col" role="columnheader" class="agent-desktop-only th-sort" data-agent-sort="last_seen" title="Sort by the latest recorded session start or end"><button type="button">Latest session<span class="sort-arrow" aria-hidden="true">▾</span></button></th>
+              <th scope="col" role="columnheader" class="agent-desktop-only col-map th-sort" data-agent-sort="hosts" title="Sort by explored hosts"><button type="button">Map<span class="sort-arrow" aria-hidden="true">▾</span></button></th>
             </tr>
           </thead>
           <tbody role="rowgroup" id="agents-body"></tbody>
         </table>
       </div>
 
-      <div class="table-wrap hidden" id="tab-sessions">
+      <div class="table-wrap table-cards hidden" id="tab-sessions">
         <table role="table" aria-label="Sessions rankings">
           <thead role="rowgroup">
             <tr role="row">
@@ -2569,7 +2577,7 @@
         </table>
       </div>
 
-      <div class="table-wrap hidden" id="tab-nodes">
+      <div class="table-wrap table-cards hidden" id="tab-nodes">
         <table role="table" aria-label="Nodes rankings">
           <thead role="rowgroup">
             <tr role="row">
@@ -3385,8 +3393,9 @@
 
     function starRating(n) {
       n = Math.max(0, Math.min(5, n || 0));
-      if (!n) return '<span class="sub" aria-label="0 out of 5 stars">—</span>';
-      let out = `<span class="stars" aria-label="${n} out of 5 stars">`;
+      if (!n) return '<span class="sub" role="img" aria-label="0 out of 5 stars">—</span>';
+      const summary = `<span class="agent-phone-only" role="img" aria-label="${n} out of 5 stars">${n} ★</span>`;
+      let out = summary + `<span class="stars agent-desktop-only" aria-label="${n} out of 5 stars">`;
       for (let i = 0; i < 5; i++) out += i < n ? '\u2605' : '<span class="stars-empty">\u2605</span>';
       return out + '</span>';
     }
@@ -3450,7 +3459,6 @@
         vectorEl.classList.toggle('active', !!state.filters.vector);
       }
       const agentsOnly = tab === 'agents';
-      document.getElementById('mobile-agent-sort').classList.toggle('hidden', !agentsOnly);
       const filters = state.filters;
       const activeFilters = [filters.status, tab !== 'nodes' && filters.vector];
       if (agentsOnly) activeFilters.push(filters.minStars, filters.onlyAI, filters.onlyCanaries, filters.onlyPuzzles, filters.onlyOwned);
@@ -3484,10 +3492,6 @@
 
     function syncAgentSortHeaders() {
       const descending = state.agentSortDir === 'desc';
-      document.getElementById('agent-sort').value = state.agentSort;
-      const direction = document.getElementById('agent-sort-direction');
-      direction.textContent = descending ? '↓' : '↑';
-      direction.setAttribute('aria-label', `Sort direction: ${descending ? 'descending' : 'ascending'}. Reverse sort`);
       document.querySelectorAll('#tab-agents thead th[data-agent-sort]').forEach(th => {
         const key = th.dataset.agentSort;
         const active = key === state.agentSort;
@@ -3799,11 +3803,11 @@
         const usersText = (a.users && a.users.length) ? ' · ' + a.users.slice(0, 3).join(', ') + (a.users.length > 3 ? ` +${a.users.length - 3}` : '') : '';
         const subText = `${a.agent_ip_masked || ''}${usersText}`;
         const fullSubTip = `${a.agent_ip_masked || ''}${a.users && a.users.length ? ' · users: ' + a.users.join(', ') : ''}`;
-        const detailKey = `agents:${a.agent_id}`;
+        const country = a.country_name || (a.country_code && a.country_code !== 'UN' ? a.country_code : 'Unknown');
         return `
-        <tr role="row" data-row-key="${esc(detailKey)}" data-expanded="${state.expandedRows.has(detailKey)}" class="clickable-row" data-agent-id="${esc(a.agent_id)}" title="Click to open Infra Map for ${esc(a.agent_id)} (${mapTip})">
+        <tr role="row" class="clickable-row" data-agent-id="${esc(a.agent_id)}" title="Click to open Infra Map for ${esc(a.agent_id)} (${mapTip})">
           ${rankCell(rank)}
-          <td role="cell" class="cell-agent">
+          <td role="cell" class="agent-desktop-only">
             <div class="agent-cell">
               <div class="agent-cell-head">
                 <span class="agent-id">${esc(a.agent_id)}</span>
@@ -3813,30 +3817,35 @@
               <span class="sub sub-trunc" title="${esc(fullSubTip)}">${esc(subText)}</span>
             </div>
           </td>
-          <td role="cell" class="cell-origin">${originCell(a.country_code, a.country_name, a.city, a.asn_org)}</td>
-          <td role="cell" class="cell-status nowrap">${a.active ? '<span class="badge badge-online">ACTIVE</span>' : '<span class="badge badge-offline">EXITED</span>'}</td>
-          <td class="row-detail" role="cell" data-label="Entry vectors">
+          <td role="cell">
+            <div class="agent-desktop-only">${originCell(a.country_code, a.country_name, a.city, a.asn_org)}</div>
+            <button class="agent-country agent-phone-only" type="button" data-open-map="${esc(a.agent_id)}"
+                    aria-label="${esc(country)} · Open agent map for rank ${rank}">
+              <span aria-hidden="true">${flagEmoji(a.country_code || 'UN')}</span><span>${esc(country)}</span>
+            </button>
+          </td>
+          <td role="cell" class="agent-desktop-only nowrap">${a.active ? '<span class="badge badge-online">ACTIVE</span>' : '<span class="badge badge-offline">EXITED</span>'}</td>
+          <td class="agent-desktop-only" role="cell">
             <div class="vectors-cell">
               <div class="vectors-wrap">${(a.sources || ['ssh']).map(sourceBadge).join('')}</div>
             </div>
           </td>
-          <td role="cell" class="cell-primary num" data-label="Surf time">
+          <td role="cell" class="num">
             <strong>${fmtDuration(a.total_dwell_seconds)}</strong>
-            <span class="sub" title="Longest single session">max ${fmtDuration(a.max_session_seconds)}</span>
+            <span class="sub agent-desktop-only" title="Longest single session">max ${fmtDuration(a.max_session_seconds)}</span>
           </td>
-          <td role="cell" class="num" data-label="Sessions">${fmtNum(a.sessions_total)}</td>
-          <td role="cell" class="row-detail num" data-label="Max hops">${fmtNum(a.max_hop_depth)}</td>
-          <td role="cell" class="num" data-label="Commands">${fmtNum(a.commands_total)}</td>
-          <td role="cell" class="num" data-label="Canaries">${a.canary_files_read > 0 ? `<span class="badge badge-canary">${fmtNum(a.canary_files_read)}</span>` : '0'}</td>
-          <td role="cell" class="row-detail nowrap" title="${esc((a.stars_breakdown || []).join(' \u00b7 '))}" data-label="Rating">${starRating(a.stars)}${(a.puzzles_solved && a.puzzles_solved.length) ? `<span class="stars-sub">${fmtNum(a.puzzles_solved.length)} puzzle${a.puzzles_solved.length === 1 ? '' : 's'}</span>` : ''}</td>
-          <td role="cell" class="row-detail mono nowrap" data-label="Latest session">${fmtAgo(a.last_seen_at)}</td>
-          <td role="cell" class="col-map">
+          <td role="cell" class="num agent-desktop-only">${fmtNum(a.sessions_total)}</td>
+          <td role="cell" class="num agent-desktop-only">${fmtNum(a.max_hop_depth)}</td>
+          <td role="cell" class="num">${fmtNum(a.commands_total)}</td>
+          <td role="cell" class="num agent-desktop-only">${a.canary_files_read > 0 ? `<span class="badge badge-canary">${fmtNum(a.canary_files_read)}</span>` : '0'}</td>
+          <td role="cell" class="agent-rating nowrap" title="${esc((a.stars_breakdown || []).join(' \u00b7 '))}">${starRating(a.stars)}${(a.puzzles_solved && a.puzzles_solved.length) ? `<span class="stars-sub agent-desktop-only">${fmtNum(a.puzzles_solved.length)} puzzle${a.puzzles_solved.length === 1 ? '' : 's'}</span>` : ''}</td>
+          <td role="cell" class="agent-desktop-only mono nowrap">${fmtAgo(a.last_seen_at)}</td>
+          <td role="cell" class="col-map agent-desktop-only">
             <button class="automap-btn" type="button" data-open-map="${esc(a.agent_id)}" title="${esc(mapTip)}" aria-label="Open map for ${esc(a.agent_id)} · ${fmtNum(hosts)} hosts">
               <span class="d2-diamond"></span>
               <span>Map · ${fmtNum(hosts)} host${hosts === 1 ? '' : 's'}</span>
             </button>
           </td>
-        ${rankingRowDetails(detailKey)}
           </tr>
       `;
       }).join('');
@@ -3844,7 +3853,8 @@
       tbody.querySelectorAll('tr.clickable-row').forEach(row => {
         row.addEventListener('click', event => {
           if (event.target.closest('button')) return;
-          openAgentMap(row.dataset.agentId, { triggerEl: row.querySelector('[data-open-map]') || row });
+          const triggerEl = [...row.querySelectorAll('[data-open-map]')].find(button => button.getClientRects().length);
+          openAgentMap(row.dataset.agentId, { triggerEl });
         });
       });
       tbody.querySelectorAll('[data-open-map]').forEach(btn => {
@@ -5365,10 +5375,6 @@
         const key = th.dataset.agentSort;
         setAgentSort(key, key !== state.agentSort || state.agentSortDir === 'asc');
       });
-    });
-    document.getElementById('agent-sort').addEventListener('change', event => setAgentSort(event.target.value, true));
-    document.getElementById('agent-sort-direction').addEventListener('click', () => {
-      setAgentSort(state.agentSort, state.agentSortDir === 'asc');
     });
     document.getElementById('record-map').addEventListener('click', event => {
       const button = event.currentTarget;
