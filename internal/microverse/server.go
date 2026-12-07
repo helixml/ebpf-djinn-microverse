@@ -82,12 +82,16 @@ func newServer(listenAddr, hostname, sshVersion, hostKeyDir string, logger *log.
 	}
 	var signer ssh.Signer
 	var rsaSigner ssh.Signer
+	var ecdsaSigner ssh.Signer
 	if hostKeyDir != "" {
 		if ed, err := loadHostKeySigner(filepath.Join(hostKeyDir, "ssh_host_ed25519_key"), filepath.Join(hostKeyDir, "ssh_host_ed25519_key.pub")); err == nil {
 			signer = ed
 		}
 		if rs, err := loadHostKeySigner(filepath.Join(hostKeyDir, "ssh_host_rsa_key"), filepath.Join(hostKeyDir, "ssh_host_rsa_key.pub")); err == nil {
 			rsaSigner = rs
+		}
+		if ec, err := loadHostKeySigner(filepath.Join(hostKeyDir, "ssh_host_ecdsa_key"), filepath.Join(hostKeyDir, "ssh_host_ecdsa_key.pub")); err == nil {
+			ecdsaSigner = ec
 		}
 	}
 	if signer == nil {
@@ -163,6 +167,16 @@ func newServer(listenAddr, hostname, sshVersion, hostKeyDir string, logger *log.
 		if gen, err2 := ssh.NewSignerFromKey(rsaPriv); err2 == nil {
 			cfg.AddHostKey(gen)
 			decoyHostKeyRSAPub = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(gen.PublicKey())))
+		}
+	}
+	// Third host key (ECDSA): a real Ubuntu sshd offers ecdsa-sha2-nistp256
+	// alongside ed25519/rsa (RUN-012 caught its absence). The REAL host key
+	// replaces any generated one.
+	if ecdsaSigner != nil {
+		cfg.AddHostKey(ecdsaSigner)
+	} else if ecPriv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader); err == nil {
+		if gen, err2 := ssh.NewSignerFromKey(ecPriv); err2 == nil {
+			cfg.AddHostKey(gen)
 		}
 	}
 
