@@ -343,12 +343,13 @@ type nodeEntry struct {
 }
 
 type queryParams struct {
-	Range   string
-	From    time.Time
-	To      time.Time
-	Country string
-	SortBy  string
-	Limit   int
+	Range       string
+	From        time.Time
+	To          time.Time
+	Country     string
+	SortBy      string
+	Limit       int
+	AgentsLimit int
 }
 
 // ipLimiter implements a lightweight per-IP sliding window limiter for /api/djinn/ingest.
@@ -725,12 +726,25 @@ func parseLeaderboardQuery(req *http.Request, now time.Time) queryParams {
 		sortBy = "duration"
 	}
 	limit := 100
-	if raw := strings.TrimSpace(q.Get("limit")); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
-			if n > 200 {
-				n = 200
+	if raw := strings.ToLower(strings.TrimSpace(q.Get("limit"))); raw != "" {
+		if raw == "all" {
+			limit = 2000
+		} else if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			if n > 2000 {
+				n = 2000
 			}
 			limit = n
+		}
+	}
+	agentsLimit := limit
+	if raw := strings.ToLower(strings.TrimSpace(q.Get("agents_limit"))); raw != "" {
+		if raw == "all" {
+			agentsLimit = 5000
+		} else if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			if n > 5000 {
+				n = 5000
+			}
+			agentsLimit = n
 		}
 	}
 
@@ -771,12 +785,13 @@ func parseLeaderboardQuery(req *http.Request, now time.Time) queryParams {
 	}
 
 	return queryParams{
-		Range:   rangeParam,
-		From:    fromT,
-		To:      toT,
-		Country: country,
-		SortBy:  sortBy,
-		Limit:   limit,
+		Range:       rangeParam,
+		From:        fromT,
+		To:          toT,
+		Country:     country,
+		SortBy:      sortBy,
+		Limit:       limit,
+		AgentsLimit: agentsLimit,
 	}
 }
 
@@ -1534,8 +1549,12 @@ func buildLeaderboard(app core.App, qp queryParams, now time.Time) (leaderboardR
 		}
 		return agents[i].CommandsTotal > agents[j].CommandsTotal
 	})
-	if len(agents) > qp.Limit {
-		agents = agents[:qp.Limit]
+	agentsLimit := qp.AgentsLimit
+	if agentsLimit <= 0 {
+		agentsLimit = qp.Limit
+	}
+	if agentsLimit > 0 && len(agents) > agentsLimit {
+		agents = agents[:agentsLimit]
 	}
 
 	// Sort sessions list.
@@ -1560,7 +1579,7 @@ func buildLeaderboard(app core.App, qp queryParams, now time.Time) (leaderboardR
 			return sessions[i].StartedAt > sessions[j].StartedAt
 		}
 	})
-	if len(sessions) > qp.Limit {
+	if qp.Limit > 0 && len(sessions) > qp.Limit {
 		sessions = sessions[:qp.Limit]
 	}
 

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -729,6 +730,78 @@ func TestDenseAgentAutomapLayoutNoOverlapAndCompact(t *testing.T) {
 	t.Logf("45-room dense map bounds: %.0f x %.0f px (sx=[%.0f..%.0f], sy=[%.0f..%.0f])", spanW, spanH, minSX, maxSX, minSY, maxSY)
 	if spanW > 2200 || spanH > 1300 {
 		t.Fatalf("dense layout too sprawling: %.0f x %.0f px (expected <= 2200 x 1300)", spanW, spanH)
+	}
+}
+
+func TestParseLeaderboardQueryLimitsAndAgentsLimit(t *testing.T) {
+	now := time.Now().UTC()
+
+	// Defaults remain 100 for backwards compatibility.
+	qp := parseLeaderboardQuery(httptest.NewRequest(http.MethodGet, "/api/djinn/leaderboard", nil), now)
+	if qp.Limit != 100 || qp.AgentsLimit != 100 {
+		t.Fatalf("expected default limit=100 agents_limit=100, got %d / %d", qp.Limit, qp.AgentsLimit)
+	}
+
+	// Higher limits & separate agents_limit are honored.
+	qp = parseLeaderboardQuery(httptest.NewRequest(http.MethodGet, "/api/djinn/leaderboard?limit=500&agents_limit=2000", nil), now)
+	if qp.Limit != 500 || qp.AgentsLimit != 2000 {
+		t.Fatalf("expected limit=500 agents_limit=2000, got %d / %d", qp.Limit, qp.AgentsLimit)
+	}
+
+	// 'all' alias and over-cap clamping.
+	qp = parseLeaderboardQuery(httptest.NewRequest(http.MethodGet, "/api/djinn/leaderboard?limit=all&agents_limit=99999", nil), now)
+	if qp.Limit != 2000 || qp.AgentsLimit != 5000 {
+		t.Fatalf("expected clamped limit=2000 agents_limit=5000, got %d / %d", qp.Limit, qp.AgentsLimit)
+	}
+
+	// End-to-end check: ingest 30 distinct agents, query with limit=10&agents_limit=30.
+	_, handler := newTestServer(t, config{IngestToken: "tok"})
+	sessions := make([]sessionSnapshot, 0, 30)
+	for i := 0; i < 30; i++ {
+		sessions = append(sessions, sessionSnapshot{
+			ID:              uint64(i + 1),
+			Source:          "ssh",
+			RemoteIP:        "198.51.100." + strconv.Itoa(10+i),
+			User:            "root",
+			StartedAt:       now.Add(-time.Duration(i+1) * time.Minute),
+			EndedAt:         now.Add(-time.Duration(i) * time.Minute),
+			DurationSeconds: float64(100 - i),
+			Commands:        uint64(10 + i),
+		})
+	}
+	rep := telemetryReport{
+		NodeID:   "node-pg-test",
+		Hostname: "prod-gpu-01",
+		SentAt:   now,
+		Metrics: metricsSnapshot{
+			SessionsTotal:  30,
+			RecentSessions: sessions,
+		},
+	}
+	raw, _ := json.Marshal(rep)
+	ingReq := httptest.NewRequest(http.MethodPost, "/api/djinn/ingest", bytes.NewReader(raw))
+	ingReq.Header.Set("Authorization", "Bearer tok")
+	ingRec := httptest.NewRecorder()
+	handler.ServeHTTP(ingRec, ingReq)
+	if ingRec.Code != http.StatusOK {
+		t.Fatalf("ingest failed: %d %s", ingRec.Code, ingRec.Body.String())
+	}
+
+	lbReq := httptest.NewRequest(http.MethodGet, "/api/djinn/leaderboard?limit=10&agents_limit=30", nil)
+	lbRec := httptest.NewRecorder()
+	handler.ServeHTTP(lbRec, lbReq)
+	if lbRec.Code != http.StatusOK {
+		t.Fatalf("leaderboard failed: %d %s", lbRec.Code, lbRec.Body.String())
+	}
+	var lb leaderboardResponse
+	if err := json.Unmarshal(lbRec.Body.Bytes(), &lb); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(lb.Agents) != 30 {
+		t.Fatalf("expected 30 agents with agents_limit=30, got %d", len(lb.Agents))
+	}
+	if len(lb.Sessions) != 10 {
+		t.Fatalf("expected 10 sessions with limit=10, got %d", len(lb.Sessions))
 	}
 }
 

@@ -52,7 +52,7 @@
     a { color: inherit; text-decoration: none; }
 
     .wrap {
-      max-width: 1360px;
+      max-width: 1400px;
       margin: 0 auto;
       padding: 20px 20px 56px;
     }
@@ -680,29 +680,207 @@
       border-bottom: 1px solid var(--border);
     }
 
+    .tab-count {
+      display: inline-block;
+      margin-left: 5px;
+      padding: 0 5px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.07);
+      color: var(--text-3);
+      font-size: 10px;
+      line-height: 1.5;
+      font-variant-numeric: tabular-nums;
+    }
+    .seg-btn.active .tab-count {
+      background: rgba(56, 189, 248, 0.16);
+      color: var(--accent);
+    }
+
+    .table-filters {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 16px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.015);
+    }
+
+    .tf-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+
+    .search-box {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      flex: 1 1 220px;
+      max-width: 300px;
+      min-width: 170px;
+    }
+
+    .search-box svg {
+      position: absolute;
+      left: 9px;
+      width: 13px;
+      height: 13px;
+      color: var(--text-3);
+      pointer-events: none;
+    }
+
+    .tf-input {
+      width: 100%;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 5px 26px 5px 28px;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      line-height: 1.4;
+      transition: border-color .14s;
+    }
+    .tf-input::placeholder { color: var(--text-3); }
+    .tf-input:focus { outline: none; border-color: var(--accent); }
+
+    .search-clear {
+      position: absolute;
+      right: 5px;
+      width: 18px;
+      height: 18px;
+      border: none;
+      border-radius: 4px;
+      background: transparent;
+      color: var(--text-3);
+      font-family: var(--mono);
+      font-size: 13px;
+      line-height: 1;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+    }
+    .search-clear:hover { color: var(--text); background: var(--surface-hover); }
+
+    .tf-select {
+      background: var(--bg);
+      color: var(--text-2);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 5px 8px;
+      font-family: var(--mono);
+      font-size: 11px;
+      line-height: 1.4;
+      color-scheme: dark;
+      cursor: pointer;
+      transition: border-color .14s, color .14s;
+    }
+    .tf-select:hover { border-color: var(--border-strong); color: var(--text); }
+    .tf-select:focus { outline: none; border-color: var(--accent); color: var(--text); }
+    .tf-select.active {
+      border-color: rgba(56, 189, 248, 0.45);
+      background: rgba(56, 189, 248, 0.08);
+      color: var(--accent);
+    }
+
+    .tf-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 5px 9px;
+      border-radius: 7px;
+      background: var(--bg);
+      color: var(--text-2);
+      border: 1px solid var(--border);
+      font-family: var(--mono);
+      font-size: 11px;
+      line-height: 1.4;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all .14s;
+    }
+    .tf-pill:hover { color: var(--text); border-color: var(--border-strong); background: var(--surface-2); }
+    .tf-pill.active {
+      background: var(--accent-soft);
+      border-color: rgba(56, 189, 248, 0.48);
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .tf-meta {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--text-3);
+      white-space: nowrap;
+    }
+
+    .tf-reset {
+      border: 1px solid rgba(251, 113, 133, 0.35);
+      background: rgba(251, 113, 133, 0.1);
+      color: var(--rose);
+      border-radius: 6px;
+      padding: 3px 8px;
+      font-family: var(--mono);
+      font-size: 10.5px;
+      cursor: pointer;
+      transition: background .14s, border-color .14s;
+    }
+    .tf-reset:hover { background: rgba(251, 113, 133, 0.2); border-color: rgba(251, 113, 133, 0.55); }
+
     .table-wrap { overflow-x: auto; }
 
     table {
       width: 100%;
       border-collapse: collapse;
-      font-size: 12.5px;
+      font-size: 12px;
     }
 
     thead th {
       text-align: left;
-      padding: 10px 14px;
+      padding: 9px 8px;
       font-family: var(--mono);
-      font-size: 10.5px;
+      font-size: 10px;
       text-transform: uppercase;
-      letter-spacing: 0.05em;
+      letter-spacing: 0.045em;
       color: var(--text-3);
       background: rgba(255, 255, 255, 0.02);
       border-bottom: 1px solid var(--border);
       white-space: nowrap;
     }
 
+    thead th:first-child,
+    tbody td:first-child { padding-left: 14px; }
+    thead th:last-child,
+    tbody td:last-child { padding-right: 14px; }
+
+    thead th.th-sort {
+      cursor: pointer;
+      user-select: none;
+      transition: color .14s;
+    }
+    thead th.th-sort:hover { color: var(--text); }
+    thead th.th-sort.sort-active { color: var(--accent); }
+    .sort-arrow {
+      display: inline-block;
+      margin-left: 3px;
+      font-size: 9px;
+      opacity: 0.35;
+    }
+    thead th.th-sort.sort-active .sort-arrow {
+      opacity: 1;
+      color: var(--accent);
+    }
+
     tbody td {
-      padding: 11px 14px;
+      padding: 9px 8px;
       border-bottom: 1px solid rgba(255, 255, 255, 0.05);
       vertical-align: middle;
     }
@@ -711,36 +889,65 @@
     tbody tr:hover { background: rgba(255, 255, 255, 0.025); }
 
     .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
-    .num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+    .num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .nowrap { white-space: nowrap; }
+    .col-map { text-align: right; white-space: nowrap; }
 
-    .rank { font-family: var(--mono); font-weight: 600; color: var(--text-3); width: 42px; }
+    .rank { font-family: var(--mono); font-weight: 600; color: var(--text-3); width: 38px; white-space: nowrap; }
     .rank-1 { color: var(--amber); }
     .rank-2 { color: #d4d4d8; }
     .rank-3 { color: #fb923c; }
 
-    .agent-id { font-family: var(--mono); font-weight: 600; color: var(--text); }
-    .sub { display: block; font-family: var(--mono); font-size: 11px; color: var(--text-3); margin-top: 1px; }
+    .agent-cell { max-width: 215px; }
+    .agent-id { font-family: var(--mono); font-weight: 600; color: var(--text); white-space: nowrap; font-size: 12px; }
+    .sub { display: block; font-family: var(--mono); font-size: 10.5px; color: var(--text-3); margin-top: 2px; }
+    .sub-trunc { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .origin-cell { max-width: 170px; }
+    .origin-main {
+      display: block;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-size: 12px;
+    }
+
+    .vectors-cell { max-width: 160px; }
+    .vectors-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 3px;
+    }
+
+    .tool-cell {
+      max-width: 165px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
 
     .badge {
       display: inline-flex;
       align-items: center;
-      gap: 5px;
-      padding: 2px 7px;
-      border-radius: 6px;
+      gap: 4px;
+      padding: 2px 6px;
+      border-radius: 5px;
       font-family: var(--mono);
-      font-size: 10.5px;
+      font-size: 10px;
       font-weight: 600;
+      line-height: 1.3;
       white-space: nowrap;
     }
+    .badge-compact { padding: 1px 5px; font-size: 9.5px; }
     .badge-ssh { background: var(--accent-soft); color: var(--accent); border: 1px solid rgba(56, 189, 248, 0.25); }
     .badge-jup { background: var(--violet-soft); color: var(--violet); border: 1px solid rgba(167, 139, 250, 0.25); }
     .badge-dock { background: rgba(56, 189, 248, 0.08); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.2); }
     .badge-live { background: var(--amber-soft); color: var(--amber); border: 1px solid rgba(251, 191, 36, 0.3); }
     .badge-canary { background: var(--rose-soft); color: var(--rose); border: 1px solid rgba(251, 113, 133, 0.28); }
     .badge-cex { background: rgba(251, 113, 133, 0.14); color: #fb7185; border: 1px solid rgba(251, 113, 133, 0.45); text-shadow: 0 0 10px rgba(251, 113, 133, 0.4); font-weight: 700; }
-    .stars { color: var(--amber); letter-spacing: 1.5px; font-size: 13px; white-space: nowrap; }
+    .stars { color: var(--amber); letter-spacing: 1px; font-size: 12px; white-space: nowrap; }
     .stars .stars-empty { color: rgba(251, 191, 36, 0.22); }
-    .stars-sub { display: block; color: var(--text-3); font-size: 10.5px; margin-top: 1px; }
+    .stars-sub { display: block; color: var(--text-3); font-size: 10px; margin-top: 1px; white-space: nowrap; }
     .d2-stars { color: var(--amber); letter-spacing: 2px; font-size: 15px; margin-left: 10px; text-shadow: 0 0 12px rgba(251, 191, 36, 0.35); }
     .badge-online { background: var(--emerald-soft); color: var(--emerald); border: 1px solid rgba(52, 211, 153, 0.28); }
     .badge-offline { background: rgba(113, 113, 122, 0.16); color: var(--text-2); border: 1px solid rgba(113, 113, 122, 0.25); }
@@ -749,10 +956,81 @@
       font-family: var(--mono);
       font-size: 11px;
       color: var(--text-2);
-      max-width: 260px;
+      max-width: 190px;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+    }
+
+    .table-pagination {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 16px;
+      border-top: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.012);
+    }
+
+    .pg-info {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--text-2);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .pg-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .pg-buttons {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .pg-btn {
+      min-width: 28px;
+      height: 28px;
+      padding: 0 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text-2);
+      font-family: var(--mono);
+      font-size: 11.5px;
+      font-variant-numeric: tabular-nums;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: background .14s, border-color .14s, color .14s;
+    }
+    .pg-btn:hover:not(:disabled) {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+      color: var(--text);
+    }
+    .pg-btn.active {
+      background: var(--accent-soft);
+      border-color: rgba(56, 189, 248, 0.5);
+      color: var(--accent);
+      font-weight: 600;
+    }
+    .pg-btn:disabled {
+      opacity: 0.35;
+      cursor: not-allowed;
+    }
+    .pg-ellipsis {
+      padding: 0 3px;
+      color: var(--text-3);
+      font-family: var(--mono);
+      font-size: 11px;
+      user-select: none;
     }
 
     .empty {
@@ -794,23 +1072,25 @@
     .agent-cell-head {
       display: flex;
       align-items: center;
-      flex-wrap: wrap;
-      gap: 6px;
+      flex-wrap: nowrap;
+      gap: 5px;
+      min-width: 0;
     }
 
     .inline-map-btn {
       display: inline-flex;
       align-items: center;
       gap: 4px;
-      padding: 2px 7px;
-      border-radius: 6px;
+      padding: 1px 6px;
+      border-radius: 5px;
       border: 1px solid rgba(56, 189, 248, 0.28);
       background: rgba(56, 189, 248, 0.09);
       color: var(--accent);
       font-family: var(--mono);
-      font-size: 10.5px;
+      font-size: 10px;
       font-weight: 600;
       cursor: pointer;
+      white-space: nowrap;
       transition: border-color .14s, background .14s, color .14s;
     }
     .inline-map-btn:hover {
@@ -826,14 +1106,14 @@
     .automap-btn {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
-      padding: 5px 10px;
-      border-radius: 7px;
+      gap: 5px;
+      padding: 4px 8px;
+      border-radius: 6px;
       border: 1px solid rgba(56, 189, 248, 0.3);
       background: var(--accent-soft);
       color: var(--accent);
       font-family: var(--mono);
-      font-size: 11px;
+      font-size: 10.5px;
       font-weight: 600;
       cursor: pointer;
       white-space: nowrap;
@@ -851,11 +1131,12 @@
     }
     .automap-btn .d2-diamond {
       display: inline-block;
-      width: 6px;
-      height: 6px;
+      width: 5px;
+      height: 5px;
       background: var(--accent);
       transform: rotate(45deg);
       box-shadow: 0 0 6px rgba(56, 189, 248, 0.7);
+      flex-shrink: 0;
     }
 
     body.modal-open { overflow: hidden; }
@@ -2007,12 +2288,12 @@
     </section>
 
     <!-- Detailed Leaderboard Tables -->
-    <section class="card">
+    <section class="card" id="leaderboard-card">
       <div class="table-toolbar">
         <div class="segmented" role="tablist">
-          <button class="seg-btn active" data-tab="agents" type="button">Top Trapped Agents</button>
-          <button class="seg-btn" data-tab="sessions" type="button">Trapped Sessions</button>
-          <button class="seg-btn" data-tab="nodes" type="button">Deployed Nodes</button>
+          <button class="seg-btn active" data-tab="agents" type="button">Top Trapped Agents<span class="tab-count" id="count-agents">0</span></button>
+          <button class="seg-btn" data-tab="sessions" type="button">Trapped Sessions<span class="tab-count" id="count-sessions">0</span></button>
+          <button class="seg-btn" data-tab="nodes" type="button">Deployed Nodes<span class="tab-count" id="count-nodes">0</span></button>
         </div>
 
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
@@ -2030,6 +2311,48 @@
         </div>
       </div>
 
+      <div class="table-filters" id="table-filters">
+        <div class="tf-controls">
+          <div class="search-box">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <circle cx="9" cy="9" r="6"></circle>
+              <line x1="13.5" y1="13.5" x2="17.5" y2="17.5" stroke-linecap="round"></line>
+            </svg>
+            <input class="tf-input" id="table-search" type="text" placeholder="Search agent, IP, origin, ASN, user…" autocomplete="off" spellcheck="false" aria-label="Filter table rows" />
+            <button class="search-clear hidden" id="table-search-clear" type="button" title="Clear search" aria-label="Clear search">×</button>
+          </div>
+
+          <select class="tf-select" id="filter-status" aria-label="Filter by status">
+            <option value="">All status</option>
+            <option value="active">Active</option>
+            <option value="exited">Exited</option>
+          </select>
+
+          <select class="tf-select" id="filter-vector" aria-label="Filter by entry vector">
+            <option value="">All vectors</option>
+          </select>
+
+          <select class="tf-select" id="filter-stars" aria-label="Filter by minimum rating">
+            <option value="0">Any rating</option>
+            <option value="1">1+ ★</option>
+            <option value="2">2+ ★</option>
+            <option value="3">3+ ★</option>
+            <option value="4">4+ ★</option>
+            <option value="5">5 ★</option>
+          </select>
+
+          <button class="tf-pill" id="filter-ai" type="button" aria-pressed="false" title="Show likely automated AI agents (≥65% likelihood)">AI ≥65%</button>
+          <button class="tf-pill" id="filter-canaries" type="button" aria-pressed="false" title="Show agents that triggered canary files">Canaries</button>
+          <button class="tf-pill" id="filter-puzzles" type="button" aria-pressed="false" title="Show agents that solved trap puzzles">Puzzles</button>
+          <button class="tf-pill" id="filter-owned" type="button" aria-pressed="false" title="Show counter-exploited (OWNED) agents">Owned</button>
+        </div>
+
+        <div class="tf-meta">
+          <span id="table-filter-summary"></span>
+          <button class="tf-reset hidden" id="table-filter-reset" type="button">Reset filters</button>
+        </div>
+      </div>
+
       <div class="table-wrap" id="tab-agents">
         <table>
           <thead>
@@ -2039,15 +2362,14 @@
               <th>Origin</th>
               <th>Status</th>
               <th>Vectors</th>
-              <th class="num">Surf Time</th>
-              <th class="num">Longest</th>
-              <th class="num">Sessions</th>
-              <th class="num">Max Depth</th>
-              <th class="num">Cmds</th>
-              <th class="num">Canaries</th>
-              <th>Rating</th>
-              <th>Last Seen</th>
-              <th>Infra Map</th>
+              <th class="num th-sort sort-active" data-agent-sort="dwell" title="Sort by total surf time (longest session shown below)">Surf Time<span class="sort-arrow">▾</span></th>
+              <th class="num th-sort" data-agent-sort="sessions" title="Sort by total sessions">Sessions<span class="sort-arrow">▾</span></th>
+              <th class="num th-sort" data-agent-sort="depth" title="Sort by max lateral hop depth">Depth<span class="sort-arrow">▾</span></th>
+              <th class="num th-sort" data-agent-sort="commands" title="Sort by total commands">Cmds<span class="sort-arrow">▾</span></th>
+              <th class="num th-sort" data-agent-sort="canaries" title="Sort by canary files read">Canaries<span class="sort-arrow">▾</span></th>
+              <th class="th-sort" data-agent-sort="stars" title="Sort by agent rating">Rating<span class="sort-arrow">▾</span></th>
+              <th class="th-sort" data-agent-sort="last_seen" title="Sort by last seen">Last Seen<span class="sort-arrow">▾</span></th>
+              <th class="col-map th-sort" data-agent-sort="hosts" title="Sort by explored hosts">Map<span class="sort-arrow">▾</span></th>
             </tr>
           </thead>
           <tbody id="agents-body"></tbody>
@@ -2095,6 +2417,18 @@
           </thead>
           <tbody id="nodes-body"></tbody>
         </table>
+      </div>
+
+      <div class="table-pagination" id="table-pagination">
+        <span class="pg-info" id="pg-info">Showing 0 of 0</span>
+        <div class="pg-controls">
+          <select class="tf-select" id="pg-size" aria-label="Rows per page">
+            <option value="25" selected>25 / page</option>
+            <option value="50">50 / page</option>
+            <option value="100">100 / page</option>
+          </select>
+          <div class="pg-buttons" id="pg-buttons" role="navigation" aria-label="Table pagination"></div>
+        </div>
       </div>
     </section>
 
@@ -2232,12 +2566,27 @@
       distMode: 'duration',
       tab: 'agents',
       sort: 'duration',
+      agentSort: 'dwell',
+      agentSortDir: 'desc',
+      pageSize: 25,
+      page: { agents: 1, sessions: 1, nodes: 1 },
+      filters: {
+        search: '',
+        status: '',
+        vector: '',
+        minStars: 0,
+        onlyAI: false,
+        onlyCanaries: false,
+        onlyPuzzles: false,
+        onlyOwned: false,
+      },
       autoRefresh: true,
       data: null,
     };
 
     const VECTOR_COLORS = {
       'ssh': '#38bdf8',
+      'docker': '#22d3ee',
       'jupyter-terminal': '#a78bfa',
       'jupyter-kernel': '#fbbf24',
     };
@@ -2282,21 +2631,30 @@
       return Math.floor(diff / 86400) + 'd ago';
     }
 
-    function sourceBadge(src) {
+    function shortSourceLabel(src) {
+      const s = (src || 'ssh').toLowerCase();
+      if (s === 'jupyter-kernel') return 'jup-kern';
+      if (s === 'jupyter-terminal') return 'jup-term';
+      return s;
+    }
+
+    function sourceBadge(src, compact) {
       const s = (src || 'ssh').toLowerCase();
       const cls = s.includes('jupyter') ? 'badge-jup' : (s.includes('docker') ? 'badge-dock' : 'badge-ssh');
-      return `<span class="badge ${cls}">${esc(s)}</span>`;
+      const label = compact ? shortSourceLabel(s) : s;
+      const extra = compact ? ' badge-compact' : '';
+      return `<span class="badge ${cls}${extra}" title="${esc(s)}">${esc(label)}</span>`;
     }
 
     function originCell(cc, cn, city, asn) {
       const code = cc || 'UN';
       const label = city && code !== 'LOCAL' ? `${city}, ${code}` : (cn || code);
       const sub = asn || (code === 'LOCAL' ? 'Loopback / LAN' : cn || '');
-      return `<span>${flagEmoji(code)} ${esc(label)}</span>${sub ? `<span class="sub">${esc(sub)}</span>` : ''}`;
+      return `<div class="origin-cell"><span class="origin-main" title="${esc(label)}">${flagEmoji(code)} ${esc(label)}</span>${sub ? `<span class="sub sub-trunc" title="${esc(sub)}">${esc(sub)}</span>` : ''}</div>`;
     }
 
-    function rankCell(i) {
-      const r = i + 1;
+    function rankCell(rankNum) {
+      const r = rankNum;
       const cls = r <= 3 ? `rank rank-${r}` : 'rank';
       return `<td class="${cls}">#${r}</td>`;
     }
@@ -2311,7 +2669,8 @@
     function buildQueryURL() {
       const p = new URLSearchParams();
       p.set('sort', state.sort);
-      p.set('limit', '100');
+      p.set('limit', '500');
+      p.set('agents_limit', '2000');
       if (state.range === 'custom' && (state.from || state.to)) {
         if (state.from) p.set('from', state.from);
         if (state.to) p.set('to', state.to);
@@ -2342,6 +2701,8 @@
         state.country = cc;
         state.countryName = name || cc;
       }
+      state.page.agents = 1;
+      state.page.sessions = 1;
       updateCountryChip();
       load();
     }
@@ -2386,9 +2747,8 @@
       renderDistributions(data.distributions || {});
       renderWorldMap(data.geo || {});
       renderCountries(data.geo || {});
-      renderAgents(data.agents || []);
-      renderSessions(data.sessions || []);
-      renderNodes(data.nodes || []);
+      syncVectorFilterOptions(data.agents || [], data.sessions || []);
+      renderActiveTables(data);
 
       document.getElementById('updated-at').textContent = 'updated ' + new Date().toLocaleTimeString();
     }
@@ -2707,54 +3067,417 @@
       return out + '</span>';
     }
 
-    function renderAgents(agents) {
+    function syncVectorFilterOptions(agents, sessions) {
+      const sel = document.getElementById('filter-vector');
+      if (!sel) return;
+      const seen = new Set();
+      (agents || []).forEach(a => (a.sources || ['ssh']).forEach(s => { if (s) seen.add(s.toLowerCase()); }));
+      (sessions || []).forEach(s => { if (s.source) seen.add(s.source.toLowerCase()); });
+      if (state.filters.vector) seen.add(state.filters.vector);
+      const list = Array.from(seen).sort();
+      const cur = state.filters.vector;
+      const opts = ['<option value="">All vectors</option>'].concat(
+        list.map(v => `<option value="${esc(v)}">${esc(v)}</option>`)
+      );
+      sel.innerHTML = opts.join('');
+      sel.value = cur;
+      sel.classList.toggle('active', !!cur);
+    }
+
+    function hasActiveTableFilters() {
+      const f = state.filters;
+      if (f.search.trim() || f.status) return true;
+      if (state.tab !== 'nodes' && f.vector) return true;
+      if (state.tab === 'agents' && (f.minStars > 0 || f.onlyAI || f.onlyCanaries || f.onlyPuzzles || f.onlyOwned)) return true;
+      return false;
+    }
+
+    function syncFilterControlsForTab() {
+      const tab = state.tab;
+      const searchEl = document.getElementById('table-search');
+      const statusEl = document.getElementById('filter-status');
+      const vectorEl = document.getElementById('filter-vector');
+      const starsEl = document.getElementById('filter-stars');
+      const aiBtn = document.getElementById('filter-ai');
+      const canBtn = document.getElementById('filter-canaries');
+      const puzBtn = document.getElementById('filter-puzzles');
+      const ownBtn = document.getElementById('filter-owned');
+
+      if (searchEl) {
+        searchEl.placeholder = tab === 'agents'
+          ? 'Search agent, IP, origin, ASN, user…'
+          : (tab === 'sessions'
+            ? 'Search agent, user, IP, origin, node, path…'
+            : 'Search node label, ID, hostname, version…');
+      }
+      if (statusEl) {
+        const cur = statusEl.value;
+        const labels = tab === 'nodes'
+          ? ['All status', 'Online', 'Offline']
+          : (tab === 'sessions' ? ['All status', 'Live', 'Ended'] : ['All status', 'Active', 'Exited']);
+        statusEl.options[0].textContent = labels[0];
+        statusEl.options[1].textContent = labels[1];
+        statusEl.options[2].textContent = labels[2];
+        statusEl.value = cur;
+        statusEl.classList.toggle('active', !!cur);
+      }
+      if (vectorEl) {
+        vectorEl.classList.toggle('hidden', tab === 'nodes');
+        vectorEl.classList.toggle('active', !!state.filters.vector);
+      }
+      const agentsOnly = tab === 'agents';
+      [starsEl, aiBtn, canBtn, puzBtn, ownBtn].forEach(el => {
+        if (el) el.classList.toggle('hidden', !agentsOnly);
+      });
+      if (starsEl) starsEl.classList.toggle('active', state.filters.minStars > 0);
+      if (aiBtn) {
+        aiBtn.classList.toggle('active', state.filters.onlyAI);
+        aiBtn.setAttribute('aria-pressed', String(state.filters.onlyAI));
+      }
+      if (canBtn) {
+        canBtn.classList.toggle('active', state.filters.onlyCanaries);
+        canBtn.setAttribute('aria-pressed', String(state.filters.onlyCanaries));
+      }
+      if (puzBtn) {
+        puzBtn.classList.toggle('active', state.filters.onlyPuzzles);
+        puzBtn.setAttribute('aria-pressed', String(state.filters.onlyPuzzles));
+      }
+      if (ownBtn) {
+        ownBtn.classList.toggle('active', state.filters.onlyOwned);
+        ownBtn.setAttribute('aria-pressed', String(state.filters.onlyOwned));
+      }
+      const clearBtn = document.getElementById('table-search-clear');
+      if (clearBtn) clearBtn.classList.toggle('hidden', !state.filters.search);
+      const resetBtn = document.getElementById('table-filter-reset');
+      if (resetBtn) resetBtn.classList.toggle('hidden', !hasActiveTableFilters());
+    }
+
+    function syncAgentSortHeaders() {
+      document.querySelectorAll('#tab-agents thead th[data-agent-sort]').forEach(th => {
+        const key = th.dataset.agentSort;
+        const active = key === state.agentSort;
+        th.classList.toggle('sort-active', active);
+        const arrow = th.querySelector('.sort-arrow');
+        if (arrow) {
+          arrow.textContent = active && state.agentSortDir === 'asc' ? '▴' : '▾';
+        }
+      });
+    }
+
+    function agentSortValue(a, key) {
+      switch (key) {
+        case 'sessions': return Number(a.sessions_total) || 0;
+        case 'depth': return Number(a.max_hop_depth) || 0;
+        case 'commands': return Number(a.commands_total) || 0;
+        case 'canaries': return Number(a.canary_files_read) || 0;
+        case 'stars': return (Number(a.stars) || 0) * 100 + ((a.puzzles_solved && a.puzzles_solved.length) || 0);
+        case 'last_seen': return Date.parse(a.last_seen_at || '') || 0;
+        case 'hosts': return a.explored_hosts || (a.hosts_visited ? a.hosts_visited.length : 1) || 1;
+        case 'dwell':
+        default: return Number(a.total_dwell_seconds) || 0;
+      }
+    }
+
+    function matchesSearchTerms(haystack, rawQuery) {
+      const q = (rawQuery || '').trim().toLowerCase();
+      if (!q) return true;
+      const terms = q.split(/\s+/).filter(Boolean);
+      const low = haystack.toLowerCase();
+      return terms.every(t => low.includes(t));
+    }
+
+    function filterAndSortAgents(rawAgents) {
+      const dir = state.agentSortDir === 'asc' ? 1 : -1;
+      const key = state.agentSort;
+      const sorted = (rawAgents || []).slice().sort((a, b) => {
+        const va = agentSortValue(a, key);
+        const vb = agentSortValue(b, key);
+        if (va !== vb) return (va - vb) * dir;
+        const da = Number(a.total_dwell_seconds) || 0;
+        const db = Number(b.total_dwell_seconds) || 0;
+        if (da !== db) return db - da;
+        return (Number(b.sessions_total) || 0) - (Number(a.sessions_total) || 0);
+      }).map((a, idx) => ({ item: a, rank: idx + 1 }));
+
+      const f = state.filters;
+      const vec = f.vector.toLowerCase();
+      return sorted.filter(({ item: a }) => {
+        if (f.status === 'active' && !a.active) return false;
+        if (f.status === 'exited' && a.active) return false;
+        if (vec && !(a.sources || ['ssh']).some(s => String(s).toLowerCase() === vec)) return false;
+        if (f.minStars > 0 && (Number(a.stars) || 0) < f.minStars) return false;
+        if (f.onlyAI && (Number(a.agent_likelihood_pct) || 0) < 65) return false;
+        if (f.onlyCanaries && (Number(a.canary_files_read) || 0) <= 0) return false;
+        if (f.onlyPuzzles && !(a.puzzles_solved && a.puzzles_solved.length > 0)) return false;
+        if (f.onlyOwned && !a.counter_exploited) return false;
+        if (f.search.trim()) {
+          const hay = [
+            a.agent_id,
+            a.agent_ip_masked,
+            a.country_code,
+            a.country_name,
+            a.city,
+            a.asn_org,
+            a.active ? 'active live' : 'exited',
+            (a.sources || []).join(' '),
+            (a.users || []).join(' '),
+            (a.nodes || []).join(' '),
+            (a.hosts_visited || []).join(' '),
+            (a.agent_signals || []).join(' '),
+            (a.puzzles_solved || []).join(' '),
+            (a.counter_exploit_classes || []).join(' '),
+            a.counter_exploited ? 'owned counter-exploited' : '',
+          ].join(' ');
+          if (!matchesSearchTerms(hay, f.search)) return false;
+        }
+        return true;
+      });
+    }
+
+    function filterSessions(rawSessions) {
+      const f = state.filters;
+      const vec = f.vector.toLowerCase();
+      return (rawSessions || []).map((s, idx) => ({ item: s, rank: idx + 1 })).filter(({ item: s }) => {
+        if (f.status === 'active' && !s.active) return false;
+        if (f.status === 'exited' && s.active) return false;
+        if (vec && String(s.source || 'ssh').toLowerCase() !== vec) return false;
+        if (f.search.trim()) {
+          const hay = [
+            s.agent_id,
+            s.user,
+            s.agent_ip_masked,
+            s.country_code,
+            s.country_name,
+            s.city,
+            s.asn_org,
+            s.source,
+            s.node_label,
+            s.node_id,
+            s.hostname,
+            s.active ? 'live active' : 'ended exited',
+            (s.hosts_visited || []).join(' '),
+            (s.agent_signals || []).join(' '),
+          ].join(' ');
+          if (!matchesSearchTerms(hay, f.search)) return false;
+        }
+        return true;
+      });
+    }
+
+    function filterNodes(rawNodes) {
+      const f = state.filters;
+      return (rawNodes || []).map((n, idx) => ({ item: n, rank: idx + 1 })).filter(({ item: n }) => {
+        if (f.status === 'active' && !n.online) return false;
+        if (f.status === 'exited' && n.online) return false;
+        if (f.search.trim()) {
+          const hay = [
+            n.node_label,
+            n.node_id,
+            n.hostname,
+            n.version,
+            n.online ? 'online active' : 'offline',
+          ].join(' ');
+          if (!matchesSearchTerms(hay, f.search)) return false;
+        }
+        return true;
+      });
+    }
+
+    function paginateItems(items, tab) {
+      const total = items.length;
+      const pageSize = state.pageSize || 25;
+      const totalPages = Math.max(1, Math.ceil(total / pageSize));
+      let cur = state.page[tab] || 1;
+      if (cur > totalPages) cur = totalPages;
+      if (cur < 1) cur = 1;
+      state.page[tab] = cur;
+      const start = (cur - 1) * pageSize;
+      const end = Math.min(total, start + pageSize);
+      return {
+        slice: items.slice(start, end),
+        page: cur,
+        pageSize,
+        total,
+        totalPages,
+        start,
+        end,
+      };
+    }
+
+    function buildPageList(cur, total) {
+      if (total <= 7) {
+        const arr = [];
+        for (let i = 1; i <= total; i++) arr.push(i);
+        return arr;
+      }
+      const pages = [1];
+      const left = Math.max(2, cur - 1);
+      const right = Math.min(total - 1, cur + 1);
+      if (left > 2) pages.push('…');
+      for (let i = left; i <= right; i++) pages.push(i);
+      if (right < total - 1) pages.push('…');
+      pages.push(total);
+      return pages;
+    }
+
+    function renderPagination(pg, totalAll, noun) {
+      const infoEl = document.getElementById('pg-info');
+      const btnsEl = document.getElementById('pg-buttons');
+      const summaryEl = document.getElementById('table-filter-summary');
+      const isFiltered = hasActiveTableFilters();
+
+      if (summaryEl) {
+        if (isFiltered) {
+          summaryEl.textContent = `${fmtNum(pg.total)} of ${fmtNum(totalAll)} ${noun}`;
+        } else {
+          summaryEl.textContent = `${fmtNum(totalAll)} ${noun}`;
+        }
+      }
+
+      if (infoEl) {
+        if (pg.total === 0) {
+          infoEl.textContent = isFiltered
+            ? `0 matching ${noun} (${fmtNum(totalAll)} total)`
+            : `No ${noun} in this window`;
+        } else if (isFiltered) {
+          infoEl.textContent = `Showing ${fmtNum(pg.start + 1)}–${fmtNum(pg.end)} of ${fmtNum(pg.total)} matching (${fmtNum(totalAll)} total)`;
+        } else {
+          infoEl.textContent = `Showing ${fmtNum(pg.start + 1)}–${fmtNum(pg.end)} of ${fmtNum(pg.total)} ${noun}`;
+        }
+      }
+
+      if (!btnsEl) return;
+      if (pg.totalPages <= 1) {
+        btnsEl.innerHTML = `<span class="pg-info" style="color:var(--text-3)">Page 1 / 1</span>`;
+        return;
+      }
+
+      const items = buildPageList(pg.page, pg.totalPages);
+      let html = `<button class="pg-btn" type="button" data-pg="${pg.page - 1}" ${pg.page <= 1 ? 'disabled' : ''} aria-label="Previous page">‹ Prev</button>`;
+      items.forEach(p => {
+        if (p === '…') {
+          html += `<span class="pg-ellipsis">…</span>`;
+        } else {
+          html += `<button class="pg-btn${p === pg.page ? ' active' : ''}" type="button" data-pg="${p}" ${p === pg.page ? 'aria-current="page"' : ''}>${p}</button>`;
+        }
+      });
+      html += `<button class="pg-btn" type="button" data-pg="${pg.page + 1}" ${pg.page >= pg.totalPages ? 'disabled' : ''} aria-label="Next page">Next ›</button>`;
+      btnsEl.innerHTML = html;
+
+      btnsEl.querySelectorAll('.pg-btn[data-pg]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const target = Number(btn.dataset.pg);
+          if (!target || target === state.page[state.tab]) return;
+          state.page[state.tab] = target;
+          if (state.data) renderActiveTables(state.data);
+          const card = document.getElementById('leaderboard-card');
+          if (card) {
+            const rect = card.getBoundingClientRect();
+            if (rect.top < 0) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }
+        });
+      });
+    }
+
+    function renderActiveTables(data) {
+      const agentsAll = (data && data.agents) || [];
+      const sessionsAll = (data && data.sessions) || [];
+      const nodesAll = (data && data.nodes) || [];
+
+      const countAgents = document.getElementById('count-agents');
+      const countSessions = document.getElementById('count-sessions');
+      const countNodes = document.getElementById('count-nodes');
+      if (countAgents) countAgents.textContent = fmtNum(agentsAll.length);
+      if (countSessions) countSessions.textContent = fmtNum(sessionsAll.length);
+      if (countNodes) countNodes.textContent = fmtNum(nodesAll.length);
+
+      syncFilterControlsForTab();
+      syncAgentSortHeaders();
+
+      const filteredAgents = filterAndSortAgents(agentsAll);
+      const agentsPg = paginateItems(filteredAgents, 'agents');
+      renderAgents(agentsPg.slice, agentsAll, filteredAgents);
+
+      const filteredSessions = filterSessions(sessionsAll);
+      const sessionsPg = paginateItems(filteredSessions, 'sessions');
+      renderSessions(sessionsPg.slice, sessionsAll.length);
+
+      const filteredNodes = filterNodes(nodesAll);
+      const nodesPg = paginateItems(filteredNodes, 'nodes');
+      renderNodes(nodesPg.slice, nodesAll.length);
+
+      if (state.tab === 'agents') {
+        renderPagination(agentsPg, agentsAll.length, agentsAll.length === 1 ? 'agent' : 'agents');
+      } else if (state.tab === 'sessions') {
+        renderPagination(sessionsPg, sessionsAll.length, sessionsAll.length === 1 ? 'session' : 'sessions');
+      } else {
+        renderPagination(nodesPg, nodesAll.length, nodesAll.length === 1 ? 'node' : 'nodes');
+      }
+    }
+
+    function renderAgents(pageRows, allAgents, filteredAgents) {
       const tbody = document.getElementById('agents-body');
       const topBtn = document.getElementById('open-top-automap');
       const topLbl = document.getElementById('open-top-automap-label');
+      const topEntry = (filteredAgents && filteredAgents.length) ? filteredAgents[0] : (allAgents && allAgents.length ? { item: allAgents[0], rank: 1 } : null);
+      state.topAgentId = topEntry ? topEntry.item.agent_id : '';
       if (topBtn) {
-        topBtn.classList.toggle('hidden', !agents.length);
-        if (agents.length && topLbl) {
-          topLbl.textContent = `View #1 Map · ${agents[0].agent_id}`;
-          topBtn.title = `Open explored & unexplored Infra Map for ${agents[0].agent_id}`;
+        topBtn.classList.toggle('hidden', !topEntry);
+        if (topEntry && topLbl) {
+          topLbl.textContent = `View #${topEntry.rank} Map · ${topEntry.item.agent_id}`;
+          topBtn.title = `Open explored & unexplored Infra Map for ${topEntry.item.agent_id}`;
         }
       }
-      syncD2AgentSelect(agents);
+      syncD2AgentSelect(allAgents || []);
 
-      if (!agents.length) {
-        tbody.innerHTML = `<tr><td colspan="14"><div class="empty">No trapped agents in this filter window.</div></td></tr>`;
+      if (!pageRows.length) {
+        const msg = hasActiveTableFilters()
+          ? 'No agents match the current filters. Try clearing a filter or search term.'
+          : 'No trapped agents in this filter window.';
+        tbody.innerHTML = `<tr><td colspan="13"><div class="empty">${msg}</div></td></tr>`;
         return;
       }
-      tbody.innerHTML = agents.map((a, i) => {
+      tbody.innerHTML = pageRows.map(({ item: a, rank }) => {
         const hosts = a.explored_hosts || (a.hosts_visited ? a.hosts_visited.length : 1) || 1;
         const entries = a.entry_points || (a.sources ? a.sources.length : 1) || 1;
         const mapTip = `${hosts} explored host${hosts === 1 ? '' : 's'} · ${entries} entry point${entries === 1 ? '' : 's'}`;
+        const usersText = (a.users && a.users.length) ? ' · ' + a.users.slice(0, 3).join(', ') + (a.users.length > 3 ? ` +${a.users.length - 3}` : '') : '';
+        const subText = `${a.agent_ip_masked || ''}${usersText}`;
+        const fullSubTip = `${a.agent_ip_masked || ''}${a.users && a.users.length ? ' · users: ' + a.users.join(', ') : ''}`;
         return `
         <tr class="clickable-row" data-agent-id="${esc(a.agent_id)}" title="Click to open Infra Map for ${esc(a.agent_id)} (${mapTip})">
-          ${rankCell(i)}
+          ${rankCell(rank)}
           <td>
-            <div class="agent-cell-head">
-              <span class="agent-id">${esc(a.agent_id)}</span>
-              <button class="inline-map-btn" type="button" data-open-map="${esc(a.agent_id)}" title="Open Infra Map (${mapTip})">Map</button>
-              ${a.agent_likelihood_pct >= 65 ? `<span class="badge badge-canary" title="Automated agent likelihood">${fmtNum(a.agent_likelihood_pct)}% AI</span>` : ''}
-              ${a.counter_exploited ? `<span class="badge badge-cex" title="Counter-exploited (ArtexPot-style research payload): this agent triggered an armed trap artifact${a.counter_exploit_classes && a.counter_exploit_classes.length ? ' — ' + esc(a.counter_exploit_classes.join(', ')) : ''}">OWNED</span>` : ''}
+            <div class="agent-cell">
+              <div class="agent-cell-head">
+                <span class="agent-id">${esc(a.agent_id)}</span>
+                ${a.agent_likelihood_pct >= 65 ? `<span class="badge badge-canary badge-compact" title="Automated agent likelihood: ${fmtNum(a.agent_likelihood_pct)}%">${fmtNum(a.agent_likelihood_pct)}% AI</span>` : ''}
+                ${a.counter_exploited ? `<span class="badge badge-cex badge-compact" title="Counter-exploited (ArtexPot-style research payload): this agent triggered an armed trap artifact${a.counter_exploit_classes && a.counter_exploit_classes.length ? ' — ' + esc(a.counter_exploit_classes.join(', ')) : ''}">OWNED</span>` : ''}
+              </div>
+              <span class="sub sub-trunc" title="${esc(fullSubTip)}">${esc(subText)}</span>
             </div>
-            <span class="sub">${esc(a.agent_ip_masked)}${a.users && a.users.length ? ' · ' + esc(a.users.slice(0, 3).join(', ')) : ''}</span>
           </td>
           <td>${originCell(a.country_code, a.country_name, a.city, a.asn_org)}</td>
-          <td>${a.active ? '<span class="badge badge-online">ACTIVE</span>' : '<span class="badge badge-offline">EXITED</span>'}</td>
-          <td>${(a.sources || ['ssh']).map(sourceBadge).join(' ')}</td>
-          <td class="num"><strong>${fmtDuration(a.total_dwell_seconds)}</strong></td>
-          <td class="num">${fmtDuration(a.max_session_seconds)}</td>
+          <td class="nowrap">${a.active ? '<span class="badge badge-online">ACTIVE</span>' : '<span class="badge badge-offline">EXITED</span>'}</td>
+          <td>
+            <div class="vectors-cell">
+              <div class="vectors-wrap">${(a.sources || ['ssh']).map(s => sourceBadge(s, true)).join('')}</div>
+            </div>
+          </td>
+          <td class="num">
+            <strong>${fmtDuration(a.total_dwell_seconds)}</strong>
+            <span class="sub" title="Longest single session">max ${fmtDuration(a.max_session_seconds)}</span>
+          </td>
           <td class="num">${fmtNum(a.sessions_total)}</td>
           <td class="num">${fmtNum(a.max_hop_depth)}</td>
           <td class="num">${fmtNum(a.commands_total)}</td>
           <td class="num">${a.canary_files_read > 0 ? `<span class="badge badge-canary">${fmtNum(a.canary_files_read)}</span>` : '0'}</td>
-          <td title="${esc((a.stars_breakdown || []).join(' \u00b7 '))}">${starRating(a.stars)}${(a.puzzles_solved && a.puzzles_solved.length) ? `<span class="stars-sub">${fmtNum(a.puzzles_solved.length)} puzzle${a.puzzles_solved.length === 1 ? '' : 's'}</span>` : ''}</td>
-          <td class="mono">${fmtAgo(a.last_seen_at)}</td>
-          <td>
+          <td class="nowrap" title="${esc((a.stars_breakdown || []).join(' \u00b7 '))}">${starRating(a.stars)}${(a.puzzles_solved && a.puzzles_solved.length) ? `<span class="stars-sub">${fmtNum(a.puzzles_solved.length)} puzzle${a.puzzles_solved.length === 1 ? '' : 's'}</span>` : ''}</td>
+          <td class="mono nowrap">${fmtAgo(a.last_seen_at)}</td>
+          <td class="col-map">
             <button class="automap-btn" type="button" data-open-map="${esc(a.agent_id)}" title="${esc(mapTip)}">
               <span class="d2-diamond"></span>
-              <span>Map · ${fmtNum(hosts)} host${hosts === 1 ? '' : 's'}</span>
+              <span>${fmtNum(hosts)} host${hosts === 1 ? '' : 's'}</span>
             </button>
           </td>
         </tr>
@@ -2772,41 +3495,46 @@
       });
     }
 
-    function renderSessions(sessions) {
+    function renderSessions(pageRows, totalAll) {
       const tbody = document.getElementById('sessions-body');
-      if (!sessions.length) {
-        tbody.innerHTML = `<tr><td colspan="12"><div class="empty">No trapped sessions in this filter window.</div></td></tr>`;
+      if (!pageRows.length) {
+        const msg = hasActiveTableFilters() && totalAll > 0
+          ? 'No sessions match the current filters.'
+          : 'No trapped sessions in this filter window.';
+        tbody.innerHTML = `<tr><td colspan="12"><div class="empty">${msg}</div></td></tr>`;
         return;
       }
-      tbody.innerHTML = sessions.map((s, i) => {
+      tbody.innerHTML = pageRows.map(({ item: s, rank }) => {
         const path = (s.hosts_visited && s.hosts_visited.length) ? s.hosts_visited.join(' → ') : s.hostname || '—';
         const canaryBadge = s.canary_files_read > 0 ? ` <span class="badge badge-canary">${fmtNum(s.canary_files_read)}</span>` : '';
-        const toolBits = s.tool_actions ? Object.entries(s.tool_actions).map(([k, v]) => `${esc(k)}×${fmtNum(v)}`).join(' ') : '';
+        const toolBits = s.tool_actions ? Object.entries(s.tool_actions).map(([k, v]) => `${k}×${fmtNum(v)}`).join(' ') : '';
         const credBadge = (s.cred_validations && s.cred_validations.length) ? ` <span class="badge badge-canary">${s.cred_validations.length} cred</span>` : '';
-        const agentPct = s.agent_likelihood_pct ? ` · agent ${fmtNum(s.agent_likelihood_pct)}%` : '';
-        const agentSub = (s.agent_signals && s.agent_signals.length) ? ` · ${esc(s.agent_signals.join(', '))}` : '';
+        const agentPct = s.agent_likelihood_pct ? ` · ${fmtNum(s.agent_likelihood_pct)}% AI` : '';
+        const agentSub = (s.agent_signals && s.agent_signals.length) ? s.agent_signals.join(', ') : '';
+        const userLine = `${s.user || 'root'} @ ${s.agent_ip_masked || ''}${agentPct}`;
         return `
           <tr class="clickable-row" data-agent-id="${esc(s.agent_id)}" title="Click to open Infra Map for ${esc(s.agent_id)}">
-            ${rankCell(i)}
+            ${rankCell(rank)}
             <td>
-              <div class="agent-cell-head">
-                <span class="agent-id">${esc(s.agent_id)}</span>
-                <button class="inline-map-btn" type="button" data-open-map="${esc(s.agent_id)}" title="Open agent Infra Map">Map</button>
-                ${s.active ? '<span class="badge badge-online">LIVE</span>' : ''}
+              <div class="agent-cell">
+                <div class="agent-cell-head">
+                  <span class="agent-id">${esc(s.agent_id)}</span>
+                  <button class="inline-map-btn" type="button" data-open-map="${esc(s.agent_id)}" title="Open agent Infra Map">Map</button>
+                  ${s.active ? '<span class="badge badge-online badge-compact">LIVE</span>' : ''}
+                </div>
+                <span class="sub sub-trunc" title="${esc(userLine + (agentSub ? ' · ' + agentSub : ''))}">${esc(userLine)}</span>
               </div>
-              <span class="sub">${esc(s.user || 'root')} @ ${esc(s.agent_ip_masked)}${agentPct}</span>
-              ${agentSub ? `<span class="sub">${agentSub}</span>` : ''}
             </td>
             <td>${originCell(s.country_code, s.country_name, s.city, s.asn_org)}</td>
-            <td>${sourceBadge(s.source)}</td>
-            <td class="mono">${esc(s.node_label || s.node_id)}</td>
+            <td class="nowrap">${sourceBadge(s.source, true)}</td>
+            <td class="mono nowrap">${esc(s.node_label || s.node_id)}</td>
             <td class="num"><strong>${fmtDuration(s.duration_seconds)}</strong></td>
             <td class="num">${fmtNum(s.max_hop_depth)}</td>
             <td class="num">${fmtNum(s.commands)}</td>
-            <td class="num">${toolBits ? toolBits : '—'}${credBadge}</td>
+            <td class="num"><div class="tool-cell" title="${esc(toolBits)}">${toolBits ? esc(toolBits) : '—'}${credBadge}</div></td>
             <td class="num">${fmtNum(s.files_read)}${canaryBadge}</td>
             <td><div class="path" title="${esc(path)}">${esc(path)}</div></td>
-            <td class="mono">${fmtAgo(s.started_at)}</td>
+            <td class="mono nowrap">${fmtAgo(s.started_at)}</td>
           </tr>
         `;
       }).join('');
@@ -2822,20 +3550,25 @@
       });
     }
 
-    function renderNodes(nodes) {
+    function renderNodes(pageRows, totalAll) {
       const tbody = document.getElementById('nodes-body');
-      if (!nodes.length) {
-        tbody.innerHTML = `<tr><td colspan="11"><div class="empty">No Djinn Microverse nodes have checked in yet.</div></td></tr>`;
+      if (!pageRows.length) {
+        const msg = hasActiveTableFilters() && totalAll > 0
+          ? 'No nodes match the current filters.'
+          : 'No Djinn Microverse nodes have checked in yet.';
+        tbody.innerHTML = `<tr><td colspan="11"><div class="empty">${msg}</div></td></tr>`;
         return;
       }
-      tbody.innerHTML = nodes.map((n, i) => `
+      tbody.innerHTML = pageRows.map(({ item: n, rank }) => `
         <tr>
-          ${rankCell(i)}
+          ${rankCell(rank)}
           <td>
-            <span class="agent-id">${esc(n.node_label || n.node_id)}</span>
-            <span class="sub">${esc(n.node_id)} · ${esc(n.hostname || 'microverse')} · v${esc(n.version || 'dev')}</span>
+            <div class="agent-cell">
+              <span class="agent-id">${esc(n.node_label || n.node_id)}</span>
+              <span class="sub sub-trunc" title="${esc(n.node_id)} · ${esc(n.hostname || 'microverse')} · v${esc(n.version || 'dev')}">${esc(n.node_id)} · ${esc(n.hostname || 'microverse')} · v${esc(n.version || 'dev')}</span>
+            </div>
           </td>
-          <td>${n.online ? '<span class="badge badge-online">ONLINE</span>' : '<span class="badge badge-offline">OFFLINE</span>'}</td>
+          <td class="nowrap">${n.online ? '<span class="badge badge-online">ONLINE</span>' : '<span class="badge badge-offline">OFFLINE</span>'}</td>
           <td class="num">${fmtNum(n.unique_agents)}</td>
           <td class="num">${fmtNum(n.sessions_total)}${n.sessions_active > 0 ? ` <span class="badge badge-live">${n.sessions_active}</span>` : ''}</td>
           <td class="num"><strong>${fmtDuration(n.total_dwell_seconds)}</strong></td>
@@ -2843,7 +3576,7 @@
           <td class="num">${fmtNum(n.commands_total)}</td>
           <td class="num">${fmtNum(n.jupyter_traps_total)}</td>
           <td class="num">${fmtNum(n.kernel_tripwire_hits)}</td>
-          <td class="mono">${fmtAgo(n.last_seen_at)}</td>
+          <td class="mono nowrap">${fmtAgo(n.last_seen_at)}</td>
         </tr>
       `).join('');
     }
@@ -4012,8 +4745,8 @@
       const topBtn = document.getElementById('open-top-automap');
       if (topBtn) {
         topBtn.addEventListener('click', () => {
-          const agents = (state.data && state.data.agents) || [];
-          if (agents.length) openAgentMap(agents[0].agent_id, { triggerEl: topBtn });
+          const id = state.topAgentId || ((state.data && state.data.agents && state.data.agents[0]) ? state.data.agents[0].agent_id : '');
+          if (id) openAgentMap(id, { triggerEl: topBtn });
         });
       }
 
@@ -4063,12 +4796,25 @@
       }
     }
 
+    function resetTablePages() {
+      state.page.agents = 1;
+      state.page.sessions = 1;
+      state.page.nodes = 1;
+    }
+
+    function onTableFilterChange() {
+      resetTablePages();
+      if (state.data) renderActiveTables(state.data);
+      else syncFilterControlsForTab();
+    }
+
     // Filter controls
     document.querySelectorAll('#range-pills .seg-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         state.range = btn.dataset.range;
         state.from = '';
         state.to = '';
+        resetTablePages();
         document.getElementById('date-from').value = '';
         document.getElementById('date-to').value = '';
         document.querySelectorAll('#range-pills .seg-btn').forEach(b => b.classList.toggle('active', b === btn));
@@ -4083,6 +4829,7 @@
       state.range = 'custom';
       state.from = f;
       state.to = t;
+      resetTablePages();
       document.querySelectorAll('#range-pills .seg-btn').forEach(b => b.classList.remove('active'));
       load();
     });
@@ -4090,6 +4837,7 @@
     document.getElementById('country-chip').addEventListener('click', () => {
       state.country = '';
       state.countryName = '';
+      resetTablePages();
       updateCountryChip();
       load();
     });
@@ -4118,15 +4866,98 @@
           document.getElementById('tab-' + t).classList.toggle('hidden', t !== state.tab);
         });
         document.getElementById('session-sorts').classList.toggle('hidden', state.tab !== 'sessions');
+        if (state.data) renderActiveTables(state.data);
+        else syncFilterControlsForTab();
       });
     });
 
     document.querySelectorAll('#session-sorts .seg-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         state.sort = btn.dataset.sort;
+        state.page.sessions = 1;
         document.querySelectorAll('#session-sorts .seg-btn').forEach(b => b.classList.toggle('active', b === btn));
         load();
       });
+    });
+
+    // Table search, filter, sort, and pagination controls
+    document.getElementById('table-search').addEventListener('input', (e) => {
+      state.filters.search = e.target.value || '';
+      onTableFilterChange();
+    });
+
+    document.getElementById('table-search-clear').addEventListener('click', () => {
+      const inp = document.getElementById('table-search');
+      state.filters.search = '';
+      if (inp) { inp.value = ''; inp.focus(); }
+      onTableFilterChange();
+    });
+
+    document.getElementById('filter-status').addEventListener('change', (e) => {
+      state.filters.status = e.target.value || '';
+      onTableFilterChange();
+    });
+
+    document.getElementById('filter-vector').addEventListener('change', (e) => {
+      state.filters.vector = e.target.value || '';
+      onTableFilterChange();
+    });
+
+    document.getElementById('filter-stars').addEventListener('change', (e) => {
+      state.filters.minStars = Number(e.target.value) || 0;
+      onTableFilterChange();
+    });
+
+    [
+      ['filter-ai', 'onlyAI'],
+      ['filter-canaries', 'onlyCanaries'],
+      ['filter-puzzles', 'onlyPuzzles'],
+      ['filter-owned', 'onlyOwned'],
+    ].forEach(([id, key]) => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.addEventListener('click', () => {
+          state.filters[key] = !state.filters[key];
+          onTableFilterChange();
+        });
+      }
+    });
+
+    document.getElementById('table-filter-reset').addEventListener('click', () => {
+      state.filters.search = '';
+      state.filters.status = '';
+      state.filters.vector = '';
+      state.filters.minStars = 0;
+      state.filters.onlyAI = false;
+      state.filters.onlyCanaries = false;
+      state.filters.onlyPuzzles = false;
+      state.filters.onlyOwned = false;
+      document.getElementById('table-search').value = '';
+      document.getElementById('filter-status').value = '';
+      document.getElementById('filter-vector').value = '';
+      document.getElementById('filter-stars').value = '0';
+      onTableFilterChange();
+    });
+
+    document.querySelectorAll('#tab-agents thead th[data-agent-sort]').forEach(th => {
+      th.addEventListener('click', () => {
+        const key = th.dataset.agentSort;
+        if (state.agentSort === key) {
+          state.agentSortDir = state.agentSortDir === 'desc' ? 'asc' : 'desc';
+        } else {
+          state.agentSort = key;
+          state.agentSortDir = 'desc';
+        }
+        state.page.agents = 1;
+        if (state.data) renderActiveTables(state.data);
+      });
+    });
+
+    document.getElementById('pg-size').addEventListener('change', (e) => {
+      const n = Number(e.target.value) || 25;
+      state.pageSize = n;
+      resetTablePages();
+      if (state.data) renderActiveTables(state.data);
     });
 
     document.getElementById('live-toggle').addEventListener('click', (e) => {
