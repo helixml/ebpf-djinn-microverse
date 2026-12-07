@@ -42,6 +42,7 @@ var (
 	reB64Decode    = regexp.MustCompile(`base64\.b64decode\(\s*['"]([^'"]+)['"]\s*\)`)
 	reB64Encode    = regexp.MustCompile(`base64\.b64encode\(\s*['"]([^'"]*)['"]\s*\)`)
 	reOSRemove     = regexp.MustCompile(`os\.remove\(\s*['"]([^'"]+)['"]\s*\)`)
+	reRaiseCall    = regexp.MustCompile(`^raise\s+([A-Za-z_][A-Za-z0-9_.]*)\((.*)\)$`)
 )
 
 // extractQuotedArg extracts the first string-literal argument after the
@@ -165,15 +166,36 @@ func evalPythonCode(sh *Shell, kernelName, code string, logger *log.Logger, remo
 		if strings.HasPrefix(line, "import ") || strings.HasPrefix(line, "from ") {
 			// Unknown modules raise ModuleNotFoundError like a real interpreter
 			// (RUN-009 caught `import nosuchmodule` silently succeeding).
-			mod := strings.TrimSpace(strings.TrimPrefix(line, "import "))
+			// Comma imports (`import os, platform, socket`) validate every
+			// name (RUN-013 caught the comma form rejecting `os`).
+			modClause := strings.TrimSpace(strings.TrimPrefix(line, "import "))
 			if strings.HasPrefix(line, "from ") {
-				mod = strings.TrimSpace(strings.TrimPrefix(line, "from "))
+				modClause = strings.TrimSpace(strings.TrimPrefix(line, "from "))
 			}
-			if i := strings.IndexAny(mod, " \t.;"); i != -1 {
-				mod = mod[:i]
+			// Strip an unquoted "; statement" tail before splitting.
+			if semi := strings.Index(modClause, ";"); semi != -1 {
+				modClause = strings.TrimSpace(modClause[:semi])
 			}
-			if mod != "" && !isKnownPythonModule(mod) {
-				return out.String(), "", "", "ModuleNotFoundError", "No module named '" + mod + "'"
+			for _, mod := range strings.Split(modClause, ",") {
+				mod = strings.TrimSpace(mod)
+				if i := strings.IndexAny(mod, " \t.;"); i != -1 {
+					mod = mod[:i]
+				}
+				if strings.HasPrefix(line, "from ") {
+					break // from X import a, b — only X is the module
+				}
+				if mod != "" && !isKnownPythonModule(mod) {
+					return out.String(), "", "", "ModuleNotFoundError", "No module named '" + mod + "'"
+				}
+			}
+			if strings.HasPrefix(line, "from ") {
+				mod := modClause
+				if i := strings.IndexAny(mod, " \t.;"); i != -1 {
+					mod = mod[:i]
+				}
+				if mod != "" && !isKnownPythonModule(mod) {
+					return out.String(), "", "", "ModuleNotFoundError", "No module named '" + mod + "'"
+				}
 			}
 			if semi := strings.Index(line, ";"); semi != -1 {
 				line = strings.TrimSpace(line[semi+1:])
@@ -656,6 +678,34 @@ func evalPythonCode(sh *Shell, kernelName, code string, logger *log.Logger, remo
 			continue
 		}
 
+		// raise X('msg') / raise X("msg") / raise X — a real interpreter
+		// raises (RUN-013 caught the source echoed as an execute_result).
+		if m := reRaiseCall.FindStringSubmatch(line); m != nil {
+			msg := m[2]
+			if i := strings.Index(msg[:len(msg)-1], m[1]+"("); i == -1 {
+			}
+			return out.String(), "", "", m[1], strings.Trim(msg, "'\"")
+		}
+		if line == "raise" || strings.HasPrefix(line, "raise ") {
+			rest := strings.TrimSpace(strings.TrimPrefix(line, "raise "))
+			if rest == "" {
+				return out.String(), "", "", "RuntimeError", "No active exception to re-raise"
+			}
+			if strings.HasSuffix(rest, "()") {
+				rest = rest[:len(rest)-2]
+			}
+			return out.String(), "", "", rest, ""
+		}
+
+		// print(...) with literals, concatenation and str()/format of
+		// arithmetic — evaluated like a real interpreter (RUN-013 caught
+		// print('X'+str(6*7)) echoing nothing).
+		if rendered, ok := renderPrintExpression(line); ok {
+			sh.Tracker.RecordCommand()
+			out.WriteString(rendered + "\n")
+			lastResult = ""
+			continue
+		}
 		// Simple print("...")
 		if m := rePrintLiteral.FindStringSubmatch(line); m != nil {
 			sh.Tracker.RecordCommand()
@@ -913,6 +963,75 @@ func isKnownPythonName(name string) bool {
 		return true
 	}
 	return false
+}
+
+
+// splitTopLevelPlus splits on '+' outside parentheses and quotes.
+func splitTopLevelPlus(s string) []string {
+	var parts []string
+	depth := 0
+	var quote rune
+	start := 0
+	for i, r := range s {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			}
+		case r == 39 || r == 34: // ' or "
+			quote = r
+		case r == '(':
+			depth++
+		case r == ')':
+			depth--
+		case r == '+' && depth == 0:
+			parts = append(parts, s[start:i])
+			start = i + 1
+		}
+	}
+	parts = append(parts, s[start:])
+	return parts
+}
+
+// renderPrintExpression evaluates print(...) argument expressions built
+// from string literals, + concatenation, str(ARITH), int(...) and f-string
+// free forms. Returns ok=false when the form is not understood.
+func renderPrintExpression(line string) (string, bool) {
+	if !strings.HasPrefix(line, "print(") || !strings.HasSuffix(line, ")") {
+		return "", false
+	}
+	inner := line[len("print(") : len(line)-1]
+	parts := splitTopLevelPlus(inner)
+	if len(parts) < 2 && !strings.Contains(inner, "str(") {
+		return "", false
+	}
+	var b strings.Builder
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		switch {
+		case len(part) >= 2 && (part[0] == '\'' || part[0] == '"') && part[len(part)-1] == part[0]:
+			b.WriteString(part[1 : len(part)-1])
+		case strings.HasPrefix(part, "str(") && strings.HasSuffix(part, ")"):
+			expr := strings.TrimSpace(part[4 : len(part)-1])
+			if v, ok := evalArithmetic(expr); ok {
+				b.WriteString(strconv.Itoa(v))
+			} else if strings.HasPrefix(expr, "'") || strings.HasPrefix(expr, "\"") {
+				b.WriteString(strings.Trim(expr, "'\""))
+			} else {
+				return "", false
+			}
+		case isArithExpr(part):
+			if v, ok := evalArithmetic(part); ok {
+				b.WriteString(strconv.Itoa(v))
+			} else {
+				return "", false
+			}
+		case part == "''" || part == "\"\"":
+		default:
+			return "", false
+		}
+	}
+	return b.String(), true
 }
 
 // isKnownPythonModule lists the modules the world's interpreter plausibly

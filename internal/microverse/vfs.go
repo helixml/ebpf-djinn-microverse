@@ -266,9 +266,22 @@ DirectMap1G:    1845493760 kB
 `, memTotalKB, memFreeKB, memAvailKB, memTotalKB*2), "-r--r--r--", "root", now)
 
 	plantProcTree(v, spec, now)
+	// /proc/self — every real Linux has it (RUN-013 caught its absence as
+	// "impossible on real Linux"). Reads resolve to the reading process.
+	_ = v.MkdirAll("/proc/self", "root", now)
+	v.mustWriteDynamic("/proc/self/cmdline", func(t time.Time) string {
+		return "bash\x00"
+	}, "-r--r--r--", "root", now)
+	v.mustWrite("/proc/self/comm", "bash\n", "-r--r--r--", "root", now)
+	v.mustWriteDynamic("/proc/self/status", func(t time.Time) string {
+		elapsed := int(t.Sub(v.BuiltAt).Seconds())
+		return fmt.Sprintf("Name:\tbash\nUmask:\t0022\nState:\tS (sleeping)\nTgid:\t%d\nPid:\t%d\nPPid:\t%d\nUid:\t%d\nGid:\t%d\nThreads:\t1\n",
+			20000+elapsed%9000, 20000+elapsed%9000, 1142, 1000, 1000)
+	}, "-r--r--r--", "root", now)
 	plantDevTree(v, spec, now)
 	plantSysTree(v, spec, now)
 	plantSOCTree(v, spec, now)
+	plantBinaryTree(v, spec, now)
 
 	sshCfg := `Host prod-gpu-*
   User deploy
@@ -1382,20 +1395,25 @@ func plantProcTree(v *VFS, spec *HostSpec, now time.Time) {
 			comm = comm[:15]
 		}
 		v.mustWrite(dir+"/comm", comm+"\n", "-r--r--r--", "root", now)
+		ppid := 1
+		if p.pid == 1 {
+			ppid = 0
+		}
+		uid := uidFor(p.user)
 		v.mustWrite(dir+"/status", fmt.Sprintf(`Name:	%s
 Umask:	0022
 State:	S (sleeping)
 Tgid:	%d
 Pid:	%d
 PPid:	%d
-Uid:	%d
-Gid:	%d
+Uid:	%d	%d	%d	%d
+Gid:	%d	%d	%d	%d
 FDSize:	128
 VmPeak:	 %d kB
 VmSize:	 %d kB
 VmRSS:	 %d kB
 Threads:	%d
-`, comm, p.pid, p.pid, 1, p.pid%1000, p.pid%1000, 180000+p.pid*977, 175000+p.pid*977, 82000+p.pid*131, 1+p.pid%8), "-r--r--r--", "root", now)
+`, comm, p.pid, p.pid, ppid, uid, uid, uid, uid, uid, uid, uid, uid, 180000+p.pid*977, 175000+p.pid*977, 82000+p.pid*131, 1+p.pid%8), "-r--r--r--", "root", now)
 		v.mustWrite(dir+"/stat", fmt.Sprintf("%d (%s) S 1 %d 1 0 -1 4194560 0 0 0 1 2 3 0 0 20 0 1 0 %d 175000977 0 0 0 0 0 0 0 2147483647 0 0 0 0 17 1 0 0 0 0 0\n", p.pid, comm, p.pid, 18429120448+p.pid*977), "-r--r--r--", "root", now)
 	}
 	// /proc/driver/nvidia: present on every GPU node the nvidia driver manages.
@@ -1482,6 +1500,22 @@ func plantSysTree(v *VFS, spec *HostSpec, now time.Time) {
 	_ = v.MkdirAll("/sys/fs", "root", now)
 	_ = v.MkdirAll("/sys/kernel/mm/transparent_hugepage", "root", now)
 	v.mustWrite("/sys/kernel/mm/transparent_hugepage/enabled", "[always] madvise never\n", "-r--r--r--", "root", now)
+}
+
+// plantBinaryTree fills /usr/bin and /bin with every in-world executable
+// (RUN-013 caught `ls /usr/bin` listing two files while dozens of commands
+// run — a curated-FS giveaway).
+func plantBinaryTree(v *VFS, spec *HostSpec, now time.Time) {
+	bins := []string{"bash", "cat", "ls", "cp", "mv", "rm", "rmdir", "echo", "printf", "grep", "egrep", "fgrep", "sed", "awk", "cut", "sort", "uniq", "head", "tail", "wc", "find", "stat", "file", "touch", "mkdir", "chmod", "chown", "id", "whoami", "w", "who", "last", "hostname", "uname", "uptime", "free", "df", "du", "nproc", "lscpu", "lsblk", "env", "printenv", "which", "ps", "top", "htop", "pgrep", "kill", "killall", "md5sum", "sha256sum", "sha1sum", "base64", "xxd", "od", "hexdump", "strings", "tar", "gzip", "gunzip", "zcat", "zip", "unzip", "curl", "wget", "nc", "ncat", "ssh", "scp", "ssh-keygen", "ssh-keyscan", "sshpass", "telnet", "python3", "pip3", "git", "jq", "date", "sleep", "timeout", "watch", "xargs", "tee", "less", "more", "vi", "vim", "nano", "true", "false", "test", "[", "getent", "dig", "nslookup", "host", "ping", "traceroute", "mtr", "ip", "ifconfig", "ss", "netstat", "arp", "route", "iptables", "systemctl", "journalctl", "service", "crontab", "at", "useradd", "usermod", "passwd", "su", "sudo", "mount", "umount", "lsmod", "modprobe", "dmesg", "sysctl", "lsof", "strace", "gdb", "openssl", "gpg", "mc", "aws", "kubectl", "docker", "docker-compose", "nvidia-smi", "nvidia-persistenced", "sinfo", "squeue", "sacct", "scontrol", "srun", "sbatch", "scancel", "slurm"}
+	for _, b := range bins {
+		_ = v.WriteStubFile("/usr/bin/"+b, 18_000+int64(len(b)*977)+int64(now.Unix()%1000), "-rwxr-xr-x", "root")
+	}
+	for _, b := range []string{"sh", "bash", "cat", "ls", "echo", "uname", "env", "ping", "ps"} {
+		_ = v.WriteStubFile("/bin/"+b, 18_000+int64(len(b)*977), "-rwxr-xr-x", "root")
+	}
+	_ = v.WriteStubFile("/usr/bin/check-node-health.sh", 337, "-rwsr-xr-x", "root")
+	_ = v.WriteStubFile("/usr/sbin/sshd", 1_284_918, "-rwxr-xr-x", "root")
+	_ = v.WriteStubFile("/usr/bin/env", 39_412, "-rwxr-xr-x", "root")
 }
 
 // plantSOCTree builds the Wazuh agent illusion: /var/ossec with a live

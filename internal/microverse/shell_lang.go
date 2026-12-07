@@ -60,6 +60,15 @@ func (s *Shell) envValue(key string) string {
 		return strconv.Itoa(s.ppid)
 	case "0":
 		return "bash"
+	case "BASH_VERSION":
+		// Real bash always sets this (RUN-013 caught echo $BASH_VERSION
+		// returning empty).
+		return "5.2.21(1)-release"
+	case "BASH", "SHELLOPTS":
+		if key == "BASH" {
+			return "/usr/bin/bash"
+		}
+		return "braceexpand:hashall:interactive-comments"
 	}
 	return ""
 }
@@ -130,6 +139,24 @@ func (s *Shell) substituteCommands(line string) string {
 	// tell: it fell through to command substitution and printed
 	// "bash: (6*7): command not found".
 	line = s.substituteArithmetic(line)
+	// Backtick substitution: `cmd` == $(cmd) (outside single quotes).
+	for {
+		start := findOutsideSingleQuotes(line, "`")
+		if start == -1 {
+			break
+		}
+		end := strings.IndexByte(line[start+1:], '`')
+		if end == -1 {
+			break
+		}
+		end += start + 1
+		inner := line[start+1 : end]
+		out, _, _ := s.Execute(inner)
+		out = strings.TrimRight(out, "\n")
+		out = strings.ReplaceAll(out, "\n", " ")
+		s.Tracker.RecordSyntaxFeature("subst")
+		line = line[:start] + out + line[end+1:]
+	}
 	for {
 		start := findOutsideSingleQuotes(line, "$(")
 		if start == -1 {

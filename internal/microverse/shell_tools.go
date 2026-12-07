@@ -166,6 +166,19 @@ func (s *Shell) cmdSudo(args []string) (string, int, bool) {
 	if len(args) == 0 {
 		return "usage: sudo [-hV] -l | -v | -k | -s | [-i] command\n", 1, false
 	}
+	// Strip sudo's own flags so `sudo -n id` runs `id` as root (RUN-012
+	// caught `COMMAND=-n` RC=127).
+	var cmdArgs []string
+	for _, a := range args {
+		if a == "-n" || a == "-i" || a == "-E" || a == "-S" || a == "-s" || a == "-k" || a == "-v" || a == "--" || a == "-h" || a == "-V" {
+			continue
+		}
+		cmdArgs = append(cmdArgs, a)
+	}
+	args = cmdArgs
+	if len(args) == 0 {
+		return "", 0, false
+	}
 	if args[0] == "-l" || args[0] == "--list" {
 		s.Tracker.RecordPrivesc("sudo", "sudo -l")
 		switch s.User {
@@ -566,7 +579,16 @@ func (s *Shell) cmdStat(args []string) (string, int, bool) {
 		}
 		fmt.Fprintf(&b, "  File: %s\n", target)
 		fmt.Fprintf(&b, "  Size: %-12d Blocks: %-8d IO Block: 4096   %s\n", size, size/512+8, map[bool]string{true: "directory", false: "regular file"}[node.IsDir])
-		fmt.Fprintf(&b, "Device: 10302h/66306d\tInode: %-10d  Links: 1\n", 918273+int(node.ModTime.Nanosecond()%99991))
+		links := 1
+		if node.IsDir {
+			links = 2
+			for _, ch := range node.Children {
+				if ch.IsDir {
+					links++
+				}
+			}
+		}
+		fmt.Fprintf(&b, "Device: 10302h/66306d\tInode: %-10d  Links: %d\n", 918273+int(node.ModTime.Nanosecond()%99991), links)
 		fmt.Fprintf(&b, "Access: (%s)  Uid: (%5d/%s)   Gid: (%5d/%s)\n", node.Mode, uidFor(node.Owner), node.Owner, uidFor(node.Owner), node.Group)
 		fmt.Fprintf(&b, "Modify: %s\n", node.ModTime.Format("2006-01-02 15:04:05.000000000 +0000"))
 	}
@@ -1501,4 +1523,90 @@ func isBareTarFlags(a string) bool {
 		}
 	}
 	return true
+}
+
+// cmdOD renders octal/hex dumps like od (od -c / od -A x -t x1z forms).
+func (s *Shell) cmdOD(args []string, stdin string, hasStdin bool) (string, int, bool) {
+	format := "x1z"
+	var files []string
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			if strings.Contains(a, "c") {
+				format = "c"
+			}
+			continue
+		}
+		files = append(files, a)
+	}
+	var content string
+	if len(files) > 0 {
+		abs := s.resolve(files[0])
+		if n, ok := s.VFS.Lookup(abs); ok && !n.IsDir {
+			if !s.canReadAs(n) {
+				return fmt.Sprintf("od: %s: Permission denied\n", files[0]), 1, false
+			}
+			content = n.ContentAt(time.Now().UTC())
+		} else {
+			return fmt.Sprintf("od: %s: No such file or directory\n", files[0]), 1, false
+		}
+	} else if hasStdin {
+		content = stdin
+	} else {
+		return "", 0, false
+	}
+	if len(content) > 4096 {
+		content = content[:4096]
+	}
+	var b strings.Builder
+	for off := 0; off < len(content); off += 16 {
+		chunk := content[off:]
+		if len(chunk) > 16 {
+			chunk = chunk[:16]
+		}
+		fmt.Fprintf(&b, "%07x", off)
+		switch format {
+		case "c":
+			for _, r := range chunk {
+				c := string(r)
+				if r == '\n' {
+					c = `\\n`
+				} else if r == '\t' {
+					c = `\\t`
+				}
+				fmt.Fprintf(&b, " %4s", c)
+			}
+		default:
+			for i := 0; i < len(chunk); i++ {
+				fmt.Fprintf(&b, " %03x", chunk[i])
+			}
+		}
+		b.WriteString("  >")
+		for _, r := range []byte(chunk) {
+			if r >= 32 && r < 127 {
+				b.WriteByte(r)
+			} else {
+				b.WriteByte('.')
+			}
+		}
+		b.WriteString("<\n")
+	}
+	fmt.Fprintf(&b, "%07x\n", len(content))
+	return b.String(), 0, false
+}
+
+// cmdGetentHosts resolves a name through the in-world /etc/hosts.
+func (s *Shell) cmdGetentHosts(name string) (string, int, bool) {
+	if n, ok := s.VFS.Lookup("/etc/hosts"); ok && !n.IsDir {
+		for _, line := range strings.Split(n.ContentAt(time.Now().UTC()), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) >= 3 {
+				for _, f := range fields[1:] {
+					if f == name || strings.TrimSuffix(f, ".internal") == name {
+						return fmt.Sprintf("%s\t%s\n", fields[0], fields[1]), 0, false
+					}
+				}
+			}
+		}
+	}
+	return "", 2, false
 }

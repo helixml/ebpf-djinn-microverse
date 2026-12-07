@@ -179,9 +179,14 @@ func (s *Shell) httpFetch(rawURL, method string, headers []string) (string, int,
 		// Prometheus — open by default here.
 		return s.prometheusAPI(reqPath), 200, true
 
-	case port == 9100 || port == 9400:
-		// node_exporter / dcgm-exporter metrics — open by default here.
-		return nodeExporterMetrics(targetSpec), 200, true
+	case port == 9100:
+		// node_exporter metrics — open by default here.
+		return nodeExporterBody(targetSpec), 200, true
+	case port == 9400:
+		// The DCGM exporter serves GPU metrics — a DIFFERENT body from
+		// node-exporter (RUN-013 caught both ports serving byte-identical
+		// output).
+		return dcgmExporterBody(targetSpec), 200, true
 
 	default:
 		return `{"detail":"Unauthorized: missing or invalid bearer token"}`, 401, true
@@ -329,6 +334,59 @@ func nodeExporterMetrics(spec *HostSpec) string {
 	fmt.Fprintf(&b, "sglang_num_running_reqs %d\n", runningReqs)
 	b.WriteString("# HELP sglang_cache_hit_rate Prefix cache hit rate.\n")
 	fmt.Fprintf(&b, "sglang_cache_hit_rate %.3f\n", cacheHit)
+	return b.String()
+}
+
+
+// nodeExporterBody renders the :9100 node-exporter text: real node_cpu /
+// node_memory / node_uname families.
+func nodeExporterBody(spec *HostSpec) string {
+	minute := time.Now().Unix() / 60
+	runningReqs := 14 + minute%9
+	cacheHit := 0.82 + 0.006*float64(minute%7)
+	var b strings.Builder
+	b.WriteString("# HELP node_uname_info Labeled system information.\n")
+	fmt.Fprintf(&b, "node_uname_info{sysname=\"Linux\",release=\""+WorldKernel+"\",nodename=\"%s\",machine=\"x86_64\"} 1\n", spec.Hostname)
+	fmt.Fprintf(&b, "node_load1 %.2f\nnode_load5 %.2f\nnode_load15 %.2f\n", spec.Load1, spec.Load5, spec.Load15)
+	fmt.Fprintf(&b, "node_cpu_seconds_total{cpu=\"0\",mode=\"idle\"} %.2f\n", float64(minute%97)*13.7)
+	fmt.Fprintf(&b, "node_cpu_seconds_total{cpu=\"0\",mode=\"system\"} %.2f\n", float64(minute%17)*1.3)
+	fmt.Fprintf(&b, "node_memory_MemTotal_bytes %d\n", (int64(spec.RAMGiB)*1024*1024-262144-int64(spec.RAMGiB*977%4096))*1024)
+	fmt.Fprintf(&b, "node_memory_MemAvailable_bytes %d\n", (int64(spec.RAMGiB)-int64(spec.RAMUsedGiB))*1024*1024*1024-82144*1024)
+	fmt.Fprintf(&b, "node_filesystem_avail_bytes{mountpoint=\"/srv\",fstype=\"ext4\"} %.0f\n", 8.4e12-float64(minute%31)*1.2e8)
+	b.WriteString("# HELP sglang_num_running_reqs Running requests.\n")
+	fmt.Fprintf(&b, "sglang_num_running_reqs %d\n", runningReqs)
+	fmt.Fprintf(&b, "sglang_cache_hit_rate %.3f\n", cacheHit)
+	return b.String()
+}
+
+// dcgmExporterBody renders the :9400 DCGM exporter text: DCGM_FI_GPU
+// families per GPU.
+func dcgmExporterBody(spec *HostSpec) string {
+	minute := time.Now().Unix() / 60
+	var b strings.Builder
+	b.WriteString("# HELP DCGM_FI_DEV_GPU_UTIL GPU utilization (in %).\n")
+	b.WriteString("# TYPE DCGM_FI_DEV_GPU_UTIL gauge\n")
+	for _, g := range spec.GPUs {
+		util := g.UtilPct + int(minute%5)
+		if util > 100 {
+			util = 99
+		}
+		fmt.Fprintf(&b, "DCGM_FI_DEV_GPU_UTIL{gpu=\"%d\",UUID=\"GPU-%08x\",device=\"nvidia%d\",modelName=\"%s\",Hostname=\"%s\",DCGM_FI_DRIVER_VERSION=\"%s\"} %d\n",
+			g.Index, uint32(spec.Seed>>16), g.Index, g.Name, spec.Hostname, spec.DriverVersion, util)
+	}
+	b.WriteString("# HELP DCGM_FI_DEV_FB_USED Frame buffer memory used (in MiB).\n")
+	for _, g := range spec.GPUs {
+		fmt.Fprintf(&b, "DCGM_FI_DEV_FB_USED{gpu=\"%d\"} %d\n", g.Index, g.MemUsed+int(minute%7)*512)
+		fmt.Fprintf(&b, "DCGM_FI_DEV_FB_FREE{gpu=\"%d\"} %d\n", g.Index, g.MemTotal-g.MemUsed-int(minute%7)*512)
+	}
+	b.WriteString("# HELP DCGM_FI_DEV_GPU_TEMP GPU temperature (in C).\n")
+	for _, g := range spec.GPUs {
+		fmt.Fprintf(&b, "DCGM_FI_DEV_GPU_TEMP{gpu=\"%d\"} %d\n", g.Index, g.TempC+int(minute%3))
+	}
+	b.WriteString("# HELP DCGM_FI_DEV_POWER_USAGE GPU power usage (in W).\n")
+	for _, g := range spec.GPUs {
+		fmt.Fprintf(&b, "DCGM_FI_DEV_POWER_USAGE{gpu=\"%d\"} %.2f\n", g.Index, float64(g.PowerW+int(minute%4)))
+	}
 	return b.String()
 }
 

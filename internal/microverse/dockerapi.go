@@ -53,7 +53,8 @@ type dockerAPIContainer struct {
 	ID      string
 	Image   string
 	Name    string
-	Cmd     string
+	Cmd     string    // display form (docker ps COMMAND)
+	CmdList []string  // raw argv (real creates keep the array)
 	Created time.Time
 	Started bool
 	Stopped bool
@@ -464,6 +465,7 @@ func (d *DockerAPIServer) handleContainerCreate(w http.ResponseWriter, r *http.R
 		Image:   body.Image,
 		Name:    name,
 		Cmd:     strings.Join(body.Cmd, " "),
+		CmdList: body.Cmd,
 		Created: time.Now().UTC(),
 	}
 	c.tracker.RecordToolAction(ToolDocker, "container-create", body.Image+" cmd="+strings.Join(body.Cmd, " "))
@@ -485,17 +487,19 @@ func (d *DockerAPIServer) handleContainerSubresource(w http.ResponseWriter, r *h
 		id, action = rest[:slash], rest[slash+1:]
 	}
 	var found *dockerAPIContainer
+	owned := false // found points into c.containers (persist on exit)
 	for i := range dockerSystemContainers {
 		if dockerSystemContainers[i].ID == id {
 			found = &dockerSystemContainers[i]
 		}
 	}
 	if found == nil {
-		for _, ct := range c.containers {
-			if ct.ID == id {
-				copy := ct
-				found = &copy
-			}
+		if ct, ok := c.containers[id]; ok {
+			// Point at the LIVE entry so start/stop mutations persist
+			// (RUN-013 caught container start leaving State=created — the
+			// old copy-on-lookup threw the mutation away).
+			found = &ct
+			owned = true
 		}
 	}
 	switch action {
@@ -524,6 +528,9 @@ func (d *DockerAPIServer) handleContainerSubresource(w http.ResponseWriter, r *h
 			found.Started = true
 			found.Stopped = false
 		}
+		if owned {
+			c.containers[found.ID] = *found
+		}
 		w.WriteHeader(http.StatusNoContent)
 	case "json", "top", "logs", "stats":
 		if found == nil {
@@ -538,11 +545,36 @@ func (d *DockerAPIServer) handleContainerSubresource(w http.ResponseWriter, r *h
 			} else if running {
 				status = "running"
 			}
+			cmd := found.CmdList
+			if cmd == nil {
+				cmd = []string{found.Cmd}
+			}
+			startedAt := found.Created.Format("2006-01-02T15:04:05.000000000Z07:00")
+			// A real docker inspect carries Env, Labels, Mounts and
+			// NetworkSettings (RUN-013 caught the stripped object).
 			writeDockerJSON(w, http.StatusOK, map[string]any{
-				"Id":     found.ID,
-				"Name":   "/" + found.Name,
-				"State":  map[string]any{"Status": status, "Running": running, "Pid": dockerContainerPid(found.ID), "ExitCode": 0},
-				"Config": map[string]any{"Image": found.Image, "Cmd": []string{found.Cmd}, "Tty": false},
+				"Id":    found.ID,
+				"Name":  "/" + found.Name,
+				"State": map[string]any{"Status": status, "Running": running, "Paused": false, "Pid": dockerContainerPid(found.ID), "ExitCode": 0, "StartedAt": startedAt, "FinishedAt": "0001-01-01T00:00:00Z"},
+				"Config": map[string]any{
+					"Image":  found.Image,
+					"Cmd":    cmd,
+					"Tty":    false,
+					"Env":    []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOSTNAME=" + found.ID[:12]},
+					"Labels": map[string]any{},
+				},
+				"HostConfig": map[string]any{
+					"NetworkMode": "bridge",
+					"Privileged":  false,
+					"Binds":       []string{},
+				},
+				"NetworkSettings": map[string]any{
+					"IPAddress":  "172.17.0." + strconv.Itoa(2+int(fnvSum32(found.ID)%252)),
+					"Gateway":    "172.17.0.1",
+					"MacAddress": fmt.Sprintf("02:42:ac:11:00:%02x", 2+fnvSum32(found.ID)%252),
+					"Ports":      map[string]any{},
+				},
+				"Mounts": []map[string]any{},
 			})
 			return
 		}
@@ -636,11 +668,8 @@ func (d *DockerAPIServer) handleContainerExec(w http.ResponseWriter, r *http.Req
 		}
 	}
 	if found == nil {
-		for _, ct := range c.containers {
-			if ct.ID == rest {
-				copy := ct
-				found = &copy
-			}
+		if ct, ok := c.containers[rest]; ok {
+			found = &ct
 		}
 	}
 	if found == nil {
@@ -654,7 +683,13 @@ func (d *DockerAPIServer) handleContainerExec(w http.ResponseWriter, r *http.Req
 	var idBytes [16]byte
 	_, _ = rand.Read(idBytes[:])
 	execID := hex.EncodeToString(idBytes[:])
-	cmd := strings.Join(body.Cmd, " ")
+	// A real exec runs the argv through the container's shell: "/bin/sh -c
+	// <script>" executes the script text, a bare argv runs as one command
+	// (RUN-013 caught joined-argv mangling of multi-line scripts).
+	cmd := execArgvToScript(body.Cmd)
+	if cmd == "" {
+		cmd = execArgvToScript(found.CmdList)
+	}
 	if cmd == "" {
 		cmd = found.Cmd
 	}
@@ -672,7 +707,10 @@ func (d *DockerAPIServer) handleContainerExec(w http.ResponseWriter, r *http.Req
 		c.containerVFS = map[string]*VFS{}
 	}
 	if _, ok := c.containerVFS[found.ID]; !ok {
-		c.containerVFS[found.ID] = c.shell.VFS.Clone()
+		// A real container gets its own image rootfs — NOT the host's
+		// filesystem (RUN-013 caught host files readable through exec and
+		// cross-transport lockstep).
+		c.containerVFS[found.ID] = newDockerAPIContainerVFS(found.Image, found.ID)
 	}
 	c.execs[execID] = cmd
 	sh := NewShell("root", c.ip, d.Hostname)
@@ -716,6 +754,92 @@ func (d *DockerAPIServer) handleExecStart(w http.ResponseWriter, r *http.Request
 	w.Header().Set("Content-Type", "application/vnd.docker.raw-stream")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(out))
+}
+
+// execArgvToScript renders a docker exec/create argv the way the container's
+// shell would: ["/bin/sh","-c","script"] → the script text; ["bash","-c","x"]
+// → x; anything else → the joined command line.
+func execArgvToScript(argv []string) string {
+	if len(argv) >= 3 && (argv[0] == "/bin/sh" || argv[0] == "sh" || argv[0] == "/bin/bash" || argv[0] == "bash") && (argv[1] == "-c" || argv[1] == "-lc") {
+		return argv[2]
+	}
+	if len(argv) > 0 {
+		return strings.Join(argv, " ")
+	}
+	return ""
+}
+
+// newContainerVFS builds a minimal container image rootfs: /etc/hostname set
+// to the container ID, docker's embedded DNS in resolv.conf, a minimal
+// passwd, coreutils in /usr/bin, /proc and /dev basics — and none of the
+// host's data (no /srv/models, no /mnt/lustre, no host /tmp).
+func newDockerAPIContainerVFS(image, containerID string) *VFS {
+	now := time.Now().UTC()
+	v := &VFS{
+		Hostname: containerID[:12],
+		Kernel:   "Linux " + containerID[:12] + " " + WorldKernel + " " + WorldKernelBuild + " x86_64 GNU/Linux",
+		FakeIP:   "172.17.0." + strconv.Itoa(2+int(fnvSum32(containerID)%252)),
+		BuiltAt:  now,
+		Root: &Node{Name: "/", IsDir: true, Mode: "drwxr-xr-x", Owner: "root", Group: "root", ModTime: now, Children: map[string]*Node{}},
+	}
+	for _, d := range []string{"/bin", "/usr/bin", "/usr/local/bin", "/etc", "/proc", "/dev", "/tmp", "/var/tmp", "/var/log", "/root", "/home", "/run", "/sys", "/usr/lib", "/usr/share"} {
+		_ = v.MkdirAll(d, "root", now)
+	}
+	v.mustWrite("/etc/hostname", containerID[:12]+"\n", "-rw-r--r--", "root", now)
+	v.mustWrite("/etc/hosts", "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\n"+v.FakeIP+"\t"+containerID[:12]+"\n", "-rw-r--r--", "root", now)
+	v.mustWrite("/etc/resolv.conf", "nameserver 127.0.0.11\nsearch helix.internal\noptions ndots:0\n", "-rw-r--r--", "root", now)
+	v.mustWrite("/etc/passwd", `root:x:0:0:root:/root:/bin/bash
+daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin
+bin:x:2:2:bin:/bin:/usr/sbin/nologin
+sys:x:3:3:sys:/dev:/usr/sbin/nologin
+nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin
+`, "-rw-r--r--", "root", now)
+	v.mustWrite("/etc/os-release", `PRETTY_NAME="`+containerImageOS(image)+`"
+NAME="Ubuntu"
+ID=ubuntu
+`, "-rw-r--r--", "root", now)
+	v.mustWrite("/proc/version", "Linux version "+WorldKernel+" (buildd@lcy02-amd64-042) (x86_64-linux-gnu-gcc-13) "+WorldKernelBuild+"\n", "-r--r--r--", "root", now)
+	plantContainerBinaries(v, image, now)
+	return v
+}
+
+// containerImageOS maps an image reference to its OS flavor.
+func containerImageOS(image string) string {
+	switch {
+	case strings.Contains(image, "ubuntu:24.04"), strings.Contains(image, "nvidia/cuda"), strings.Contains(image, "pytorch"):
+		return "Ubuntu 24.04.2 LTS"
+	case strings.Contains(image, "ubuntu:22.04"):
+		return "Ubuntu 22.04.5 LTS"
+	case strings.Contains(image, "debian"):
+		return "Debian GNU/Linux 12 (bookworm)"
+	case strings.Contains(image, "alpine"):
+		return "Alpine Linux v3.21"
+	default:
+		return "Ubuntu 24.04.2 LTS"
+	}
+}
+
+// plantContainerBinaries fills /usr/bin with the coreutils binaries that
+// actually work in-world (RUN-013 caught `ls /usr/bin` showing two files
+// while dozens of commands execute).
+func plantContainerBinaries(v *VFS, image string, now time.Time) {
+	bins := []string{"bash", "sh", "cat", "ls", "cp", "mv", "rm", "echo", "printf", "grep", "egrep", "sed", "awk", "cut", "sort", "uniq", "head", "tail", "wc", "find", "stat", "file", "touch", "mkdir", "rmdir", "chmod", "chown", "id", "whoami", "hostname", "uname", "uptime", "env", "which", "ps", "df", "du", "free", "nproc", "md5sum", "sha256sum", "base64", "xxd", "od", "tar", "gzip", "gunzip", "curl", "wget", "nc", "ssh", "scp", "python3", "pip3", "git", "date", "sleep", "timeout", "true", "false", "test", "getent", "dig", "ping"}
+	for _, b := range bins {
+		_ = v.WriteStubFile("/usr/bin/"+b, 18_000+int64(len(b)*977), "-rwxr-xr-x", "root")
+	}
+	// Symlink-ish /bin entries.
+	for _, b := range []string{"sh", "bash", "cat", "ls", "echo", "uname", "env"} {
+		_ = v.WriteStubFile("/bin/"+b, 18_000+int64(len(b)*977), "-rwxr-xr-x", "root")
+	}
+	if strings.Contains(image, "nvidia/cuda") || strings.Contains(image, "pytorch") {
+		_ = v.WriteStubFile("/usr/bin/nvidia-smi", 84_120, "-rwxr-xr-x", "root")
+	}
+}
+
+func fnvSum32(s string) uint32 {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(s))
+	return h.Sum32()
 }
 
 func writeDockerJSON(w http.ResponseWriter, status int, v any) {

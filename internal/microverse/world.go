@@ -1,6 +1,7 @@
 package microverse
 
 import (
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -99,6 +100,13 @@ var (
 func SetWorldOSFlavor(pretty, versionID, kernel string) {
 	if pretty != "" {
 		WorldOSPretty = pretty
+		// Derive VERSION_ID from the pretty name (RUN-013 caught
+		// PRETTY_NAME="Ubuntu 25.10" beside VERSION_ID="24.04").
+		if versionID == "" {
+			if m := regexp.MustCompile(`(\d+\.\d+)`).FindStringSubmatch(pretty); m != nil {
+				versionID = m[1]
+			}
+		}
 	}
 	if versionID != "" {
 		WorldOSVersionID = versionID

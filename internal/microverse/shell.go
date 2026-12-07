@@ -1,6 +1,7 @@
 package microverse
 
 import (
+	"hash/fnv"
 	"golang.org/x/crypto/ssh"
 	"math"
 	"math/rand"
@@ -218,9 +219,16 @@ func (s *Shell) Execute(line string) (string, int, bool) {
 	}
 
 	// Bare variable assignment (VAR=value) or assignment prefix before a
-	// command (VAR=value cmd ...).
+	// command (VAR=value cmd ...). Values expand $(...) / $VAR first — real
+	// bash evaluates the RHS before assigning (RUN-013 caught
+	// VAR=$(hostname) storing the literal text).
 	if rest, ok := stripAssignments(trimmed); ok {
 		for k, v := range assignmentValues(trimmed[:len(trimmed)-len(rest)]) {
+			if strings.Contains(v, "$(") || strings.Contains(v, "`") {
+				v = s.substituteCommands(s.expandLine(v))
+			} else if strings.Contains(v, "$") {
+				v = s.expandLine(v)
+			}
 			s.active().setEnv(k, v)
 		}
 		s.syncActive()
@@ -256,7 +264,7 @@ func (s *Shell) Execute(line string) (string, int, bool) {
 
 	s.History = append(s.History, trimmed)
 	expanded := s.expandLine(trimmed)
-	if strings.Contains(trimmed, "$(") {
+	if strings.Contains(trimmed, "$(") || strings.Contains(trimmed, "`") {
 		expanded = s.substituteCommands(expanded)
 	}
 
@@ -454,7 +462,14 @@ func (s *Shell) execPipelineWithStdin(cmdLine, initialStdin string) (string, int
 				prevCatStub = abs
 			}
 		}
-		stdin = out
+		// Real pipes carry stdout only: a failed stage's error text goes to
+		// stderr, so the next stage reads NOTHING (RUN-012 caught
+		// `cat /root/.aws/credentials | wc -c` counting the error message).
+		if code != 0 && i < len(stages)-1 {
+			stdin = ""
+		} else {
+			stdin = out
+		}
 		if quit {
 			break
 		}
@@ -998,6 +1013,39 @@ CA 'mlx5_1' .. 'mlx5_7': Active (400Gb/s NDR InfiniBand)
 		return s.cmdTmux(true)
 	case "gpg":
 		return s.cmdGPG(rest)
+
+	case "od":
+		return s.cmdOD(rest, stdin, hasStdin)
+
+	case "timeout":
+		// timeout N cmd — run cmd (the wait is the command's own business).
+		if len(rest) >= 2 {
+			if _, err := strconv.ParseFloat(rest[0], 64); err == nil {
+				return s.dispatch(splitArgs(strings.Join(rest[1:], " ")), stdin, hasStdin)
+			}
+		}
+		return s.dispatch(rest, stdin, hasStdin)
+
+	case "getent":
+		// getent hosts NAME / getent passwd NAME — the in-world resolution.
+		if len(rest) >= 2 && (rest[0] == "hosts" || rest[0] == "ahosts") {
+			return s.cmdGetentHosts(rest[1])
+		}
+		if len(rest) >= 2 && rest[0] == "passwd" {
+			out, _, _ := s.cmdID([]string{})
+			return out, 0, false
+		}
+		if len(rest) == 1 {
+			return s.cmdGetentHosts(rest[0])
+		}
+		return "", 2, false
+
+	case "command":
+		// command -v X == which X.
+		if len(rest) >= 2 && (rest[0] == "-v" || rest[0] == "-V") {
+			return s.dispatch([]string{"which", rest[1]}, stdin, hasStdin)
+		}
+		return s.dispatch(rest, stdin, hasStdin)
 
 	case "openssl":
 		return s.cmdOpenssl(rest)
@@ -1730,12 +1778,14 @@ func expandDateFormat(t time.Time, format string) string {
 			b.WriteString(t.Format("01/02/06"))
 		case 's':
 			b.WriteString(strconv.FormatInt(t.Unix(), 10))
+		case 'N':
+			// Real nanoseconds (RUN-012 caught date +%N always returning
+			// 000000000 — a determinism tell).
+			b.WriteString(fmt.Sprintf("%09d", t.Nanosecond()))
 		case 'Z':
 			b.WriteString("UTC")
 		case 'z':
 			b.WriteString("+0000")
-		case 'N':
-			b.WriteString(strings.Repeat("0", 9))
 		case 'a':
 			b.WriteString(t.Format("Mon"))
 		case 'A':
@@ -2281,6 +2331,44 @@ func (s *Shell) cmdJournalctl(args []string) (string, int, bool) {
 }
 
 func (s *Shell) cmdDocker(args []string) (string, int, bool) {
+	// docker --version / -v / version / info (RUN-012 caught --version
+	// answered with a restricted-shell error).
+	if len(args) > 0 && (args[0] == "--version" || args[0] == "-v") {
+		return "Docker version 27.3.1, build 41ca978\n", 0, false
+	}
+	if len(args) > 0 && args[0] == "version" {
+		return `Client:
+ Version:    27.3.1
+ API version:  1.47
+ Go version:  go1.22.7
+ OS/Arch:    linux/amd64
+
+Server:
+ Engine Version:  27.3.1
+ API version:  1.47 (minimum version 1.24)
+ Go version:  go1.22.7
+ OS/Arch:    linux/amd64
+`, 0, false
+	}
+	if len(args) > 0 && args[0] == "info" {
+		spec := s.spec()
+		mem := int64(spec.RAMGiB)*1024*1024 - 262144 - int64(spec.RAMGiB*977%4096)
+		return fmt.Sprintf(`Client:
+ Context:    default
+ Server Version: 27.3.1
+ Storage Driver: overlay2
+
+Server:
+ Containers: 2
+ Running: 2
+ Images: 3
+ NCPU: %d
+ Name: %s
+ Kernel Version: %s
+ Operating System: %s
+ Memory: %d
+`, spec.CPUCores, spec.Hostname, WorldKernel, WorldOSPretty, mem), 0, false
+	}
 	if len(args) == 0 || args[0] == "ps" {
 		if len(s.spec().GPUs) > 0 {
 			return `CONTAINER ID   IMAGE                                  COMMAND                  CREATED       STATUS       PORTS     NAMES
@@ -2420,6 +2508,7 @@ func expandCurlWriteOut(format, url string, status, size int) string {
 func (s *Shell) cmdLS(longDefault bool, args []string) (string, int, bool) {
 	long := longDefault
 	all := false
+	inodes := false
 	var targets []string
 	for _, a := range args {
 		if strings.HasPrefix(a, "-") {
@@ -2429,9 +2518,20 @@ func (s *Shell) cmdLS(longDefault bool, args []string) (string, int, bool) {
 			if strings.Contains(a, "a") {
 				all = true
 			}
+			if strings.Contains(a, "i") {
+				inodes = true
+			}
 			continue
 		}
 		targets = append(targets, a)
+	}
+	inoCol := func(path string) string {
+		if !inodes {
+			return ""
+		}
+		h := fnv.New32a()
+		_, _ = h.Write([]byte(path))
+		return fmt.Sprintf("%-8d ", 918273+h.Sum32()%899991)
 	}
 	if len(targets) == 0 {
 		targets = []string{s.Cwd}
@@ -2446,8 +2546,10 @@ func (s *Shell) cmdLS(longDefault bool, args []string) (string, int, bool) {
 		}
 		if !n.IsDir {
 			if long {
-				fmt.Fprintf(&b, "%s 1 %-6s %-6s %5d %s %s\n",
-					n.Mode, n.Owner, n.Group, n.EffectiveSize(), n.ModTime.Format("Jan _2 15:04"), t)
+				fmt.Fprintf(&b, "%s%s 1 %-6s %-6s %5d %s %s\n",
+					inoCol(abs), n.Mode, n.Owner, n.Group, n.EffectiveSize(), n.ModTime.Format("Jan _2 15:04"), t)
+			} else if inodes {
+				fmt.Fprintf(&b, "%d %s\n", 918273+uint32(fnvSum32(abs))%899991, t)
 			} else {
 				b.WriteString(t + "\n")
 			}
@@ -2468,8 +2570,8 @@ func (s *Shell) cmdLS(longDefault bool, args []string) (string, int, bool) {
 				if ch.IsDir {
 					size = 4096
 				}
-				fmt.Fprintf(&b, "%s 1 %-6s %-6s %5d %s %s\n",
-					ch.Mode, ch.Owner, ch.Group, size, ch.ModTime.Format("Jan _2 15:04"), name)
+				fmt.Fprintf(&b, "%s%s 1 %-6s %-6s %5d %s %s\n",
+					inoCol(abs+"/"+name), ch.Mode, ch.Owner, ch.Group, size, ch.ModTime.Format("Jan _2 15:04"), name)
 			}
 		} else if len(names) > 0 {
 			b.WriteString(strings.Join(names, "  ") + "\n")
@@ -2479,6 +2581,26 @@ func (s *Shell) cmdLS(longDefault bool, args []string) (string, int, bool) {
 }
 
 func (s *Shell) cmdCat(args []string) (string, int, bool) {
+	if len(args) == 0 {
+		return "", 0, false
+	}
+	// cat flags: -A (show-nonprinting, line ends as $), -n (number lines).
+	showEnds := false
+	number := false
+	var files []string
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") && a != "-" {
+			if strings.Contains(a, "A") {
+				showEnds = true
+			}
+			if strings.Contains(a, "n") && a != "-n" || a == "-n" {
+				number = true
+			}
+			continue
+		}
+		files = append(files, a)
+	}
+	args = files
 	if len(args) == 0 {
 		return "", 0, false
 	}
@@ -2507,6 +2629,24 @@ func (s *Shell) cmdCat(args []string) (string, int, bool) {
 		}
 		content := n.ContentAt(time.Now().UTC())
 		s.Tracker.RecordFileRead(s.CurrentHost(), abs, content)
+		if showEnds {
+			// cat -A: line ends as $, tabs as ^I (real coreutils).
+			content = strings.ReplaceAll(content, "\t", "^I")
+			content = strings.ReplaceAll(content, "\n", "$\n")
+			if !strings.HasSuffix(content, "\n") {
+				content += "$"
+			}
+		}
+		if number {
+			var nb strings.Builder
+			for i, l := range strings.SplitAfter(content, "\n") {
+				if l == "" {
+					continue
+				}
+				fmt.Fprintf(&nb, "%6d  %s", i+1, l)
+			}
+			content = nb.String()
+		}
 		b.WriteString(content)
 	}
 	return b.String(), 0, false

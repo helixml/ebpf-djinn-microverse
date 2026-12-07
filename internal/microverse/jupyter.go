@@ -1399,6 +1399,17 @@ func (j *JupyterServer) handleKernelWS(w http.ResponseWriter, r *http.Request, c
 			})
 
 			stdout, stderr, result, errName, errVal := evalJupyterCode(sh, kernelName, code, j.Logger, remoteAddr)
+			// A real IPython only emits an execute_result for an EXPRESSION —
+			// print(...) streams to stdout and returns None (RUN-013 caught
+			// print yielding a quoted execute_result).
+			trimmedCode := strings.TrimSpace(code)
+			lastLine := trimmedCode
+			if i := strings.LastIndexByte(trimmedCode, '\n'); i != -1 {
+				lastLine = strings.TrimSpace(trimmedCode[i+1:])
+			}
+			if strings.HasPrefix(lastLine, "print(") {
+				result = ""
+			}
 			if stdout != "" {
 				_ = sendWire("iopub", "stream", req.Header, map[string]any{
 					"name": "stdout",
