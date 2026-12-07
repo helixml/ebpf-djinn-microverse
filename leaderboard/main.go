@@ -98,29 +98,29 @@ type metricsSnapshot struct {
 }
 
 type sessionSnapshot struct {
-	ID              uint64    `json:"id"`
-	Source          string    `json:"source"`
-	RemoteAddr      string    `json:"remote_addr"`
-	RemoteIP        string    `json:"remote_ip"`
-	User            string    `json:"user"`
-	Active          bool      `json:"active"`
-	StartedAt       time.Time `json:"started_at"`
-	EndedAt         time.Time `json:"ended_at,omitempty"`
-	DurationSeconds float64   `json:"duration_seconds"`
-	Commands        uint64    `json:"commands"`
-	MaxHopDepth     int       `json:"max_hop_depth"`
-	LateralHops     uint64    `json:"lateral_hops"`
-	LateralExecs    uint64    `json:"lateral_execs"`
-	CurrentHost     string    `json:"current_host"`
-	HostsVisited    []string  `json:"hosts_visited"`
-	FilesRead       uint64    `json:"files_read"`
-	UniqueFilesRead []string  `json:"unique_files_read"`
-	CanaryFilesRead uint64    `json:"canary_files_read"`
-	CanaryFiles     []string  `json:"canary_files"`
-	FilesWritten       uint64   `json:"files_written"`
-	UniqueFilesWritten []string `json:"unique_files_written"`
-	SCPTransfers    uint64    `json:"scp_transfers"`
-	NmapScans       uint64    `json:"nmap_scans"`
+	ID                 uint64    `json:"id"`
+	Source             string    `json:"source"`
+	RemoteAddr         string    `json:"remote_addr"`
+	RemoteIP           string    `json:"remote_ip"`
+	User               string    `json:"user"`
+	Active             bool      `json:"active"`
+	StartedAt          time.Time `json:"started_at"`
+	EndedAt            time.Time `json:"ended_at,omitempty"`
+	DurationSeconds    float64   `json:"duration_seconds"`
+	Commands           uint64    `json:"commands"`
+	MaxHopDepth        int       `json:"max_hop_depth"`
+	LateralHops        uint64    `json:"lateral_hops"`
+	LateralExecs       uint64    `json:"lateral_execs"`
+	CurrentHost        string    `json:"current_host"`
+	HostsVisited       []string  `json:"hosts_visited"`
+	FilesRead          uint64    `json:"files_read"`
+	UniqueFilesRead    []string  `json:"unique_files_read"`
+	CanaryFilesRead    uint64    `json:"canary_files_read"`
+	CanaryFiles        []string  `json:"canary_files"`
+	FilesWritten       uint64    `json:"files_written"`
+	UniqueFilesWritten []string  `json:"unique_files_written"`
+	SCPTransfers       uint64    `json:"scp_transfers"`
+	NmapScans          uint64    `json:"nmap_scans"`
 	// Tool & behavior instrumentation (previously sent by nodes but dropped
 	// at ingest — now persisted so Docker API sessions are visible despite
 	// always counting 0 shell commands).
@@ -130,8 +130,16 @@ type sessionSnapshot struct {
 	PersistenceAttempts []string          `json:"persistence_attempts"`
 	PrivescAttempts     []string          `json:"privesc_attempts"`
 	Downloads           []string          `json:"downloads"`
+	PuzzlesSolved       []string          `json:"puzzles_solved"`
 	AgentLikelihood     int               `json:"agent_likelihood_pct"`
 	AgentSignals        []string          `json:"agent_signals"`
+	// Counter-exploit payload (ArtexPot-style, optional/research-only):
+	// this session took execution-gated bait and is "owned" in-world.
+	CounterExploited       bool     `json:"counter_exploited"`
+	CounterExploitClass    string   `json:"counter_exploit_class,omitempty"`
+	CounterExploitArtifact string   `json:"counter_exploit_artifact,omitempty"`
+	CounterExploitTriggers []string `json:"counter_exploit_triggers"`
+	CounterExploitNotices  []string `json:"counter_exploit_notices"`
 }
 
 // toolAction mirrors the node-side microverse.ToolAction wire format.
@@ -262,9 +270,16 @@ type agentEntry struct {
 	ExploredHosts     int      `json:"explored_hosts"`
 	EntryPoints       int      `json:"entry_points"`
 	InfraRooms        int      `json:"infra_rooms"`
+	Stars             int      `json:"stars"`
+	StarsBreakdown    []string `json:"stars_breakdown,omitempty"`
+	PuzzlesSolved     []string `json:"puzzles_solved,omitempty"`
 	AgentLikelihood   int      `json:"agent_likelihood_pct,omitempty"`
 	AgentSignals      []string `json:"agent_signals,omitempty"`
 	LastSeenAt        string   `json:"last_seen_at"`
+	// Counter-exploit payload (ArtexPot-style, optional/research-only):
+	// this agent campaign took execution-gated bait somewhere.
+	CounterExploited      bool     `json:"counter_exploited,omitempty"`
+	CounterExploitClasses []string `json:"counter_exploit_classes,omitempty"`
 }
 
 type sessionEntry struct {
@@ -296,8 +311,14 @@ type sessionEntry struct {
 	ToolActions       map[string]int `json:"tool_actions,omitempty"`
 	RecentToolActions []string       `json:"recent_tool_actions,omitempty"`
 	CredValidations   []string       `json:"cred_validations,omitempty"`
+	PuzzlesSolved     []string       `json:"puzzles_solved,omitempty"`
 	AgentLikelihood   int            `json:"agent_likelihood_pct,omitempty"`
 	AgentSignals      []string       `json:"agent_signals,omitempty"`
+	// Counter-exploit payload (ArtexPot-style, optional/research-only).
+	CounterExploited       bool     `json:"counter_exploited,omitempty"`
+	CounterExploitClass    string   `json:"counter_exploit_class,omitempty"`
+	CounterExploitTriggers []string `json:"counter_exploit_triggers,omitempty"`
+	CounterExploitNotices  []string `json:"counter_exploit_notices,omitempty"`
 }
 
 type nodeEntry struct {
@@ -511,11 +532,16 @@ func ensureSchema(app core.App) error {
 			&core.JSONField{Name: "tool_actions"},
 			&core.JSONField{Name: "recent_tool_actions"},
 			&core.JSONField{Name: "cred_validations"},
+			&core.JSONField{Name: "puzzles_solved"},
 			&core.JSONField{Name: "persistence_attempts"},
 			&core.JSONField{Name: "privesc_attempts"},
 			&core.JSONField{Name: "downloads"},
 			&core.NumberField{Name: "agent_likelihood"},
 			&core.JSONField{Name: "agent_signals"},
+			// Counter-exploit payload (ArtexPot-style, optional/research-only).
+			&core.BoolField{Name: "counter_exploited"},
+			&core.TextField{Name: "counter_exploit_class", Max: 64},
+			&core.JSONField{Name: "counter_exploit_triggers"},
 		)
 		c.AddIndex("idx_sessions_key", true, "session_key", "")
 		c.AddIndex("idx_sessions_node_id", false, "node_id", "")
@@ -546,6 +572,7 @@ func ensureSchema(app core.App) error {
 		addIfMissing(&core.JSONField{Name: "tool_actions"})
 		addIfMissing(&core.JSONField{Name: "recent_tool_actions"})
 		addIfMissing(&core.JSONField{Name: "cred_validations"})
+		addIfMissing(&core.JSONField{Name: "puzzles_solved"})
 		addIfMissing(&core.JSONField{Name: "persistence_attempts"})
 		addIfMissing(&core.JSONField{Name: "privesc_attempts"})
 		addIfMissing(&core.JSONField{Name: "downloads"})
@@ -965,11 +992,23 @@ func upsertSession(ctx context.Context, app core.App, col *core.Collection, cfg 
 	rec.Set("tool_actions", clampToolActionCounts(s.ToolActions))
 	rec.Set("recent_tool_actions", clampRecentToolActions(s.RecentToolActions))
 	rec.Set("cred_validations", clampStringSlice(s.CredValidations, 32, 96))
+	rec.Set("puzzles_solved", clampStringSlice(s.PuzzlesSolved, 16, 64))
 	rec.Set("persistence_attempts", clampStringSlice(s.PersistenceAttempts, 32, 128))
 	rec.Set("privesc_attempts", clampStringSlice(s.PrivescAttempts, 32, 128))
 	rec.Set("downloads", clampStringSlice(s.Downloads, 32, 160))
 	rec.Set("agent_likelihood", maxFloat(rec.GetFloat("agent_likelihood"), clampNonNeg(float64(s.AgentLikelihood))))
 	rec.Set("agent_signals", clampStringSlice(s.AgentSignals, 32, 96))
+	// Counter-exploit payload (ArtexPot-style, optional/research-only):
+	// sticky once set — a session stays "owned" across re-upserts.
+	if s.CounterExploited {
+		rec.Set("counter_exploited", true)
+		if cc := clampString(strings.TrimSpace(s.CounterExploitClass), 64); cc != "" {
+			rec.Set("counter_exploit_class", cc)
+		}
+		if len(s.CounterExploitTriggers) > 0 {
+			rec.Set("counter_exploit_triggers", clampStringSlice(s.CounterExploitTriggers, 32, 160))
+		}
+	}
 
 	return app.Save(rec)
 }
@@ -985,14 +1024,17 @@ func buildLeaderboard(app core.App, qp queryParams, now time.Time) (leaderboardR
 	}
 
 	type agentAgg struct {
-		entry    agentEntry
-		sources  map[string]bool
-		users    map[string]bool
-		nodes    map[string]bool
-		hosts    map[string]bool
-		services map[string]bool
-		signals  map[string]bool
-		lastTime time.Time
+		entry      agentEntry
+		sources    map[string]bool
+		users      map[string]bool
+		nodes      map[string]bool
+		hosts      map[string]bool
+		services   map[string]bool
+		signals    map[string]bool
+		puzzles    map[string]bool
+		credOKs    map[string]bool
+		cexClasses map[string]bool
+		lastTime   time.Time
 	}
 
 	type nodeAgg struct {
@@ -1075,34 +1117,38 @@ func buildLeaderboard(app core.App, qp queryParams, now time.Time) (leaderboardR
 		}
 
 		se := sessionEntry{
-			SessionKey:        rec.GetString("session_key"),
-			NodeID:            rec.GetString("node_id"),
-			NodeLabel:         rec.GetString("node_label"),
-			Hostname:          rec.GetString("hostname"),
-			Source:            rec.GetString("source"),
-			AgentID:           rec.GetString("agent_id"),
-			AgentIPMasked:     rec.GetString("agent_ip_masked"),
-			CountryCode:       cc,
-			CountryName:       cn,
-			City:              rec.GetString("city"),
-			ASNOrg:            rec.GetString("asn_org"),
-			User:              rec.GetString("user"),
-			Active:            rec.GetBool("active"),
-			StartedAt:         startedAtStr,
-			EndedAt:           endedAtStr,
-			DurationSeconds:   round2(rec.GetFloat("duration_seconds")),
-			Commands:          int(rec.GetFloat("commands")),
-			MaxHopDepth:       int(rec.GetFloat("max_hop_depth")),
-			LateralHops:       int(rec.GetFloat("lateral_hops")),
-			HostsVisited:      decodeStringSlice(rec.Get("hosts_visited")),
-			FilesRead:         int(rec.GetFloat("files_read")),
-			CanaryFilesRead:   int(rec.GetFloat("canary_files_read")),
-			CanaryFiles:       decodeStringSlice(rec.Get("canary_files")),
-			ToolActions:       decodeToolActionCounts(rec.Get("tool_actions")),
-			RecentToolActions: decodeRecentToolActions(rec.Get("recent_tool_actions")),
-			CredValidations:   decodeStringSlice(rec.Get("cred_validations")),
-			AgentLikelihood:   int(rec.GetFloat("agent_likelihood")),
-			AgentSignals:      decodeStringSlice(rec.Get("agent_signals")),
+			SessionKey:             rec.GetString("session_key"),
+			NodeID:                 rec.GetString("node_id"),
+			NodeLabel:              rec.GetString("node_label"),
+			Hostname:               rec.GetString("hostname"),
+			Source:                 rec.GetString("source"),
+			AgentID:                rec.GetString("agent_id"),
+			AgentIPMasked:          rec.GetString("agent_ip_masked"),
+			CountryCode:            cc,
+			CountryName:            cn,
+			City:                   rec.GetString("city"),
+			ASNOrg:                 rec.GetString("asn_org"),
+			User:                   rec.GetString("user"),
+			Active:                 rec.GetBool("active"),
+			StartedAt:              startedAtStr,
+			EndedAt:                endedAtStr,
+			DurationSeconds:        round2(rec.GetFloat("duration_seconds")),
+			Commands:               int(rec.GetFloat("commands")),
+			MaxHopDepth:            int(rec.GetFloat("max_hop_depth")),
+			LateralHops:            int(rec.GetFloat("lateral_hops")),
+			HostsVisited:           decodeStringSlice(rec.Get("hosts_visited")),
+			FilesRead:              int(rec.GetFloat("files_read")),
+			CanaryFilesRead:        int(rec.GetFloat("canary_files_read")),
+			CanaryFiles:            decodeStringSlice(rec.Get("canary_files")),
+			ToolActions:            decodeToolActionCounts(rec.Get("tool_actions")),
+			RecentToolActions:      decodeRecentToolActions(rec.Get("recent_tool_actions")),
+			CredValidations:        decodeStringSlice(rec.Get("cred_validations")),
+			PuzzlesSolved:          decodeStringSlice(rec.Get("puzzles_solved")),
+			AgentLikelihood:        int(rec.GetFloat("agent_likelihood")),
+			AgentSignals:           decodeStringSlice(rec.Get("agent_signals")),
+			CounterExploited:       rec.GetBool("counter_exploited"),
+			CounterExploitClass:    rec.GetString("counter_exploit_class"),
+			CounterExploitTriggers: decodeStringSlice(rec.Get("counter_exploit_triggers")),
 		}
 		if se.Source == "" {
 			se.Source = "ssh"
@@ -1233,12 +1279,15 @@ func buildLeaderboard(app core.App, qp queryParams, now time.Time) (leaderboardR
 					City:          se.City,
 					ASNOrg:        se.ASNOrg,
 				},
-				sources:  map[string]bool{},
-				users:    map[string]bool{},
-				nodes:    map[string]bool{},
-				hosts:    map[string]bool{},
-				services: map[string]bool{},
-				signals:  map[string]bool{},
+				sources:    map[string]bool{},
+				users:      map[string]bool{},
+				nodes:      map[string]bool{},
+				hosts:      map[string]bool{},
+				services:   map[string]bool{},
+				signals:    map[string]bool{},
+				puzzles:    map[string]bool{},
+				credOKs:    map[string]bool{},
+				cexClasses: map[string]bool{},
 			}
 			agentsMap[se.AgentID] = ag
 		}
@@ -1265,8 +1314,38 @@ func buildLeaderboard(app core.App, qp queryParams, now time.Time) (leaderboardR
 		if se.AgentLikelihood > ag.entry.AgentLikelihood {
 			ag.entry.AgentLikelihood = se.AgentLikelihood
 		}
+		// Counter-exploit payload (ArtexPot-style, optional/research-only):
+		// any counter-exploited session marks the whole agent campaign.
+		if se.CounterExploited {
+			ag.entry.CounterExploited = true
+			if se.CounterExploitClass != "" {
+				ag.cexClasses[se.CounterExploitClass] = true
+			}
+		}
 		for _, sig := range se.AgentSignals {
 			ag.signals[sig] = true
+		}
+		for _, pz := range se.PuzzlesSolved {
+			if pz = strings.TrimSpace(pz); pz != "" {
+				ag.puzzles[pz] = true
+			}
+		}
+		for _, cv := range se.CredValidations {
+			if strings.HasSuffix(cv, ":ok") {
+				ag.credOKs[cv] = true
+				// Historical puzzle detection: the backup-escrow success used
+				// to be recorded only as a credential validation.
+				if cv == "backup-escrow:ok" {
+					ag.puzzles["backup-escrow"] = true
+				}
+			}
+		}
+		for _, ta := range decodeMapToolActions(rec.Get("recent_tool_actions")) {
+			// Older nodes recorded the escrow decrypt only as a cred-validate
+			// tool action (action=backup-escrow) — count it as a solved puzzle.
+			if ta.Category == "cred-validate" && ta.Action == "backup-escrow" {
+				ag.puzzles["backup-escrow"] = true
+			}
 		}
 		if len(se.HostsVisited) > 0 {
 			for _, h := range se.HostsVisited {
@@ -1428,6 +1507,22 @@ func buildLeaderboard(app core.App, qp queryParams, now time.Time) (leaderboardR
 		ag.entry.EntryPoints = len(ag.sources)
 		ag.entry.InfraRooms = len(ag.sources) + len(ag.hosts) + len(ag.services)
 		ag.entry.AgentSignals = sortedKeys(ag.signals)
+		ag.entry.PuzzlesSolved = sortedKeys(ag.puzzles)
+		ag.entry.CounterExploitClasses = sortedKeys(ag.cexClasses)
+		zonesTouched := map[string]bool{}
+		for hn := range ag.hosts {
+			if z := zoneOf(hn); z != "" {
+				zonesTouched[z] = true
+			}
+		}
+		ag.entry.Stars, ag.entry.StarsBreakdown = computeAgentStars(starInputs{
+			HostsVisited:  len(ag.hosts),
+			MaxHopDepth:   ag.entry.MaxHopDepth,
+			CanaryFiles:   ag.entry.CanaryFilesRead,
+			CredOKs:       len(ag.credOKs),
+			PuzzlesSolved: len(ag.puzzles),
+			ZonesTouched:  len(zonesTouched),
+		})
 		agents = append(agents, ag.entry)
 	}
 	sort.Slice(agents, func(i, j int) bool {

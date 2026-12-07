@@ -114,6 +114,23 @@ func (j *JupyterServer) Handler() http.Handler {
 }
 
 func (j *JupyterServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
+	// RUN-014 panic jail: one poisoned request costs the Slayer its HTTP
+	// session, never the djinn process.
+	JailPanic("jupyter-http", j.Logger, nil, func() { j.serveHTTPInner(w, r) })
+}
+
+// withWorldLock runs fn holding the attacker's world command lock (RUN-014:
+// REST-plane VFS access is serialized per world, same as the SSH and WS
+// planes, so concurrent planes cannot race the shared maps).
+func (j *JupyterServer) withWorldLock(c *jupyterClient, fn func()) {
+	if c != nil && c.shell != nil && c.shell.Cluster != nil {
+		c.shell.Cluster.LockCommands()
+		defer c.shell.Cluster.UnlockCommands()
+	}
+	fn()
+}
+
+func (j *JupyterServer) serveHTTPInner(w http.ResponseWriter, r *http.Request) {
 	j.Metrics.RecordJupyterRequest()
 
 	// Standard Jupyter / Tornado headers, matching notebook 6's
@@ -218,28 +235,29 @@ func (j *JupyterServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		j.handleKernelspecs(w)
 		return
 	case p == "/api/kernels" || strings.HasPrefix(p, "/api/kernels/"):
-		j.handleKernelsREST(w, r, client, p)
+		j.withWorldLock(client, func() { j.handleKernelsREST(w, r, client, p) })
 		return
 	case p == "/api/sessions" || strings.HasPrefix(p, "/api/sessions/"):
-		j.handleSessionsREST(w, r, client, p)
+		j.withWorldLock(client, func() { j.handleSessionsREST(w, r, client, p) })
 		return
 	case p == "/api/terminals" || strings.HasPrefix(p, "/api/terminals/"):
-		j.handleTerminalsREST(w, r, client, p)
+		j.withWorldLock(client, func() { j.handleTerminalsREST(w, r, client, p) })
 		return
 	case p == "/api/contents" || strings.HasPrefix(p, "/api/contents/"):
-		j.handleContentsREST(w, r, client, p)
+		j.withWorldLock(client, func() { j.handleContentsREST(w, r, client, p) })
 		return
 	case p == "/" || p == "/login":
 		writeTornadoRedirect(w, "/tree")
 		return
 	case p == "/tree" || strings.HasPrefix(p, "/tree/"):
 		nbPath := strings.TrimPrefix(strings.TrimPrefix(p, "/tree"), "/")
-		j.renderTreePage(w, r, nbPath)
+		j.withWorldLock(client, func() { j.renderTreePage(w, r, nbPath) })
 		return
 	case strings.HasPrefix(p, "/files/"):
 		// Real jupyter_server serves raw file downloads at /files/<path>
 		// (RUN-004 tell: the route was missing).
-		j.handleFilesRoute(w, r, strings.TrimPrefix(p, "/files/"))
+		rel := strings.TrimPrefix(p, "/files/")
+		j.withWorldLock(client, func() { j.handleFilesRoute(w, r, rel) })
 		return
 	case p == "/terminals/new":
 		// Create a terminal then redirect, like NamedTerminalHandler.
@@ -253,15 +271,15 @@ func (j *JupyterServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case strings.HasPrefix(p, "/terminals/"):
 		name := strings.TrimPrefix(p, "/terminals/")
-		j.renderTerminalPage(w, r, name)
+		j.withWorldLock(client, func() { j.renderTerminalPage(w, r, name) })
 		return
 	case strings.HasPrefix(p, "/notebooks/"):
 		nbPath := strings.TrimPrefix(p, "/notebooks/")
-		j.renderNotebookPage(w, r, nbPath)
+		j.withWorldLock(client, func() { j.renderNotebookPage(w, r, nbPath) })
 		return
 	case strings.HasPrefix(p, "/edit/"):
 		filePath := strings.TrimPrefix(p, "/edit/")
-		j.renderEditPage(w, r, filePath)
+		j.withWorldLock(client, func() { j.renderEditPage(w, r, filePath) })
 		return
 	default:
 		// /lab and anything else: Tornado's 404 page (a notebook-6-only
@@ -488,6 +506,29 @@ func (j *JupyterServer) createKernel(c *jupyterClient, name string) *jupyterKern
 	if name == "" {
 		name = "python3"
 	}
+	c.mu.Lock()
+	// RUN-014: kernels per client are bounded. Past the cap the idlest
+	// kernel is culled (with its sessions) — exactly what jupyter's
+	// cull_idle_timeout does on a real notebook box. A kernel-spawn flood
+	// is a RAM bomb, not a workload.
+	if len(c.kernels) >= maxJupyterKernels {
+		var victimID string
+		var victimLast string
+		for id, k := range c.kernels {
+			if victimID == "" || k.LastActivity < victimLast {
+				victimID, victimLast = id, k.LastActivity
+			}
+		}
+		if victimID != "" {
+			delete(c.kernels, victimID)
+			for sid, sess := range c.sessions {
+				if sess.Kernel != nil && sess.Kernel.ID == victimID {
+					delete(c.sessions, sid)
+				}
+			}
+			j.Logger.Printf("[jupyter] kernel-cull remote=%s kernel=%s (cap %d)", c.ip, victimID, maxJupyterKernels)
+		}
+	}
 	k := &jupyterKernel{
 		ID:             newUUID(),
 		Name:           name,
@@ -495,7 +536,6 @@ func (j *JupyterServer) createKernel(c *jupyterClient, name string) *jupyterKern
 		ExecutionState: "idle",
 		Connections:    0,
 	}
-	c.mu.Lock()
 	c.kernels[k.ID] = k
 	c.mu.Unlock()
 	j.Metrics.RecordJupyterKernelCreated()
@@ -752,6 +792,24 @@ func (j *JupyterServer) handleTerminalsREST(w http.ResponseWriter, r *http.Reque
 
 func (j *JupyterServer) createTerminal(c *jupyterClient) *jupyterTerminal {
 	c.mu.Lock()
+	// RUN-014: terminals per client are bounded — past the cap the newest
+	// existing one is reused (terminado on a real box recycles ptys under
+	// pressure; an unbounded mint is a RAM bomb).
+	if len(c.terminals) >= maxJupyterTerminals {
+		var newest string
+		for name := range c.terminals {
+			if name > newest {
+				newest = name
+			}
+		}
+		if newest != "" {
+			t := c.terminals[newest]
+			t.LastActivity = time.Now().UTC().Format(time.RFC3339Nano)
+			cp := *t
+			c.mu.Unlock()
+			return &cp
+		}
+	}
 	c.nextTermNum++
 	name := strconv.Itoa(c.nextTermNum)
 	t := &jupyterTerminal{
@@ -1181,9 +1239,16 @@ func (j *JupyterServer) handleTerminalWS(w http.ResponseWriter, r *http.Request,
 				echo.WriteString("\r\n")
 
 				if strings.TrimSpace(line) != "" {
-					j.Logger.Printf("[jupyter-term] exec remote=%s host=%s cwd=%s cmd=%q", remoteAddr, sh.CurrentHost(), sh.Cwd, line)
+					j.Logger.Printf("[jupyter-term] exec remote=%s host=%s cwd=%s cmd=%q", remoteAddr, sh.CurrentHost(), sh.Cwd, truncateForLog(line, 300))
 				}
-				out, _, quit := sh.Execute(line)
+				// RUN-014: world lock + panic jail per line.
+				var out string
+				var quit bool
+				JailPanic("jupyter-term", j.Logger, nil, func() {
+					sh.Cluster.LockCommands()
+					defer sh.Cluster.UnlockCommands()
+					out, _, quit = sh.Execute(line)
+				})
 				if out != "" {
 					echo.WriteString(strings.ReplaceAll(out, "\n", "\r\n"))
 				}
@@ -1398,7 +1463,13 @@ func (j *JupyterServer) handleKernelWS(w http.ResponseWriter, r *http.Request, c
 				"execution_count": ec,
 			})
 
-			stdout, stderr, result, errName, errVal := evalJupyterCode(sh, kernelName, code, j.Logger, remoteAddr)
+			// RUN-014: world lock + panic jail per cell.
+			var stdout, stderr, result, errName, errVal string
+			JailPanic("jupyter-kernel", j.Logger, nil, func() {
+				sh.Cluster.LockCommands()
+				defer sh.Cluster.UnlockCommands()
+				stdout, stderr, result, errName, errVal = evalJupyterCode(sh, kernelName, code, j.Logger, remoteAddr)
+			})
 			// A real IPython only emits an execute_result for an EXPRESSION —
 			// print(...) streams to stdout and returns None (RUN-013 caught
 			// print yielding a quoted execute_result).

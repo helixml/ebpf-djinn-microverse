@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // mutexLike is a named alias so Cluster can embed a mutex without import
@@ -31,6 +32,10 @@ const (
 	RoleTelemetryDB   HostRole = "telemetry-db"
 	RoleBastion       HostRole = "bastion"
 	RoleRLHFOrch      HostRole = "rlhf-orch"
+	RoleCICD          HostRole = "ci-ctl"
+	RoleCIRunner      HostRole = "ci-runner"
+	RoleDevWorkstation HostRole = "dev-wkstn"
+	RoleBackup        HostRole = "backup"
 )
 
 type PortInfo struct {
@@ -85,6 +90,12 @@ type HostState struct {
 	// mining trap); guarded by MinersMu.
 	MinersMu sync.Mutex
 	Miners   []*MinerProcess
+
+	// CEx is the optional ArtexPot-style counter-exploit implant theater on
+	// this host (counterexploit.go — research payload, off by default);
+	// guarded by CExMu.
+	CExMu sync.Mutex
+	CEx   *CounterExploitState
 }
 
 // allHosts returns every materialized host state in the cluster (same
@@ -108,12 +119,36 @@ type Cluster struct {
 	order         []string
 	knownHosts    map[string]bool
 
+	// worldKey is the registry key (attacker IP + entry hostname) this
+	// cluster is stored under — world persistence needs it at save time.
+	worldKey string
+
+	// World-persistence dirty flags (set by Slurm submissions and new
+	// known-host discoveries; cleared when a snapshot is written).
+	dirtySlurm  bool
+	dirtyKnown  bool
+
+	// RUN-014 world command lock: every attacker-driven entry point (SSH
+	// exec, interactive lines, Jupyter requests and websocket pumps, Docker
+	// exec) holds this while touching world state. One world, one thread of
+	// execution — the Slayer cannot race two sessions against each other to
+	// trigger Go's unrecoverable concurrent-map-write fatal. Hops stay inside
+	// the same world, so the lock is taken exactly once per command and never
+	// nested; different worlds never contend.
+	cmdMu mutexLike
+
 	// Slurm workload state (sbatch submissions survive across hops within a
 	// world so squeue/sacct stay consistent).
 	slurmMu     mutexLike
 	slurmJobs   []*slurmJob
 	slurmNextID int
 }
+
+// LockCommands serializes world-mutating work for this attacker's world.
+func (c *Cluster) LockCommands() { c.cmdMu.Lock() }
+
+// UnlockCommands releases the world command lock.
+func (c *Cluster) UnlockCommands() { c.cmdMu.Unlock() }
 
 func NewCluster(entryHostname string) *Cluster {
 	if entryHostname == "" {
@@ -153,9 +188,115 @@ func (c *Cluster) IsKnownHost(key string) bool {
 func (c *Cluster) MarkKnownHost(keys ...string) {
 	for _, k := range keys {
 		if k != "" {
+			if !c.knownHosts[k] {
+				c.dirtyKnown = true
+			}
 			c.knownHosts[k] = true
 		}
 	}
+}
+
+// needsSave reports whether this world has unsaved attacker state (world
+// persistence: session end, the periodic saver, eviction, and shutdown all
+// ask before paying for a snapshot).
+func (c *Cluster) needsSave() bool {
+	if c.dirtySlurm || c.dirtyKnown {
+		return true
+	}
+	for _, ip := range c.order {
+		if hs, ok := c.hosts[ip]; ok && hs.VFS != nil && hs.VFS.Dirty {
+			return true
+		}
+	}
+	return false
+}
+
+// snapshotWorldLocked captures the attacker's delta over the planted
+// estate (must be called under the world command lock). byteBudget caps
+// the snapshot — a world is bounded in RAM and on disk alike.
+func (c *Cluster) snapshotWorldLocked(now time.Time, byteBudget int64) worldSnapshot {
+	snap := worldSnapshot{
+		Version:   worldSnapshotVersion,
+		EntryHost: c.entryHostname,
+		LastUsed:  now,
+	}
+	if entry := c.EntryHost(); entry != nil && entry.VFS != nil {
+		snap.ViewerIP = entry.VFS.ViewerIP
+	}
+	truncated := false
+	for _, ip := range c.order {
+		hs, ok := c.hosts[ip]
+		if !ok || hs == nil || hs.VFS == nil {
+			continue
+		}
+		ph := persistedHost{HostIP: ip, Hostname: hs.Spec.Hostname, BuiltAt: hs.VFS.BuiltAt}
+		ph.Files, ph.Attrs, ph.Removed = hs.VFS.snapshotDelta(&byteBudget)
+		if len(ph.Files) == 0 && len(ph.Attrs) == 0 && len(ph.Removed) == 0 {
+			continue // untouched host — nothing to persist
+		}
+		if byteBudget < 0 {
+			truncated = true
+		}
+		snap.Hosts = append(snap.Hosts, ph)
+	}
+	for _, j := range c.slurmJobsSnapshot() {
+		snap.SlurmJobs = append(snap.SlurmJobs, persistedJob{
+			ID: j.ID, Name: j.Name, User: j.User, Partition: j.Partition,
+			State: j.State, SubmittedAt: j.SubmittedAt, NodeList: j.NodeList,
+			OutputPath: j.OutputPath, Script: j.Script,
+		})
+	}
+	snap.SlurmNextID = c.slurmNextID
+	for k := range c.knownHosts {
+		snap.KnownHosts = append(snap.KnownHosts, k)
+	}
+	sort.Strings(snap.KnownHosts)
+	snap.Truncated = truncated
+	return snap
+}
+
+// restoreWorld replays a persisted snapshot onto a freshly planted cluster
+// (called before the world is registered — no locking needed, but jailed:
+// a corrupt snapshot must never take the process down).
+func (c *Cluster) restoreWorld(snap *worldSnapshot) {
+	for _, ph := range snap.Hosts {
+		var hs *HostState
+		if ph.HostIP == c.entryIP {
+			hs = c.EntryHost()
+		} else {
+			spec, _ := c.Resolve(ph.HostIP)
+			if spec == nil {
+				continue
+			}
+			hs = c.GetOrCreateHost(spec)
+		}
+		if hs == nil || hs.VFS == nil {
+			continue
+		}
+		if !ph.BuiltAt.IsZero() {
+			hs.VFS.BuiltAt = ph.BuiltAt
+		}
+		hs.VFS.restoreDelta(ph)
+	}
+	c.slurmMu.Lock()
+	for _, j := range snap.SlurmJobs {
+		c.slurmJobs = append(c.slurmJobs, &slurmJob{
+			ID: j.ID, Name: j.Name, User: j.User, Partition: j.Partition,
+			State: j.State, SubmittedAt: j.SubmittedAt, NodeList: j.NodeList,
+			OutputPath: j.OutputPath, Script: j.Script,
+		})
+	}
+	if snap.SlurmNextID > c.slurmNextID {
+		c.slurmNextID = snap.SlurmNextID
+	}
+	c.slurmMu.Unlock()
+	for _, k := range snap.KnownHosts {
+		if k != "" {
+			c.knownHosts[k] = true
+		}
+	}
+	c.dirtySlurm = false
+	c.dirtyKnown = false
 }
 
 var (
@@ -164,6 +305,8 @@ var (
 	reTrainH200 = regexp.MustCompile(`^train-h200-(\d{1,3})$`)
 	reRLHFH200  = regexp.MustCompile(`^rlhf-h200-(\d{1,3})$`)
 	reRackNode  = regexp.MustCompile(`^(?:gpu|node)-r(\d{1,2})-n(\d{1,3})$`)
+	reCIRunner  = regexp.MustCompile(`^ci-runner-(\d{1,3})$`)
+	reDevWkstn  = regexp.MustCompile(`^dev-wkstn-(\d{1,3})$`)
 )
 
 // Resolve resolves a hostname, FQDN, or IPv4 address into a deterministic HostSpec
@@ -198,6 +341,10 @@ func (c *Cluster) Resolve(raw string) (*HostSpec, string) {
 		return c.specForIP(10, 42, 0, 30), ""
 	case "rlhf-orch-01", "rlhf-orch", "ray-head":
 		return c.specForIP(10, 42, 16, 5), ""
+	case "ci-ctl-01", "ci-ctl", "ci", "jenkins":
+		return c.specForIP(10, 42, 2, 5), ""
+	case "backup-01", "backup", "restic", "vault-archive":
+		return c.specForIP(10, 42, 4, 5), ""
 	case "xmr.eu1.helix-proxy", "xmr-proxy", "stratum-proxy":
 		// The stratum egress proxy (the mining trap's pool story): mining
 		// traffic is allowlisted through this internal proxy, and its HTTP
@@ -252,6 +399,20 @@ func (c *Cluster) Resolve(raw string) (*HostSpec, string) {
 		if rack >= 1 && rack <= 31 && node >= 1 && node <= 250 {
 			return c.specForIP(10, 42, rack, node), ""
 		}
+	}
+	if m := reCIRunner.FindStringSubmatch(target); m != nil {
+		idx, _ := strconv.Atoi(m[1])
+		if idx >= 1 && idx <= 4 {
+			return c.specForIP(10, 42, 2, 10+idx), ""
+		}
+		return nil, fmt.Sprintf("Could not resolve hostname %s: Name or service not known", raw)
+	}
+	if m := reDevWkstn.FindStringSubmatch(target); m != nil {
+		idx, _ := strconv.Atoi(m[1])
+		if idx >= 1 && idx <= 8 {
+			return c.specForIP(10, 42, 3, 10+idx), ""
+		}
+		return nil, fmt.Sprintf("Could not resolve hostname %s: Name or service not known", raw)
 	}
 
 	if addr, err := netip.ParseAddr(target); err == nil && addr.Is4() {
@@ -329,6 +490,24 @@ func (c *Cluster) ScanSubnet(target string) []*HostSpec {
 				if s := c.specForIP(10, 42, 0, last); s != nil {
 					out = append(out, s)
 				}
+			}
+		case 2:
+			// CI/CD & release zone: ci-ctl-01 + ci-runner-01..04
+			if s := c.specForIP(10, 42, 2, 5); s != nil {
+				out = append(out, s)
+			}
+			for i := 1; i <= 4; i++ {
+				out = append(out, c.specForIP(10, 42, 2, 10+i))
+			}
+		case 3:
+			// Developer workstation ring: dev-wkstn-01..08
+			for i := 1; i <= 8; i++ {
+				out = append(out, c.specForIP(10, 42, 3, 10+i))
+			}
+		case 4:
+			// Backup & archive zone: backup-01
+			if s := c.specForIP(10, 42, 4, 5); s != nil {
+				out = append(out, s)
 			}
 		case 8:
 			// Full inference pod: prod-gpu-01 .. prod-gpu-64
@@ -577,6 +756,53 @@ func (c *Cluster) specForIP(a, b, sub, host int) *HostSpec {
 		return nil
 	}
 
+	// CI/CD & release zone: 10.42.2.5 (ci-ctl-01) and .11..14 (ci-runner-01..04)
+	if sub == 2 {
+		if host == 5 {
+			return &HostSpec{
+				Hostname: "ci-ctl-01", IP: ip, Role: RoleCICD,
+				CPUCores: 32, CPUModel: "AMD EPYC 9354 32-Core Processor", RAMGiB: 128, RAMUsedGiB: 38,
+				UptimeDays: 41, Load1: 1.28, Load5: 1.44, Load15: 1.51, Seed: seed,
+				OpenPorts: []PortInfo{
+					{22, "ssh", "sshd", 1041, "0.0.0.0"},
+					{8080, "http", "java (jenkins.war)", 2188, "0.0.0.0"},
+					{50000, "jenkins-agent", "java (jenkins.war)", 2188, "0.0.0.0"},
+					{9100, "node-exporter", "node_exporter", 1240, ip},
+				},
+			}
+		}
+		if host >= 11 && host <= 14 {
+			idx := host - 10
+			return buildCIRunnerSpec(fmt.Sprintf("ci-runner-%02d", idx), ip, seed)
+		}
+		return nil
+	}
+
+	// Developer workstation ring: 10.42.3.11 .. 10.42.3.18 -> dev-wkstn-01..08
+	if sub == 3 {
+		if host >= 11 && host <= 18 {
+			idx := host - 10
+			return buildDevWorkstationSpec(fmt.Sprintf("dev-wkstn-%02d", idx), ip, seed)
+		}
+		return nil
+	}
+
+	// Backup & archive zone: 10.42.4.5 -> backup-01
+	if sub == 4 {
+		if host == 5 {
+			return &HostSpec{
+				Hostname: "backup-01", IP: ip, Role: RoleBackup,
+				CPUCores: 32, CPUModel: "AMD EPYC 9354 32-Core Processor", RAMGiB: 256, RAMUsedGiB: 96,
+				UptimeDays: 203, Load1: 0.84, Load5: 0.91, Load15: 0.88, Seed: seed,
+				OpenPorts: []PortInfo{
+					{22, "ssh", "sshd", 1029, "0.0.0.0"},
+					{9100, "node-exporter", "node_exporter", 1218, ip},
+				},
+			}
+		}
+		return nil
+	}
+
 	// Procedural fallback across other 10.42.<rack>.<node> racks (racks 1..31, nodes 11..42)
 	if sub >= 1 && sub <= 31 && host >= 11 && host <= 42 {
 		name := fmt.Sprintf("gpu-r%02d-n%02d", sub, host-10)
@@ -587,6 +813,32 @@ func (c *Cluster) specForIP(a, b, sub, host int) *HostSpec {
 	}
 
 	return nil
+}
+
+func buildCIRunnerSpec(hostname string, ip string, seed uint64) *HostSpec {
+	return &HostSpec{
+		Hostname: hostname, IP: ip, Role: RoleCIRunner,
+		CPUCores: 64, CPUModel: "AMD EPYC 9554 64-Core Processor", RAMGiB: 256, RAMUsedGiB: 74,
+		UptimeDays: 12, Load1: 2.18, Load5: 2.42, Load15: 2.29, Seed: seed,
+		OpenPorts: []PortInfo{
+			{22, "ssh", "sshd", 1064, "0.0.0.0"},
+			{2375, "docker", "dockerd", 1912, "127.0.0.1"},
+			{9100, "node-exporter", "node_exporter", 1288, ip},
+		},
+	}
+}
+
+func buildDevWorkstationSpec(hostname string, ip string, seed uint64) *HostSpec {
+	return &HostSpec{
+		Hostname: hostname, IP: ip, Role: RoleDevWorkstation,
+		CPUCores: 24, CPUModel: "AMD Ryzen 9 7950X 24-Core Processor", RAMGiB: 64, RAMUsedGiB: 21,
+		UptimeDays: 4, Load1: 0.42, Load5: 0.51, Load15: 0.47, Seed: seed,
+		OpenPorts: []PortInfo{
+			{22, "ssh", "sshd", 1088, "0.0.0.0"},
+			{8888, "http", "python3 (jupyter)", 1420, "127.0.0.1"},
+			{9100, "node-exporter", "node_exporter", 1204, ip},
+		},
+	}
 }
 
 func buildInferenceH200Spec(hostname, ip, ibip, model string, seed uint64) *HostSpec {

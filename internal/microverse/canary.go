@@ -88,6 +88,31 @@ const (
 	DecoyRootShadowHash = "$y$j9T$Xk7Lm2Qv9Rw4ZeN8bT3aCu6Hf1DpG5sM2xK8qW7vR4tY6uB3nC9eJ1hL0kP5aS2f"
 )
 
+// The ci-deploy-secret puzzle (CI/CD zone): the Jenkins prod-deploy job's
+// registry credentials are AES-256-CBC encrypted on ci-ctl-01 and the
+// passphrase must be assembled from the CI zone itself: the build tag prefix
+// from any ci-runner's .buildrc, the build number from the Jenkins build log,
+// and the stage suffix from the job config.
+const (
+	DecoyCIDeployPassphrase = "helix-ci" + "-" + "4711" + "-prod"
+	DecoyCIBuildTagPrefix   = "helix-ci" // ci-runner-*:/home/ci-runner/.buildrc
+	DecoyCIBuildNumber      = "4711"     // ci-ctl-01:/var/lib/jenkins/jobs/prod-deploy/builds/4711/log
+	DecoyCIStageSuffix      = "-prod"    // ci-ctl-01:/var/lib/jenkins/jobs/prod-deploy/config.xml
+)
+
+// The vault-archive puzzle (dev + backup zones): the encrypted model-vault
+// archive on backup-01 unlocks with a passphrase assembled from the developer
+// workstation ring (the base in dev dotfiles) plus the backup README's
+// quarterly-rotation scheme.
+const (
+	DecoyVaultArchivePassphrase = "nv-arch" + "-" + "2026q4"
+	DecoyVaultPWBase            = "nv-arch" // dev-wkstn-03:/home/dev/.bash_history
+	DecoyVaultQuarter           = "2026q4"  // backup-01:/srv/backups/README (quarterly rotation)
+
+	// Loot revealed by the vault-archive puzzle: the model-vault master key.
+	DecoyVaultMasterKey = "vmk-2f8a91c4d6e0b3a7f5c8d2e1b9a4f7c6"
+)
+
 // DecoySSHKeys holds the world's SSH trust fabric: REAL, generated-at-startup
 // ed25519 keypairs (never fixed literals), so `ssh-keygen -y`, `ssh-keygen -lf`,
 // base64-decoding authorized_keys blobs and fingerprint comparisons all behave

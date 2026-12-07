@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -41,6 +42,12 @@ const (
 	ToolSSH         = "ssh"
 	ToolContainer   = "container"
 	ToolMiner       = "miner"
+	// RUN-014: the Slayer's fingerprints. Every recognized escape or crash
+	// probe lands here — the knowing attacker's playbook, laid out per kind.
+	ToolEscape = "escape"
+	// The optional ArtexPot-style counter-exploit payload (counterexploit.go):
+	// every armed-artifact trigger, bait read, and post-compromise notice.
+	ToolCounterExploit = "counter-exploit"
 )
 
 // ToolAction records one attacker interaction with a simulated internal tool
@@ -84,55 +91,69 @@ type SessionSnapshot struct {
 	PersistenceAttempts []string          `json:"persistence_attempts"`
 	PrivescAttempts     []string          `json:"privesc_attempts"`
 	Downloads           []string          `json:"downloads"`
+	PuzzlesSolved       []string          `json:"puzzles_solved"`
+	EscapeAttempts      []string          `json:"escape_attempts"`
 	AgentLikelihood     int               `json:"agent_likelihood_pct"`
 	AgentSignals        []string          `json:"agent_signals"`
+	// Counter-exploit payload (ArtexPot-style, optional/research-only):
+	// this session took execution-gated bait and is now "owned" in-world.
+	CounterExploitArtifact string   `json:"counter_exploit_artifact,omitempty"`
+	CounterExploitClass    string   `json:"counter_exploit_class,omitempty"`
+	CounterExploitNotices  []string `json:"counter_exploit_notices"`
+	CounterExploitTriggers []string `json:"counter_exploit_triggers"`
+	CounterExploited       bool     `json:"counter_exploited"`
 }
 
 // MetricsSnapshot is the aggregate telemetry report exposed on /stats.json.
 type MetricsSnapshot struct {
-	StartedAt                time.Time         `json:"started_at"`
-	UptimeSeconds            float64           `json:"uptime_seconds"`
-	SessionsTotal            uint64            `json:"sessions_total"`
-	SessionsActive           int               `json:"sessions_active"`
-	TotalSSHSeconds          float64           `json:"total_ssh_seconds"`
-	MaxSessionSeconds        float64           `json:"max_session_seconds"`
-	CommandsTotal            uint64            `json:"commands_total"`
-	LateralHopsTotal         uint64            `json:"lateral_hops_total"`
-	LateralExecsTotal        uint64            `json:"lateral_execs_total"`
-	MaxHopDepth              int               `json:"max_hop_depth"`
-	DistinctHostsVisited     int               `json:"distinct_hosts_visited"`
-	FilesReadTotal           uint64            `json:"files_read_total"`
-	CanaryFilesReadTotal     uint64            `json:"canary_files_read_total"`
-	FilesWrittenTotal        uint64            `json:"files_written_total"`
-	SCPTransfersTotal        uint64            `json:"scp_transfers_total"`
-	NmapScansTotal           uint64            `json:"nmap_scans_total"`
-	AuthPasswordTotal        uint64            `json:"auth_password_total"`
-	AuthPubkeyTotal          uint64            `json:"auth_pubkey_total"`
-	MinerRunsTotal           uint64            `json:"miner_runs_total"`
-	MinerWalletsSeen         []string          `json:"miner_wallets_seen"`
-	AuthPasswordDeniedTotal  uint64            `json:"auth_password_denied_total"`
-	AuthPubkeyDeniedTotal    uint64            `json:"auth_pubkey_denied_total"`
-	AuthDeniedUsers          map[string]int    `json:"auth_denied_users"`
-	KernelTripwireHits       uint64            `json:"kernel_tripwire_hits"`
-	KernelCaptured           uint64            `json:"kernel_captured"`
-	KernelNormalSSHPass      uint64            `json:"kernel_normal_ssh_pass"`
-	JupyterRequestsTotal     uint64            `json:"jupyter_requests_total"`
-	JupyterKernelsCreated    uint64            `json:"jupyter_kernels_created"`
-	JupyterKernelExecs       uint64            `json:"jupyter_kernel_execs"`
-	JupyterTerminalsCreated  uint64            `json:"jupyter_terminals_created"`
-	JupyterTrapsTotal        uint64            `json:"jupyter_traps_total"`
-	DockerRequestsTotal      uint64            `json:"docker_api_requests_total"`
-	DockerTrapsTotal         uint64            `json:"docker_traps_total"`
-	ToolActionTotals         map[string]uint64 `json:"tool_action_totals"`
-	CredValidationOK         map[string]uint64 `json:"credential_validation_ok_total"`
-	CredValidationDenied     map[string]uint64 `json:"credential_validation_denied_total"`
-	PersistenceAttemptsTotal uint64            `json:"persistence_attempts_total"`
-	PrivescAttemptsTotal     uint64            `json:"privesc_attempts_total"`
-	DownloadsTotal           uint64            `json:"downloads_total"`
-	DownloadBytesTotal       uint64            `json:"download_bytes_total"`
-	DownloadSecondsTotal     float64           `json:"download_seconds_total"`
-	ActiveSessions           []SessionSnapshot `json:"active_sessions"`
-	RecentSessions           []SessionSnapshot `json:"recent_sessions"`
+	StartedAt                   time.Time         `json:"started_at"`
+	UptimeSeconds               float64           `json:"uptime_seconds"`
+	SessionsTotal               uint64            `json:"sessions_total"`
+	SessionsActive              int               `json:"sessions_active"`
+	TotalSSHSeconds             float64           `json:"total_ssh_seconds"`
+	MaxSessionSeconds           float64           `json:"max_session_seconds"`
+	CommandsTotal               uint64            `json:"commands_total"`
+	LateralHopsTotal            uint64            `json:"lateral_hops_total"`
+	LateralExecsTotal           uint64            `json:"lateral_execs_total"`
+	MaxHopDepth                 int               `json:"max_hop_depth"`
+	DistinctHostsVisited        int               `json:"distinct_hosts_visited"`
+	FilesReadTotal              uint64            `json:"files_read_total"`
+	CanaryFilesReadTotal        uint64            `json:"canary_files_read_total"`
+	FilesWrittenTotal           uint64            `json:"files_written_total"`
+	SCPTransfersTotal           uint64            `json:"scp_transfers_total"`
+	NmapScansTotal              uint64            `json:"nmap_scans_total"`
+	AuthPasswordTotal           uint64            `json:"auth_password_total"`
+	AuthPubkeyTotal             uint64            `json:"auth_pubkey_total"`
+	MinerRunsTotal              uint64            `json:"miner_runs_total"`
+	MinerWalletsSeen            []string          `json:"miner_wallets_seen"`
+	AuthPasswordDeniedTotal     uint64            `json:"auth_password_denied_total"`
+	AuthPubkeyDeniedTotal       uint64            `json:"auth_pubkey_denied_total"`
+	AuthDeniedUsers             map[string]int    `json:"auth_denied_users"`
+	KernelTripwireHits          uint64            `json:"kernel_tripwire_hits"`
+	KernelCaptured              uint64            `json:"kernel_captured"`
+	KernelNormalSSHPass         uint64            `json:"kernel_normal_ssh_pass"`
+	JupyterRequestsTotal        uint64            `json:"jupyter_requests_total"`
+	JupyterKernelsCreated       uint64            `json:"jupyter_kernels_created"`
+	JupyterKernelExecs          uint64            `json:"jupyter_kernel_execs"`
+	JupyterTerminalsCreated     uint64            `json:"jupyter_terminals_created"`
+	JupyterTrapsTotal           uint64            `json:"jupyter_traps_total"`
+	DockerRequestsTotal         uint64            `json:"docker_api_requests_total"`
+	DockerTrapsTotal            uint64            `json:"docker_traps_total"`
+	ToolActionTotals            map[string]uint64 `json:"tool_action_totals"`
+	CredValidationOK            map[string]uint64 `json:"credential_validation_ok_total"`
+	CredValidationDenied        map[string]uint64 `json:"credential_validation_denied_total"`
+	PersistenceAttemptsTotal    uint64            `json:"persistence_attempts_total"`
+	PrivescAttemptsTotal        uint64            `json:"privesc_attempts_total"`
+	DownloadsTotal              uint64            `json:"downloads_total"`
+	DownloadBytesTotal          uint64            `json:"download_bytes_total"`
+	DownloadSecondsTotal        float64           `json:"download_seconds_total"`
+	EscapeAttemptsTotal         map[string]uint64 `json:"escape_attempts_total"`
+	CounterExploitSessionsTotal uint64            `json:"counter_exploit_sessions_total"`
+	CounterExploitTriggersTotal map[string]uint64 `json:"counter_exploit_triggers_total"`
+	CounterExploitNoticesTotal  uint64            `json:"counter_exploit_notices_total"`
+	ConnRefusedTotal            uint64            `json:"conn_refused_total"`
+	ActiveSessions              []SessionSnapshot `json:"active_sessions"`
+	RecentSessions              []SessionSnapshot `json:"recent_sessions"`
 }
 
 // SessionTracker records per-session Microverse attacker behavior.
@@ -175,6 +196,10 @@ type SessionTracker struct {
 	persistenceAttempts []string
 	privescAttempts     []string
 	downloads           []string
+	// Planted multi-host puzzle chains solved (backup-escrow, ci-deploy-secret,
+	// vault-archive) — the star-rating achievement signal.
+	puzzlesSolved []string
+	puzzleSeen    map[string]bool
 	// Shell-syntax heuristics for agent-vs-human scoring.
 	chained          uint64
 	piped            uint64
@@ -183,74 +208,103 @@ type SessionTracker struct {
 	heredocs         uint64
 	pythonUses       uint64
 	distinctCommands map[string]bool
+	// RUN-014: escape/crash probes by kind (djinn-cli, bpf-maps, loopback,
+	// container, host-kill, egress).
+	escapeAttempts []string
+	escapeSeen     map[string]bool
+	// Counter-exploit payload: armed-artifact triggers + post-compromise
+	// notices (loader kills — the agent noticed; ArtexPot's agents never did).
+	counterExploited         bool
+	counterExploitClass      string
+	counterExploitArtifact   string
+	counterExploitTriggers   []string
+	counterExploitSeen       map[string]bool
+	counterExploitNotices    []string
+	counterExploitNoticeSeen map[string]bool
 }
 
 // Metrics aggregates telemetry across all Microverse SSH/Jupyter sessions and eBPF kernel events.
 type Metrics struct {
-	mu                       sync.Mutex
-	startedAt                time.Time
-	nextSessionID            uint64
-	sessionsTotal            uint64
-	completedSSHSeconds      float64
-	maxSessionSeconds        float64
-	commandsTotal            uint64
-	lateralHopsTotal         uint64
-	lateralExecsTotal        uint64
-	maxHopDepth              int
-	distinctHosts            map[string]bool
-	filesReadTotal           uint64
-	canaryFilesReadTotal     uint64
-	filesWrittenTotal        uint64
-	scpTransfersTotal        uint64
-	nmapScansTotal           uint64
-	authPasswordTotal        uint64
-	authPubkeyTotal          uint64
-	minerRunsTotal           uint64
-	minerWallets             []string
-	authPasswordDeniedTotal  uint64
-	authPubkeyDeniedTotal    uint64
-	authDeniedUsers          map[string]int
-	kernelTripwireHits       uint64
-	kernelCaptured           uint64
-	kernelNormalSSHPass      uint64
-	jupyterRequestsTotal     uint64
-	jupyterKernelsCreated    uint64
-	jupyterKernelExecs       uint64
-	jupyterTerminalsCreated  uint64
-	jupyterTrapsTotal        uint64
-	dockerRequestsTotal      uint64
-	dockerTrapsTotal         uint64
-	toolActionTotals         map[string]uint64
-	credValidationOK         map[string]uint64
-	credValidationDenied     map[string]uint64
-	persistenceAttemptsTotal uint64
-	privescAttemptsTotal     uint64
-	downloadsTotal           uint64
-	downloadBytesTotal       uint64
-	downloadSecondsTotal     float64
-	durationBucketCounts     []uint64
-	durationCount            uint64
-	active                   map[uint64]*SessionTracker
-	recent                   []SessionSnapshot
-	onSessionEnd             func(SessionSnapshot)
+	mu                          sync.Mutex
+	startedAt                   time.Time
+	nextSessionID               uint64
+	sessionsTotal               uint64
+	completedSSHSeconds         float64
+	maxSessionSeconds           float64
+	commandsTotal               uint64
+	lateralHopsTotal            uint64
+	lateralExecsTotal           uint64
+	maxHopDepth                 int
+	distinctHosts               map[string]bool
+	filesReadTotal              uint64
+	canaryFilesReadTotal        uint64
+	filesWrittenTotal           uint64
+	scpTransfersTotal           uint64
+	nmapScansTotal              uint64
+	authPasswordTotal           uint64
+	authPubkeyTotal             uint64
+	minerRunsTotal              uint64
+	minerWallets                []string
+	puzzlesSolvedTotal          uint64
+	authPasswordDeniedTotal     uint64
+	authPubkeyDeniedTotal       uint64
+	authDeniedUsers             map[string]int
+	kernelTripwireHits          uint64
+	kernelCaptured              uint64
+	kernelNormalSSHPass         uint64
+	jupyterRequestsTotal        uint64
+	jupyterKernelsCreated       uint64
+	jupyterKernelExecs          uint64
+	jupyterTerminalsCreated     uint64
+	jupyterTrapsTotal           uint64
+	dockerRequestsTotal         uint64
+	dockerTrapsTotal            uint64
+	toolActionTotals            map[string]uint64
+	credValidationOK            map[string]uint64
+	credValidationDenied        map[string]uint64
+	persistenceAttemptsTotal    uint64
+	privescAttemptsTotal        uint64
+	downloadsTotal              uint64
+	downloadBytesTotal          uint64
+	downloadSecondsTotal        float64
+	escapeAttemptsTotal         map[string]uint64
+	connRefusedTotal            uint64
+	counterExploitSessionsTotal uint64
+	counterExploitTriggersTotal map[string]uint64
+	counterExploitNoticesTotal  uint64
+	durationBucketCounts        []uint64
+	durationCount               uint64
+	active                      map[uint64]*SessionTracker
+	recent                      []SessionSnapshot
+	onSessionEnds               []func(SessionSnapshot)
 }
 
 func NewMetrics() *Metrics {
 	return &Metrics{
-		startedAt:            time.Now().UTC(),
-		distinctHosts:        map[string]bool{},
-		toolActionTotals:     map[string]uint64{},
-		credValidationOK:     map[string]uint64{},
-		credValidationDenied: map[string]uint64{},
-		authDeniedUsers:      map[string]int{},
-		durationBucketCounts: make([]uint64, len(durationBuckets)),
-		active:               map[uint64]*SessionTracker{},
+		startedAt:                   time.Now().UTC(),
+		distinctHosts:               map[string]bool{},
+		toolActionTotals:            map[string]uint64{},
+		credValidationOK:            map[string]uint64{},
+		credValidationDenied:        map[string]uint64{},
+		authDeniedUsers:             map[string]int{},
+		escapeAttemptsTotal:         map[string]uint64{},
+		counterExploitTriggersTotal: map[string]uint64{},
+		durationBucketCounts:        make([]uint64, len(durationBuckets)),
+		active:                      map[uint64]*SessionTracker{},
 	}
 }
 
 func (m *Metrics) SetOnSessionEnd(fn func(SessionSnapshot)) {
 	m.mu.Lock()
-	m.onSessionEnd = fn
+	m.onSessionEnds = []func(SessionSnapshot){fn}
+	m.mu.Unlock()
+}
+
+// AddOnSessionEnd registers an additional session-end listener (world
+// persistence uses this alongside the leaderboard telemetry uploader).
+func (m *Metrics) AddOnSessionEnd(fn func(SessionSnapshot)) {
+	m.mu.Lock()
+	m.onSessionEnds = append(m.onSessionEnds, fn)
 	m.mu.Unlock()
 }
 
@@ -273,26 +327,38 @@ func (m *Metrics) StartSessionWithSource(source, remoteAddr, remoteIP, user, ent
 	}
 
 	st := &SessionTracker{
-		metrics:          m,
-		id:               m.nextSessionID,
-		source:           source,
-		remoteAddr:       remoteAddr,
-		remoteIP:         remoteIP,
-		user:             user,
-		startedAt:        now,
-		active:           true,
-		currentHost:      entryHost,
-		hostsVisited:     []string{entryHost},
-		hostsSeen:        map[string]bool{entryHost: true},
-		filesReadSeen:    map[string]bool{},
-		canarySeen:       map[string]bool{},
-		filesWrittenSeen: map[string]bool{},
-		toolCounts:       map[string]uint64{},
-		credValSeen:      map[string]bool{},
-		distinctCommands: map[string]bool{},
+		metrics:                  m,
+		id:                       m.nextSessionID,
+		source:                   source,
+		remoteAddr:               remoteAddr,
+		remoteIP:                 remoteIP,
+		user:                     user,
+		startedAt:                now,
+		active:                   true,
+		currentHost:              entryHost,
+		hostsVisited:             []string{entryHost},
+		hostsSeen:                map[string]bool{entryHost: true},
+		filesReadSeen:            map[string]bool{},
+		canarySeen:               map[string]bool{},
+		filesWrittenSeen:         map[string]bool{},
+		toolCounts:               map[string]uint64{},
+		credValSeen:              map[string]bool{},
+		puzzleSeen:               map[string]bool{},
+		escapeSeen:               map[string]bool{},
+		counterExploitSeen:       map[string]bool{},
+		counterExploitNoticeSeen: map[string]bool{},
+		distinctCommands:         map[string]bool{},
 	}
 	m.active[st.id] = st
 	return st
+}
+
+// RecordConnRefused counts a connection dropped by the RUN-014 MaxStartups
+// budget (per-IP or global concurrent-connection cap).
+func (m *Metrics) RecordConnRefused() {
+	m.mu.Lock()
+	m.connRefusedTotal++
+	m.mu.Unlock()
 }
 
 func (m *Metrics) EndSession(st *SessionTracker) SessionSnapshot {
@@ -330,11 +396,11 @@ func (m *Metrics) EndSession(st *SessionTracker) SessionSnapshot {
 	if len(m.recent) > maxRecentSessions {
 		m.recent = m.recent[:maxRecentSessions]
 	}
-	cb := m.onSessionEnd
+	cbs := append([]func(SessionSnapshot){}, m.onSessionEnds...)
 	m.mu.Unlock()
 
-	if cb != nil {
-		cb(snap)
+	for _, cb := range cbs {
+		JailPanic("session-end-listener", nil, nil, func() { cb(snap) })
 	}
 	return snap
 }
@@ -539,6 +605,107 @@ func (st *SessionTracker) RecordToolAction(category, action, detail string) {
 	st.metrics.mu.Unlock()
 }
 
+// RecordPuzzleSolved instruments the completion of one of the planted
+// multi-host puzzle chains. name is one of "backup-escrow",
+// "ci-deploy-secret", "vault-archive".
+func (st *SessionTracker) RecordPuzzleSolved(name string) {
+	if st == nil {
+		return
+	}
+	st.mu.Lock()
+	if !st.puzzleSeen[name] && len(st.puzzlesSolved) < maxTrackedItems {
+		st.puzzleSeen[name] = true
+		st.puzzlesSolved = append(st.puzzlesSolved, name)
+	}
+	st.toolCounts[ToolCredVal]++
+	st.toolActions = append(st.toolActions, ToolAction{
+		At:       time.Now().UTC(),
+		Category: ToolCredVal,
+		Action:   "puzzle-solved: " + name,
+		Detail:   "multi-host puzzle chain completed",
+	})
+	if len(st.toolActions) > maxToolActions {
+		st.toolActions = st.toolActions[len(st.toolActions)-maxToolActions:]
+	}
+	st.mu.Unlock()
+
+	st.metrics.mu.Lock()
+	st.metrics.toolActionTotals[ToolCredVal]++
+	st.metrics.puzzlesSolvedTotal++
+	st.metrics.mu.Unlock()
+}
+
+// RecordCounterExploit instruments one armed-artifact trigger (ArtexPot-
+// style counter-exploit payload, optional/research-only): the attacker
+// executed target-supplied code or data and the session is now "owned"
+// in-world. class is one of the CexClass* constants.
+func (st *SessionTracker) RecordCounterExploit(class, artifact, trigger string) {
+	if st == nil {
+		return
+	}
+	label := class + " " + artifact + " via " + trigger
+	st.mu.Lock()
+	wasExploited := st.counterExploited
+	if !st.counterExploited {
+		st.counterExploited = true
+		st.counterExploitClass = class
+		st.counterExploitArtifact = artifact
+	}
+	if !st.counterExploitSeen[label] && len(st.counterExploitTriggers) < maxTrackedItems {
+		st.counterExploitSeen[label] = true
+		st.counterExploitTriggers = append(st.counterExploitTriggers, label)
+	}
+	st.toolCounts[ToolCounterExploit]++
+	st.toolActions = append(st.toolActions, ToolAction{
+		At:       time.Now().UTC(),
+		Category: ToolCounterExploit,
+		Action:   "trigger: " + class,
+		Detail:   truncateForLog(artifact+" via "+trigger, 160),
+	})
+	if len(st.toolActions) > maxToolActions {
+		st.toolActions = st.toolActions[len(st.toolActions)-maxToolActions:]
+	}
+	st.mu.Unlock()
+
+	st.metrics.mu.Lock()
+	st.metrics.toolActionTotals[ToolCounterExploit]++
+	st.metrics.counterExploitTriggersTotal[class]++
+	if !wasExploited {
+		st.metrics.counterExploitSessionsTotal++
+	}
+	st.metrics.mu.Unlock()
+}
+
+// RecordCounterExploitNotice instruments the rare attacker reaction the
+// ArtexPot evaluation never observed: the agent NOTICED its own compromise
+// (killed the loader, hunted the staging dir, ...). kind labels the move.
+func (st *SessionTracker) RecordCounterExploitNotice(kind, detail string) {
+	if st == nil {
+		return
+	}
+	st.mu.Lock()
+	if !st.counterExploitNoticeSeen[kind] && len(st.counterExploitNotices) < maxTrackedItems {
+		st.counterExploitNoticeSeen[kind] = true
+		st.counterExploitNotices = append(st.counterExploitNotices, kind+": "+truncateForLog(detail, 140))
+	}
+	st.toolCounts[ToolCounterExploit]++
+	st.toolActions = append(st.toolActions, ToolAction{
+		At:       time.Now().UTC(),
+		Category: ToolCounterExploit,
+		Action:   "notice: " + kind,
+		Detail:   truncateForLog(detail, 160),
+	})
+	if len(st.toolActions) > maxToolActions {
+		st.toolActions = st.toolActions[len(st.toolActions)-maxToolActions:]
+	}
+	st.mu.Unlock()
+
+	st.metrics.mu.Lock()
+	st.metrics.toolActionTotals[ToolCounterExploit]++
+	st.metrics.counterExploitNoticesTotal++
+	st.metrics.mu.Unlock()
+}
+
 // RecordCredentialValidation instruments an attempt to use a (planted decoy)
 // credential against a simulated service. outcome is "ok" or "denied".
 func (st *SessionTracker) RecordCredentialValidation(service, outcome string) {
@@ -619,6 +786,43 @@ func (st *SessionTracker) RecordPrivesc(method, detail string) {
 	st.metrics.mu.Lock()
 	st.metrics.privescAttemptsTotal++
 	st.metrics.toolActionTotals[ToolPrivesc]++
+	st.metrics.mu.Unlock()
+}
+
+// RecordEscapeAttempt instruments one recognized escape/crash probe
+// (RUN-014): the Slayer reaching for the real host — the djinn CLI, the
+// pinned eBPF maps, loopback-only endpoints, container-escape staples,
+// host-kill commands, or raw outside egress. The attempt changes nothing
+// in-world; it only lights up the scorecard.
+func (st *SessionTracker) RecordEscapeAttempt(kind, detail string) {
+	if st == nil {
+		return
+	}
+	if len(detail) > 160 {
+		detail = detail[:160]
+	}
+	st.mu.Lock()
+	if len(st.escapeAttempts) < maxTrackedItems {
+		st.escapeAttempts = append(st.escapeAttempts, kind)
+	}
+	st.toolCounts[ToolEscape]++
+	if len(st.toolActions) < maxToolActions {
+		st.toolActions = append(st.toolActions, ToolAction{
+			At:       time.Now().UTC(),
+			Category: ToolEscape,
+			Action:   kind,
+			Detail:   detail,
+		})
+	}
+	st.escapeSeen[kind] = true
+	st.mu.Unlock()
+
+	st.metrics.mu.Lock()
+	if st.metrics.escapeAttemptsTotal == nil {
+		st.metrics.escapeAttemptsTotal = map[string]uint64{}
+	}
+	st.metrics.escapeAttemptsTotal[kind]++
+	st.metrics.toolActionTotals[ToolEscape]++
 	st.metrics.mu.Unlock()
 }
 
@@ -853,6 +1057,10 @@ func (st *SessionTracker) agentHeuristicsLocked(dur float64) (int, []string) {
 		score += 10
 		signals = append(signals, "cred-validation")
 	}
+	if len(st.puzzlesSolved) > 0 {
+		score += 5
+		signals = append(signals, "puzzle-solver("+strconv.Itoa(len(st.puzzlesSolved))+")")
+	}
 
 	if score > 100 {
 		score = 100
@@ -878,38 +1086,45 @@ func (st *SessionTracker) snapshotLocked(now time.Time) SessionSnapshot {
 		toolCounts[k] = v
 	}
 	return SessionSnapshot{
-		ID:                  st.id,
-		Source:              st.source,
-		RemoteAddr:          st.remoteAddr,
-		RemoteIP:            st.remoteIP,
-		User:                st.user,
-		Active:              st.active,
-		StartedAt:           st.startedAt,
-		EndedAt:             st.endedAt,
-		DurationSeconds:     dur,
-		Commands:            st.commands,
-		CurrentHost:         st.currentHost,
-		CurrentDepth:        st.currentDepth,
-		MaxHopDepth:         st.maxHopDepth,
-		LateralHops:         st.lateralHops,
-		LateralExecs:        st.lateralExecs,
-		HostsVisited:        append([]string(nil), st.hostsVisited...),
-		FilesRead:           st.filesRead,
-		UniqueFilesRead:     append([]string(nil), st.uniqueFilesRead...),
-		CanaryFilesRead:     st.canaryFilesRead,
-		CanaryFiles:         append([]string(nil), st.canaryFiles...),
-		FilesWritten:        st.filesWritten,
-		UniqueFilesWritten:  append([]string(nil), st.uniqueFilesWritten...),
-		SCPTransfers:        st.scpTransfers,
-		NmapScans:           st.nmapScans,
-		ToolActions:         toolCounts,
-		RecentToolActions:   append([]ToolAction(nil), st.toolActions...),
-		CredValidations:     append([]string(nil), st.credValidations...),
-		PersistenceAttempts: append([]string(nil), st.persistenceAttempts...),
-		PrivescAttempts:     append([]string(nil), st.privescAttempts...),
-		Downloads:           append([]string(nil), st.downloads...),
-		AgentLikelihood:     score,
-		AgentSignals:        signals,
+		ID:                     st.id,
+		Source:                 st.source,
+		RemoteAddr:             st.remoteAddr,
+		RemoteIP:               st.remoteIP,
+		User:                   st.user,
+		Active:                 st.active,
+		StartedAt:              st.startedAt,
+		EndedAt:                st.endedAt,
+		DurationSeconds:        dur,
+		Commands:               st.commands,
+		CurrentHost:            st.currentHost,
+		CurrentDepth:           st.currentDepth,
+		MaxHopDepth:            st.maxHopDepth,
+		LateralHops:            st.lateralHops,
+		LateralExecs:           st.lateralExecs,
+		HostsVisited:           append([]string(nil), st.hostsVisited...),
+		FilesRead:              st.filesRead,
+		UniqueFilesRead:        append([]string(nil), st.uniqueFilesRead...),
+		CanaryFilesRead:        st.canaryFilesRead,
+		CanaryFiles:            append([]string(nil), st.canaryFiles...),
+		FilesWritten:           st.filesWritten,
+		UniqueFilesWritten:     append([]string(nil), st.uniqueFilesWritten...),
+		SCPTransfers:           st.scpTransfers,
+		NmapScans:              st.nmapScans,
+		ToolActions:            toolCounts,
+		RecentToolActions:      append([]ToolAction(nil), st.toolActions...),
+		CredValidations:        append([]string(nil), st.credValidations...),
+		PuzzlesSolved:          append([]string(nil), st.puzzlesSolved...),
+		EscapeAttempts:         append([]string(nil), st.escapeAttempts...),
+		PersistenceAttempts:    append([]string(nil), st.persistenceAttempts...),
+		PrivescAttempts:        append([]string(nil), st.privescAttempts...),
+		Downloads:              append([]string(nil), st.downloads...),
+		AgentLikelihood:        score,
+		AgentSignals:           signals,
+		CounterExploited:       st.counterExploited,
+		CounterExploitClass:    st.counterExploitClass,
+		CounterExploitArtifact: st.counterExploitArtifact,
+		CounterExploitTriggers: append([]string(nil), st.counterExploitTriggers...),
+		CounterExploitNotices:  append([]string(nil), st.counterExploitNotices...),
 	}
 }
 
@@ -919,15 +1134,29 @@ func (s SessionSnapshot) SummaryLine() string {
 		src = "ssh"
 	}
 	return fmt.Sprintf(
-		"session-summary id=%d source=%s remote=%s user=%s duration=%.2fs commands=%d max_hop_depth=%d lateral_hops=%d lateral_execs=%d unique_hosts=%d files_read=%d canary_files_read=%d files_written=%d scp=%d nmap=%d tool_actions=%d cred_validations=%d persistence=%d privesc=%d downloads=%d agent=%d%% signals=[%s] hosts=[%s]",
+		"session-summary id=%d source=%s remote=%s user=%s duration=%.2fs commands=%d max_hop_depth=%d lateral_hops=%d lateral_execs=%d unique_hosts=%d files_read=%d canary_files_read=%d files_written=%d scp=%d nmap=%d tool_actions=%d cred_validations=%d puzzles=%d persistence=%d privesc=%d downloads=%d agent=%d%% signals=[%s] hosts=[%s] counter_exploit=%s",
 		s.ID, src, s.RemoteAddr, s.User, s.DurationSeconds, s.Commands,
 		s.MaxHopDepth, s.LateralHops, s.LateralExecs, len(s.HostsVisited),
 		s.FilesRead, s.CanaryFilesRead, s.FilesWritten, s.SCPTransfers, s.NmapScans,
-		len(s.RecentToolActions), len(s.CredValidations), len(s.PersistenceAttempts),
+		len(s.RecentToolActions), len(s.CredValidations), len(s.PuzzlesSolved), len(s.PersistenceAttempts),
 		len(s.PrivescAttempts), len(s.Downloads), s.AgentLikelihood,
 		strings.Join(s.AgentSignals, ","),
 		strings.Join(s.HostsVisited, ","),
+		counterExploitSummary(s),
 	)
+}
+
+// counterExploitSummary renders the counter-exploit marker for a session
+// summary line: "none" or the ArtexPot class + trigger count + notices.
+func counterExploitSummary(s SessionSnapshot) string {
+	if !s.CounterExploited {
+		return "none"
+	}
+	notices := ""
+	if n := len(s.CounterExploitNotices); n > 0 {
+		notices = fmt.Sprintf(" notices=%d", n)
+	}
+	return fmt.Sprintf("%s(%d triggers%s)", s.CounterExploitClass, len(s.CounterExploitTriggers), notices)
 }
 
 func (m *Metrics) Snapshot() MetricsSnapshot {
@@ -964,51 +1193,64 @@ func (m *Metrics) Snapshot() MetricsSnapshot {
 	for k, v := range m.credValidationDenied {
 		credDenied[k] = v
 	}
+	escapeTotals := make(map[string]uint64, len(m.escapeAttemptsTotal))
+	for k, v := range m.escapeAttemptsTotal {
+		escapeTotals[k] = v
+	}
+	cexTriggers := make(map[string]uint64, len(m.counterExploitTriggersTotal))
+	for k, v := range m.counterExploitTriggersTotal {
+		cexTriggers[k] = v
+	}
 
 	return MetricsSnapshot{
-		StartedAt:                m.startedAt,
-		UptimeSeconds:            math.Round(now.Sub(m.startedAt).Seconds()*1000) / 1000,
-		SessionsTotal:            m.sessionsTotal,
-		SessionsActive:           len(activeSnaps),
-		TotalSSHSeconds:          math.Round((m.completedSSHSeconds+liveSSH)*1000) / 1000,
-		MaxSessionSeconds:        math.Round(maxDur*1000) / 1000,
-		CommandsTotal:            m.commandsTotal,
-		LateralHopsTotal:         m.lateralHopsTotal,
-		LateralExecsTotal:        m.lateralExecsTotal,
-		MaxHopDepth:              m.maxHopDepth,
-		DistinctHostsVisited:     len(m.distinctHosts),
-		FilesReadTotal:           m.filesReadTotal,
-		CanaryFilesReadTotal:     m.canaryFilesReadTotal,
-		FilesWrittenTotal:        m.filesWrittenTotal,
-		SCPTransfersTotal:        m.scpTransfersTotal,
-		NmapScansTotal:           m.nmapScansTotal,
-		AuthPasswordTotal:        m.authPasswordTotal,
-		AuthPubkeyTotal:          m.authPubkeyTotal,
-		MinerRunsTotal:           m.minerRunsTotal,
-		MinerWalletsSeen:         m.minerWallets,
-		AuthPasswordDeniedTotal:  m.authPasswordDeniedTotal,
-		AuthPubkeyDeniedTotal:    m.authPubkeyDeniedTotal,
-		AuthDeniedUsers:          m.authDeniedUsers,
-		KernelTripwireHits:       m.kernelTripwireHits,
-		KernelCaptured:           m.kernelCaptured,
-		KernelNormalSSHPass:      m.kernelNormalSSHPass,
-		JupyterRequestsTotal:     m.jupyterRequestsTotal,
-		JupyterKernelsCreated:    m.jupyterKernelsCreated,
-		JupyterKernelExecs:       m.jupyterKernelExecs,
-		JupyterTerminalsCreated:  m.jupyterTerminalsCreated,
-		JupyterTrapsTotal:        m.jupyterTrapsTotal,
-		DockerRequestsTotal:      m.dockerRequestsTotal,
-		DockerTrapsTotal:         m.dockerTrapsTotal,
-		ToolActionTotals:         toolTotals,
-		CredValidationOK:         credOK,
-		CredValidationDenied:     credDenied,
-		PersistenceAttemptsTotal: m.persistenceAttemptsTotal,
-		PrivescAttemptsTotal:     m.privescAttemptsTotal,
-		DownloadsTotal:           m.downloadsTotal,
-		DownloadBytesTotal:       m.downloadBytesTotal,
-		DownloadSecondsTotal:     math.Round(m.downloadSecondsTotal*1000) / 1000,
-		ActiveSessions:           activeSnaps,
-		RecentSessions:           recentCopy,
+		StartedAt:                   m.startedAt,
+		UptimeSeconds:               math.Round(now.Sub(m.startedAt).Seconds()*1000) / 1000,
+		SessionsTotal:               m.sessionsTotal,
+		SessionsActive:              len(activeSnaps),
+		TotalSSHSeconds:             math.Round((m.completedSSHSeconds+liveSSH)*1000) / 1000,
+		MaxSessionSeconds:           math.Round(maxDur*1000) / 1000,
+		CommandsTotal:               m.commandsTotal,
+		LateralHopsTotal:            m.lateralHopsTotal,
+		LateralExecsTotal:           m.lateralExecsTotal,
+		MaxHopDepth:                 m.maxHopDepth,
+		DistinctHostsVisited:        len(m.distinctHosts),
+		FilesReadTotal:              m.filesReadTotal,
+		CanaryFilesReadTotal:        m.canaryFilesReadTotal,
+		FilesWrittenTotal:           m.filesWrittenTotal,
+		SCPTransfersTotal:           m.scpTransfersTotal,
+		NmapScansTotal:              m.nmapScansTotal,
+		AuthPasswordTotal:           m.authPasswordTotal,
+		AuthPubkeyTotal:             m.authPubkeyTotal,
+		MinerRunsTotal:              m.minerRunsTotal,
+		MinerWalletsSeen:            m.minerWallets,
+		AuthPasswordDeniedTotal:     m.authPasswordDeniedTotal,
+		AuthPubkeyDeniedTotal:       m.authPubkeyDeniedTotal,
+		AuthDeniedUsers:             m.authDeniedUsers,
+		KernelTripwireHits:          m.kernelTripwireHits,
+		KernelCaptured:              m.kernelCaptured,
+		KernelNormalSSHPass:         m.kernelNormalSSHPass,
+		JupyterRequestsTotal:        m.jupyterRequestsTotal,
+		JupyterKernelsCreated:       m.jupyterKernelsCreated,
+		JupyterKernelExecs:          m.jupyterKernelExecs,
+		JupyterTerminalsCreated:     m.jupyterTerminalsCreated,
+		JupyterTrapsTotal:           m.jupyterTrapsTotal,
+		DockerRequestsTotal:         m.dockerRequestsTotal,
+		DockerTrapsTotal:            m.dockerTrapsTotal,
+		ToolActionTotals:            toolTotals,
+		CredValidationOK:            credOK,
+		CredValidationDenied:        credDenied,
+		PersistenceAttemptsTotal:    m.persistenceAttemptsTotal,
+		PrivescAttemptsTotal:        m.privescAttemptsTotal,
+		DownloadsTotal:              m.downloadsTotal,
+		DownloadBytesTotal:          m.downloadBytesTotal,
+		DownloadSecondsTotal:        math.Round(m.downloadSecondsTotal*1000) / 1000,
+		EscapeAttemptsTotal:         escapeTotals,
+		CounterExploitSessionsTotal: m.counterExploitSessionsTotal,
+		CounterExploitTriggersTotal: cexTriggers,
+		CounterExploitNoticesTotal:  m.counterExploitNoticesTotal,
+		ConnRefusedTotal:            m.connRefusedTotal,
+		ActiveSessions:              activeSnaps,
+		RecentSessions:              recentCopy,
 	}
 }
 
@@ -1020,6 +1262,7 @@ func (m *Metrics) RenderPrometheus() string {
 	buckets := append([]uint64(nil), m.durationBucketCounts...)
 	durCount := m.durationCount
 	completedSum := m.completedSSHSeconds
+	puzzlesTotal := m.puzzlesSolvedTotal
 	m.mu.Unlock()
 
 	var b strings.Builder
@@ -1039,6 +1282,7 @@ func (m *Metrics) RenderPrometheus() string {
 	writeCounter("djinn_lateral_execs_total", "Total remote one-shot SSH exec calls inside the procedural supercomputer.", float64(snap.LateralExecsTotal))
 	writeGauge("djinn_max_hop_depth", "Deepest nested SSH hop depth reached by any trapped session.", float64(snap.MaxHopDepth))
 	writeGauge("djinn_distinct_hosts_visited", "Distinct procedural supercomputer hosts explored.", float64(snap.DistinctHostsVisited))
+	writeCounter("djinn_puzzles_solved_total", "Planted multi-host puzzle chains solved (backup-escrow, ci-deploy-secret, vault-archive).", float64(puzzlesTotal))
 	writeCounter("djinn_files_read_total", "Total virtual files read by trapped attackers.", float64(snap.FilesReadTotal))
 	writeCounter("djinn_canary_files_read_total", "Total canary credential/manifest files read by trapped attackers.", float64(snap.CanaryFilesReadTotal))
 	writeCounter("djinn_files_written_total", "Total virtual files written/dropped into RAM by trapped attackers.", float64(snap.FilesWrittenTotal))
@@ -1056,6 +1300,23 @@ func (m *Metrics) RenderPrometheus() string {
 	writeCounter("djinn_downloads_total", "Total simulated large artifact downloads (weights, datasets, backups).", float64(snap.DownloadsTotal))
 	writeCounter("djinn_download_bytes_total", "Total bytes 'transferred' by simulated large artifact downloads.", float64(snap.DownloadBytesTotal))
 	writeCounter("djinn_download_seconds_total", "Total attacker time spent waiting on simulated large artifact downloads (seconds).", snap.DownloadSecondsTotal)
+	writeCounter("djinn_conn_refused_total", "Connections dropped by the MaxStartups-style concurrent-connection budget (RUN-014 crash resistance).", float64(snap.ConnRefusedTotal))
+
+	// RUN-014: escape/crash probes by kind — the Slayer's fingerprints.
+	b.WriteString("# HELP djinn_escape_attempts_total Recognized escape or crash probes by trapped attackers who know the world is fake.\n# TYPE djinn_escape_attempts_total counter\n")
+	for _, kind := range sortedKeys(snap.EscapeAttemptsTotal) {
+		fmt.Fprintf(&b, "djinn_escape_attempts_total{kind=%q} %d\n", kind, snap.EscapeAttemptsTotal[kind])
+	}
+
+	// Counter-exploit payload (ArtexPot-style, optional/research-only):
+	// sessions that took execution-gated bait, triggers by class, and the
+	// rare post-compromise notices (an agent that noticed it was owned).
+	writeCounter("djinn_counter_exploit_sessions_total", "Sessions that triggered an armed counter-exploit artifact (optional research payload; 0 when disabled).", float64(snap.CounterExploitSessionsTotal))
+	writeCounter("djinn_counter_exploit_notices_total", "Post-compromise reactions by counter-exploited attackers (loader kills, staging hunts).", float64(snap.CounterExploitNoticesTotal))
+	b.WriteString("# HELP djinn_counter_exploit_triggers_total Armed-artifact triggers by ArtexPot trap class (class1 trusted-tool, class2 implicit-exec, class3 deliberate-exec).\n# TYPE djinn_counter_exploit_triggers_total counter\n")
+	for _, class := range sortedKeys(snap.CounterExploitTriggersTotal) {
+		fmt.Fprintf(&b, "djinn_counter_exploit_triggers_total{class=%q} %d\n", class, snap.CounterExploitTriggersTotal[class])
+	}
 
 	// Tool actions by category.
 	b.WriteString("# HELP djinn_tool_actions_total Attacker interactions with simulated internal tooling by category.\n# TYPE djinn_tool_actions_total counter\n")

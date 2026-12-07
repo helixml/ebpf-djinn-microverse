@@ -43,6 +43,7 @@ func (c *Cluster) addSlurmJob(j *slurmJob) {
 	c.slurmMu.Lock()
 	defer c.slurmMu.Unlock()
 	c.slurmJobs = append(c.slurmJobs, j)
+	c.dirtySlurm = true // world persistence: sbatch survives restarts
 	if len(c.slurmJobs) > 64 {
 		c.slurmJobs = c.slurmJobs[len(c.slurmJobs)-64:]
 	}

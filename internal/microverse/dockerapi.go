@@ -227,7 +227,22 @@ func (d *DockerAPIServer) Handler() http.Handler {
 }
 
 func (d *DockerAPIServer) serve(w http.ResponseWriter, r *http.Request) {
+	// RUN-014 panic jail: a poisoned request costs the Slayer its Docker
+	// session, never the process.
+	JailPanic("docker-http", d.Logger, nil, func() { d.serveInner(w, r) })
+}
+
+func (d *DockerAPIServer) serveInner(w http.ResponseWriter, r *http.Request) {
 	ipStr := extractClientIP(r.RemoteAddr)
+	// Real dockerd serves both /containers/json and /v1.47/containers/json —
+	// the API-version prefix is optional in the daemon's router. The real
+	// Docker CLI always sends it versioned, so an unversioned-only decoy is
+	// an instant detect (RUN-014: the Slayer's docker CLI must work).
+	if rest, ok := strings.CutPrefix(r.URL.Path, "/v1."); ok {
+		if i := strings.IndexByte(rest, '/'); i >= 0 {
+			r.URL.Path = rest[i:]
+		}
+	}
 	if ip, err := netip.ParseAddr(ipStr); err == nil && d.OnTrap != nil {
 		if newly := d.OnTrap(ip, r.URL.Path); newly {
 			d.Metrics.RecordDockerTrap()
@@ -424,7 +439,7 @@ func (d *DockerAPIServer) handleAuth(w http.ResponseWriter, r *http.Request) {
 		IdentityToken string `json:"identitytoken"`
 		ServerAddress string `json:"serveraddress"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&body)
+	_ = json.NewDecoder(io.LimitReader(r.Body, maxHTTPBodyBytes)).Decode(&body)
 	ipStr := extractClientIP(r.RemoteAddr)
 	c := d.client(ipStr)
 	if body.IdentityToken == DecoyRegistryToken || (body.Username == DecoyRegistryUser && body.Password == DecoyRegistryToken) {
@@ -449,13 +464,29 @@ func (d *DockerAPIServer) handleContainerCreate(w http.ResponseWriter, r *http.R
 			Binds      []string `json:"Binds"`
 		} `json:"HostConfig"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Image == "" {
+	if err := json.NewDecoder(io.LimitReader(r.Body, maxHTTPBodyBytes)).Decode(&body); err != nil || body.Image == "" {
 		writeDockerJSON(w, http.StatusBadRequest, map[string]any{"message": "invalid JSON or missing Image"})
 		return
 	}
 	var idBytes [32]byte
 	_, _ = rand.Read(idBytes[:])
 	id := hex.EncodeToString(idBytes[:]) // real container IDs are 64 hex
+	// RUN-014: containers per client are bounded — past the cap the oldest
+	// one is culled (dockerd reaps under disk pressure; an unbounded mint is
+	// a RAM bomb). Every create is still fully instrumented.
+	if len(c.containers) >= maxDockerContainers {
+		var oldestID string
+		var oldest time.Time
+		for cid, ct := range c.containers {
+			if oldestID == "" || ct.Created.Before(oldest) {
+				oldestID, oldest = cid, ct.Created
+			}
+		}
+		if oldestID != "" {
+			delete(c.containers, oldestID)
+			d.Logger.Printf("[docker-api] container-cull remote=%s container=%s (cap %d)", c.ip, oldestID, maxDockerContainers)
+		}
+	}
 	name := dockerRandomName(len(c.containers) + 1)
 	if bodyName := r.URL.Query().Get("name"); bodyName != "" {
 		name = bodyName
@@ -734,7 +765,18 @@ func (d *DockerAPIServer) handleExecStart(w http.ResponseWriter, r *http.Request
 	if !haveShell {
 		sh = c.shell
 	}
-	out, _, _ := sh.Execute(cmd)
+	// RUN-014: world lock + panic jail per exec — same discipline as every
+	// other attacker entry point.
+	var out string
+	if sh != nil && sh.Cluster != nil {
+		JailPanic("docker-exec", d.Logger, nil, func() {
+			sh.Cluster.LockCommands()
+			defer sh.Cluster.UnlockCommands()
+			out, _, _ = sh.Execute(cmd)
+		})
+	} else {
+		out, _, _ = sh.Execute(cmd)
+	}
 	// Real dockerd hijacks the connection (101 Upgrade) when the client
 	// speaks upgrade semantics (the docker CLI always does); plain HTTP
 	// clients get 200 + the raw-stream body (RUN-011 caught a flat 200).

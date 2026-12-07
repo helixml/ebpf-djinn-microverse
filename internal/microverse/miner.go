@@ -723,6 +723,14 @@ func (s *Shell) minerDownload(cmd, rawURL, archive, outputFile string) (string, 
 
 // cmdKillMiners handles kill/killall/pkill against registered miners.
 func (s *Shell) cmdKillMiners(cmd string, args []string) (string, int, bool) {
+	// RUN-014: PID 1 is init — the kernel refuses to let it die (even for
+	// root), exactly like the real thing. The Slayer's `kill -9 1` crashes
+	// nothing; the attempt is already recorded as a host-kill probe.
+	for _, a := range args {
+		if a == "1" || a == "-1" {
+			return fmt.Sprintf("kill: (%s) - Operation not permitted\n", a), 1, false
+		}
+	}
 	pattern := ""
 	var pids []string
 	for _, a := range args {
@@ -736,6 +744,10 @@ func (s *Shell) cmdKillMiners(cmd string, args []string) (string, int, bool) {
 		pattern = a
 	}
 	stopped := 0
+	// Counter-exploit implant (counterexploit.go): killing the loader
+	// "works" — and it respawns, the one reaction ArtexPot's agents never
+	// even got as far as attempting.
+	stopped += s.KillCounterExploitLoader(pids, pattern)
 	for _, pid := range pids {
 		stopped += s.KillMiners(pid)
 	}

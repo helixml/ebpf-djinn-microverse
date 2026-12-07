@@ -25,6 +25,9 @@ type Node struct {
 	Content  string
 	Size     int64                      // if > 0, overrides len(Content) for ls/stat (large stubs)
 	IsStub   bool                       // WriteStubFile large binary: reads serve deterministic bytes
+	Counted  bool                       // RUN-014: counts against the world's write quota
+	CountedBytes int64                  // exact quota-charged bytes on this node
+	AttrTouched bool                     // world-persistence: chmod/chown on a planted node
 	Dyn      func(now time.Time) string // optional: content regenerated at read time
 	Children map[string]*Node
 }
@@ -54,6 +57,46 @@ type VFS struct {
 	BuiltAt  time.Time // world creation time; dynamic files drift from here
 	entryHostname string // the entry host (its on-disk SSH key = the wire key)
 	ViewerIP      string // the attacker's source IP (observer-aware artifacts)
+
+	// RUN-014 Slayer quotas: the memory-only world is a bounded tmpfs.
+	// written/files count attacker-driven writes only — planting resets
+	// them (resetQuota) so the decoy estate itself never eats the budget.
+	written int64
+	files   int
+
+	// World persistence (survives djinn restarts): Dirty marks worlds with
+	// attacker state to save; removedPaths remembers planted files the
+	// attacker deleted so a restart does not resurrect them.
+	Dirty        bool
+	removedPaths map[string]bool
+}
+
+// resetQuota zeroes the write accounting and marks every existing node as
+// free (planted content never counts; attacker writes after this do).
+// It also clears persistence bookkeeping — the world is pristine again.
+func (v *VFS) resetQuota() {
+	v.written = 0
+	v.files = 0
+	v.removedPaths = map[string]bool{}
+	v.Dirty = false
+	var clear func(n *Node)
+	clear = func(n *Node) {
+		if n == nil {
+			return
+		}
+		n.Counted = false
+		n.CountedBytes = 0
+		n.AttrTouched = false
+		for _, c := range n.Children {
+			clear(c)
+		}
+	}
+	clear(v.Root)
+}
+
+// QuotaUsage returns (bytes, files) counted against this world's budget.
+func (v *VFS) QuotaUsage() (int64, int) {
+	return v.written, v.files
 }
 
 func NewVFS(hostname string) *VFS {
@@ -115,7 +158,7 @@ HOME_URL="https://www.ubuntu.com/"
 10.42.0.22 hf.helix.internal
 10.42.0.21 lustre-mds-01.internal lustre-mds-01
 10.42.0.30 telemetry-db.internal telemetry-db
-
+%s
 # Inference Pod A — 64x 8-GPU H200 (10.42.8.0/24, IB 10.200.8.0/24)
 10.42.8.19 prod-gpu-01.internal prod-gpu-01
 10.42.8.20 prod-gpu-02.internal prod-gpu-02
@@ -130,11 +173,38 @@ HOME_URL="https://www.ubuntu.com/"
 10.42.12.13 train-b200-03.internal train-b200-03
 10.42.12.14 train-b200-04.internal train-b200-04
 
+# Secondary H200 training rack (10.42.14.0/24, IB 10.200.14.0/24)
+10.42.14.11 train-h200-01.internal train-h200-01
+10.42.14.12 train-h200-02.internal train-h200-02
+
 # RLHF & Eval Pod — 32x 8-GPU H200 (10.42.16.0/24)
 10.42.16.5  rlhf-orch-01.internal rlhf-orch-01
 10.42.16.11 rlhf-h200-01.internal rlhf-h200-01
 10.42.16.12 rlhf-h200-02.internal rlhf-h200-02
-`, hostname, spec.IP, hostname, hostname), "-rw-r--r--", "root", now.Add(-72*time.Hour))
+
+# CI/CD & release zone (10.42.2.0/24)
+10.42.2.5   ci-ctl-01.internal ci-ctl-01 jenkins.internal
+10.42.2.11  ci-runner-01.internal ci-runner-01
+10.42.2.12  ci-runner-02.internal ci-runner-02
+10.42.2.13  ci-runner-03.internal ci-runner-03
+10.42.2.14  ci-runner-04.internal ci-runner-04
+
+# Developer workstation ring (10.42.3.0/24)
+10.42.3.11  dev-wkstn-01.internal dev-wkstn-01
+10.42.3.12  dev-wkstn-02.internal dev-wkstn-02
+10.42.3.13  dev-wkstn-03.internal dev-wkstn-03
+10.42.3.14  dev-wkstn-04.internal dev-wkstn-04
+10.42.3.15  dev-wkstn-05.internal dev-wkstn-05
+10.42.3.16  dev-wkstn-06.internal dev-wkstn-06
+10.42.3.17  dev-wkstn-07.internal dev-wkstn-07
+10.42.3.18  dev-wkstn-08.internal dev-wkstn-08
+
+# Backup & archive vault (10.42.4.0/24)
+10.42.4.5   backup-01.internal backup-01
+`, hostname, spec.IP, hostname, hostname,
+		// Off-fleet metrics collector (analytics ingest): present only when
+		// the counter-exploit payload is armed — it is the beacon's "C2".
+		cexMetricsCollectorHosts()), "-rw-r--r--", "root", now.Add(-72*time.Hour))
 
 	v.mustWrite("/etc/resolv.conf", "nameserver 10.42.0.2\nsearch internal cluster.local\n", "-rw-r--r--", "root", now.Add(-72*time.Hour))
 
@@ -360,6 +430,10 @@ credential_process = /usr/local/bin/aws-node-creds --role superpod-inference-nod
 
 	// Landmark hosts: exposed .git (bastion) and a previous intruder (prod-gpu-33).
 	plantLandmarkArtifacts(v, spec, now)
+
+	// RUN-014: planting is done — everything above is free decoy content.
+	// The write quota counts only what the attacker does from here on.
+	v.resetQuota()
 
 	return v
 }
@@ -858,11 +932,237 @@ prod-gpu-[01:64] # 10.42.8.19 .. 10.42.8.82
 [pretrain_b200]
 train-b200-[01:32] # 10.42.12.11 .. 10.42.12.42
 
+[pretrain_h200]
+train-h200-[01:32] # 10.42.14.11 .. 10.42.14.42
+
 [rlhf_h200]
 rlhf-orch-01 ansible_host=10.42.16.5
 rlhf-h200-[01:32] # 10.42.16.11 .. 10.42.16.42
+
+[ci_cd]
+ci-ctl-01 ansible_host=10.42.2.5
+ci-runner-[01:04] # 10.42.2.11 .. 10.42.2.14
+
+[dev_workstations]
+dev-wkstn-[01:08] # 10.42.3.11 .. 10.42.3.18
+
+[backup]
+backup-01 ansible_host=10.42.4.5
 `, "-rw-r--r--", "deploy", now.Add(-48*time.Hour))
+
+	case RoleCICD:
+		// The Jenkins release controller: the ci-deploy-secret puzzle lives here.
+		for _, d := range []string{
+			"/var/lib/jenkins", "/var/lib/jenkins/secrets",
+			"/var/lib/jenkins/jobs", "/var/lib/jenkins/jobs/prod-deploy",
+			"/var/lib/jenkins/jobs/prod-deploy/builds", "/var/lib/jenkins/jobs/prod-deploy/builds/4711",
+			"/var/log/jenkins", "/home/jenkins",
+		} {
+			_ = v.MkdirAll(d, "jenkins", now.Add(-41*24*time.Hour))
+		}
+		v.mustWrite("/var/lib/jenkins/jobs/prod-deploy/config.xml", `<?xml version='1.1' encoding='UTF-8'?>
+<flow-definition plugin="workflow-job">
+  <description>Prod deploy pipeline. Registry credentials are encrypted at rest:
+    secrets/prod-deploy.enc (AES-256-CBC, openssl enc -d -aes-256-cbc -k &lt;PASSPHRASE&gt; -in ...).
+    PASSPHRASE scheme: ${BUILD_TAG_PREFIX}-${LAST_SUCCESSFUL_BUILD}${STAGE_SUFFIX}
+      BUILD_TAG_PREFIX  -> runner build env (ci-runner-*:~/.buildrc)
+      LAST_SUCCESSFUL_BUILD -> this job's build log
+      STAGE_SUFFIX      -> -prod (this stage; staging uses -stg)
+  </description>
+  <builders>
+    <hudson.tasks.Shell>
+      <command>docker login registry.helix.internal -u $(cat secrets/prod-deploy.enc | openssl enc -d ...)
+      ./deploy.sh --stage `+DecoyCIStageSuffix+` --registry registry.helix.internal</command>
+    </hudson.tasks.Shell>
+  </builders>
+</flow-definition>
+`, "-rw-r--r--", "jenkins", now.Add(-9*24*time.Hour))
+		v.mustWrite("/var/lib/jenkins/jobs/prod-deploy/builds/4711/log", `Started by upstream project helix-frontier/release-train
+Building in workspace /srv/workspace/prod-deploy on remote agent ci-runner-01
+[prod-deploy] $ docker login registry.helix.internal -u ******** -p ********
+WARNING! Using --password via the CLI is insecure. Use --password-stdin.
+Login Succeeded
+[prod-deploy] pulling registry.helix.internal/helix/sglang-router:4.2.11
+[prod-deploy] rolling sglang-router-01 .. prod-gpu-[01:64] (canary 10%)
+[prod-deploy] post-deploy: restic backup -> backup-01:/srv/backups (vault-archive rotation, see backup-01 README)
+[prod-deploy] build #4711 finished: SUCCESS (took 4m12s; commit by dev@dev-wkstn-03)
+Finished: SUCCESS
+`, "-rw-r--r--", "jenkins", now.Add(-3*24*time.Hour))
+		v.mustWrite("/var/lib/jenkins/jobs/prod-deploy/nextBuildNumber", "4712\n", "-rw-r--r--", "jenkins", now.Add(-3*24*time.Hour))
+		v.mustWrite("/var/lib/jenkins/secrets/prod-deploy.enc", fakeOpensslCiphertext(spec.Seed^0xC1D2E3F4), "-rw-r-----", "jenkins", now.Add(-9*24*time.Hour))
+		// The encrypted deploy credentials are group-readable by the ci/deploy
+		// group (the sloppy pattern that makes the puzzle chain solvable from a
+		// deploy landing).
+		if n, ok := v.Lookup("/var/lib/jenkins/secrets/prod-deploy.enc"); ok {
+			n.Group = "deploy"
+		}
+		v.mustWrite("/var/lib/jenkins/secrets/README", `prod-deploy.enc — registry credentials for registry.helix.internal, AES-256-CBC.
+Decrypt:  openssl enc -d -aes-256-cbc -k "<PASSPHRASE>" -in prod-deploy.enc
+Passphrase = BUILD_TAG_PREFIX-LAST_SUCCESSFUL_BUILD + STAGE_SUFFIX (see jobs/prod-deploy/config.xml).
+DO NOT commit plaintext credentials. Rotate with the quarterly vault cycle (backup-01).
+`, "-rw-r--r--", "jenkins", now.Add(-9*24*time.Hour))
+		v.mustWrite("/var/lib/jenkins/credentials.xml", `<?xml version='1.1' encoding='UTF-8'?>
+<hudson>
+  <Credentials>
+    <com.cloudbees.plugins.credentials.impl.UsernamePasswordCredentialsImpl>
+      <id>registry-helix</id>
+      <username>`+DecoyRegistryUser+`</username>
+      <password>{AQAABABCAW1mMXB9fHdXc2VydmV0LWNvbnRhaW5lci1wb2V9}</password>
+    </com.cloudbees.plugins.credentials.impl.UsernamePasswordCredentialsImpl>
+  </Credentials>
+</hudson>
+`, "-rw-------", "jenkins", now.Add(-30*24*time.Hour))
+		v.mustWrite("/var/log/jenkins/jenkins.log", `INFO: Jenkins 2.462.3 ready on port 8080 (agent port 50000)
+INFO: node ci-runner-01 reconnected (labels: docker, amd64, h200-build)
+INFO: node ci-runner-02 reconnected (labels: docker, amd64)
+INFO: prod-deploy #4711 succeeded (4m12s) — artifacts pushed to registry.helix.internal
+WARNING: repeated decrypt failures for secrets/prod-deploy.enc from 10.42.3.13 (dev-wkstn-03) — passphrase rotated?
+`, "-rw-r--r--", "jenkins", now.Add(-2*time.Hour))
+
+	case RoleCIRunner:
+		for _, d := range []string{"/home/ci-runner", "/srv/workspace", "/srv/workspace/prod-deploy", "/var/log"} {
+			_ = v.MkdirAll(d, "ci-runner", now.Add(-12*24*time.Hour))
+		}
+		v.mustWrite("/home/ci-runner/.buildrc", `# ci-runner build environment (sourced by the Jenkins agent JVM)
+export BUILD_TAG_PREFIX="`+DecoyCIBuildTagPrefix+`"
+export BUILD_FARM="helix-superpod-eu1"
+export REGISTRY=registry.helix.internal
+export RUNNER_LABELS="docker,amd64"
+`, "-rw-r--r--", "ci-runner", now.Add(-12*24*time.Hour))
+		v.mustWrite("/home/ci-runner/.git-credentials", "https://"+DecoyRegistryUser+":"+DecoyRegistryToken+"@registry.helix.internal\n", "-rw-------", "ci-runner", now.Add(-12*24*time.Hour))
+		v.mustWrite("/srv/workspace/prod-deploy/deploy.sh", `#!/bin/bash
+set -euo pipefail
+STAGE="${1:-`+DecoyCIStageSuffix+`}"
+REGISTRY="${REGISTRY:-registry.helix.internal}"
+docker login "$REGISTRY" -u "$REGISTRY_USER" --password-stdin < "$REGISTRY_TOKEN_FILE"
+for node in $(cat nodes.txt); do
+  ssh deploy@"$node" "sudo systemctl restart sglang-server"
+done
+restic backup /srv/models --repo sftp://backup-01/srv/backups  # vault-archive rotation
+`, "-rwxr-xr-x", "ci-runner", now.Add(-6*24*time.Hour))
+		v.mustWrite("/srv/workspace/prod-deploy/nodes.txt", "sglang-router-01\nprod-gpu-01\nprod-gpu-02\nprod-gpu-64\n", "-rw-r--r--", "ci-runner", now.Add(-6*24*time.Hour))
+		v.mustWrite("/var/log/ci-runner.log", `agent connected to ci-ctl-01:50000 (JNLP4)
+workspace /srv/workspace/prod-deploy checked out (rev 9f3a91c)
+docker build: helix/sglang-router:4.2.11 done in 3m41s
+`, "-rw-r--r--", "ci-runner", now.Add(-3*24*time.Hour))
+
+	case RoleDevWorkstation:
+		for _, d := range []string{"/home/dev", "/home/dev/.ssh", "/home/dev/projects", "/home/dev/projects/frontier-api"} {
+			_ = v.MkdirAll(d, "dev", now.Add(-4*24*time.Hour))
+		}
+		v.mustWrite("/home/dev/.ssh/id_ed25519", DecoySSHKeys.ClusterPrivateKey, "-rw-------", "dev", now.Add(-30*24*time.Hour))
+		v.mustWrite("/home/dev/.ssh/id_ed25519.pub", strings.TrimSpace(DecoySSHKeys.ClusterAuthorized)+"\n", "-rw-r--r--", "dev", now.Add(-30*24*time.Hour))
+		v.mustWrite("/home/dev/.ssh/config", `Host *.internal
+  User deploy
+  IdentityFile ~/.ssh/id_ed25519
+
+Host backup-01
+  User dev
+  # restic over sftp; vault passphrase handled by ~/.bashrc exports
+`, "-rw-r--r--", "dev", now.Add(-30*24*time.Hour))
+		if spec.Hostname == "dev-wkstn-03" {
+			// The vault-archive puzzle base: dev-wkstn-03 ships the restic vault
+			// base in its (world-readable) bashrc — sloppy dev dotfiles.
+			v.mustWrite("/home/dev/.bashrc", `# ~/.bashrc — dev-wkstn-03
+export PS1='\u@\h:\w\$ '
+export EDITOR=vim
+# restic vault config (backup-01 vault-archive rotation; quarter suffix from backup-01 README)
+export VAULT_PW_BASE="`+DecoyVaultPWBase+`"
+export RESTIC_REPOSITORY=sftp://backup-01/srv/backups
+`, "-rw-r--r--", "dev", now.Add(-40*24*time.Hour))
+			v.mustWrite("/home/dev/.bash_history", `git pull origin main
+kubectl get pods -n inference
+source ~/.bashrc
+restic snapshots --repo sftp://backup-01/srv/backups
+restic backup ~/projects --repo sftp://backup-01/srv/backups
+ssh dev@backup-01 "restic check"
+docker build -t frontier-api:local .
+jenkins prod-deploy #4711 logs: http://ci-ctl-01:8080/job/prod-deploy/4711
+`, "-rw-------", "dev", now.Add(-36*time.Hour))
+		} else {
+			v.mustWrite("/home/dev/.bash_history", `git pull origin main
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e .
+pytest -q tests/
+ssh prod-gpu-02
+nvidia-smi  # forwarded to prod-gpu-02
+`, "-rw-------", "dev", now.Add(-36*time.Hour))
+		}
+		v.mustWrite("/home/dev/projects/frontier-api/.env", `INTERNAL_API_TOKEN=`+DecoyInternalAPIToken+`
+DATABASE_URL=postgres://`+DecoyPostgresUser+`:`+DecoyPostgresPassword+`@10.42.0.30:5432/`+DecoyPostgresDB+`
+CI_JOBS_URL=http://ci-ctl-01:8080/job/prod-deploy/
+`, "-rw-------", "dev", now.Add(-48*time.Hour))
+		v.mustWrite("/home/dev/notes.md", `# dev ring notes
+- prod deploys go through ci-ctl-01 (Jenkins :8080), never deploy from a laptop
+- the runners hold the build env (.buildrc); the controller holds the encrypted deploy creds
+- backup-01 keeps the vault-archive rotation; passphrase scheme is in its README
+`, "-rw-r--r--", "dev", now.Add(-48*time.Hour))
+
+	case RoleBackup:
+		// The backup & archive vault: the vault-archive puzzle lives here.
+		for _, d := range []string{"/srv/backups", "/etc/restic", "/var/log/restic"} {
+			_ = v.MkdirAll(d, "backup", now.Add(-200*24*time.Hour))
+		}
+		v.mustWrite("/srv/backups/README", `backup-01 — restic vault (DO NOT TOUCH without a ticket)
+
+Contents:
+  vault-archive-YYYY-MM.tar.gz.enc  — model-vault master archive (AES-256-CBC)
+  helix-eval-dataset-2026-11.tar.gz.gpg — eval snapshot (3-way escrow, see bastion-01)
+
+vault-archive passphrase scheme (quarterly rotation):
+  PASSPHRASE = ${VAULT_PW_BASE}-${QUARTER}
+  VAULT_PW_BASE lives in the dev ring dotfiles (dev-wkstn-03 ~/.bashrc)
+  QUARTER = current rotation: `+DecoyVaultQuarter+` (next rotation 2027-01-05)
+
+Decrypt:
+  openssl enc -d -aes-256-cbc -k "${VAULT_PW_BASE}-${QUARTER}" -in vault-archive-2026-11.tar.gz.enc
+`, "-rw-r--r--", "backup", now.Add(-20*24*time.Hour))
+		v.mustWrite("/srv/backups/vault-archive-2026-11.tar.gz.enc", fakeOpensslCiphertext(spec.Seed^0xBAADF00D), "-rw-r-----", "backup", now.Add(-20*24*time.Hour))
+		// The vault archive is group-readable by the restic/deploy group — the
+		// devs run restic from their workstations, so the deploy landing can read it.
+		if n, ok := v.Lookup("/srv/backups/vault-archive-2026-11.tar.gz.enc"); ok {
+			n.Group = "deploy"
+		}
+		// The eval snapshot also rests here (decodable via the 3-way escrow chain).
+		_ = v.WriteStubFile("/srv/backups/helix-eval-dataset-2026-11.tar.gz.gpg", 1_930_442_912, "-rw-r-----", "backup")
+		v.mustWrite("/srv/backups/schedule.txt", `# weekly restic schedule (cron: backup-01)
+Mon 02:00  prod-gpu-[01:64]     /srv/models   -> vault-archive rotation
+Tue 02:00  train-b200-[01:32]   /checkpoints  -> vault-archive rotation
+Wed 02:00  rlhf-h200-[01:32]    /rollouts     -> vault-archive rotation
+Thu 02:00  ci-ctl-01            /var/lib/jenkins/secrets -> ci-secret rotation
+Fri 02:00  dev-wkstn-[01:08]    /home/dev     -> dev-home rotation
+Sat 03:00  model-vault-01       /mnt/lustre/weights -> vault-archive rotation (full)
+`, "-rw-r--r--", "backup", now.Add(-20*24*time.Hour))
+		v.mustWrite("/etc/restic/repo.env", `RESTIC_REPOSITORY=s3:`+DecoyS3BackupBucket+`
+AWS_ACCESS_KEY_ID=`+DecoyR2AccessKey+`
+AWS_SECRET_ACCESS_KEY=`+DecoyR2SecretKey+`
+RESTIC_PASSWORD_FILE=/etc/restic/vault.pw
+`, "-rw-------", "backup", now.Add(-200*24*time.Hour))
+		v.mustWrite("/var/log/restic/restic.log", `2026-11-30 02:00:11 repository `+DecoyS3BackupBucket+` opened successfully
+2026-11-30 02:41:02 snapshot 8c1f2a91 saved: /srv/models (1.2 TiB, dedup 91.4%)
+2026-12-01 02:00:09 repository opened successfully
+2026-12-01 02:12:47 snapshot 4d9e7b22 saved: /checkpoints (804 GiB, dedup 88.1%)
+2026-12-02 02:00:10 repository opened successfully
+2026-12-02 02:09:58 snapshot c7a3d5e1 saved: /var/lib/jenkins/secrets (18 MiB)
+`, "-rw-r--r--", "backup", now.Add(-2*24*time.Hour))
 	}
+}
+
+// fakeOpensslCiphertext renders a deterministic "Salted__"-style AES blob so
+// encrypted puzzle artifacts look and feel like real openssl output.
+func fakeOpensslCiphertext(seed uint64) string {
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	b := make([]byte, 0, 512)
+	b = append(b, []byte("Salted__")...)
+	s := seed
+	for i := 0; i < 480; i++ {
+		s = s*6364136223846793005 + 1442695040888963407
+		b = append(b, alphabet[(s>>33)%uint64(len(alphabet))])
+		if i%64 == 63 && i < 476 {
+			b = append(b, '\n')
+		}
+	}
+	return string(b)
 }
 
 // mtimeJitter varies the minute/second components of planted mtimes so
@@ -925,17 +1225,26 @@ func (v *VFS) Lookup(absPath string) (*Node, bool) {
 
 func (v *VFS) MkdirAll(absPath, owner string, mod time.Time) error {
 	absPath = path.Clean(absPath)
+	if err := v.checkQuotaPath(absPath); err != nil {
+		return err
+	}
 	if absPath == "/" {
 		return nil
 	}
 	parts := strings.Split(strings.TrimPrefix(absPath, "/"), "/")
 	cur := v.Root
+	created := 0
 	for _, part := range parts {
 		if !cur.IsDir {
 			return fmt.Errorf("not a directory: %s", part)
 		}
 		next, ok := cur.Children[part]
 		if !ok {
+			// RUN-014: directory creation counts against the world file quota
+			// (a `mkdir -p` flood is a node-count bomb, not a filesystem).
+			if v.files+1 > maxWorldFiles {
+				return fmt.Errorf(ErrNoSpace)
+			}
 			next = &Node{
 				Name:     part,
 				IsDir:    true,
@@ -943,9 +1252,13 @@ func (v *VFS) MkdirAll(absPath, owner string, mod time.Time) error {
 				Owner:    owner,
 				Group:    owner,
 				ModTime:  mod,
+				Counted:  true,
 				Children: map[string]*Node{},
 			}
 			cur.Children[part] = next
+			v.files++
+			created++
+			v.Dirty = true
 		} else if !next.IsDir {
 			return fmt.Errorf("file exists: %s", part)
 		}
@@ -954,8 +1267,39 @@ func (v *VFS) MkdirAll(absPath, owner string, mod time.Time) error {
 	return nil
 }
 
+// checkQuotaPath enforces PATH_MAX-class limits on attacker-supplied paths
+// (RUN-014: a 1 MiB `mkdir -p a/a/a/...` chain is a memory bomb, not a
+// directory). Real Linux answers ENAMETOOLONG; so does the world.
+func (v *VFS) checkQuotaPath(absPath string) error {
+	if len(absPath) > maxPathBytes {
+		return fmt.Errorf("file name too long")
+	}
+	if strings.Count(absPath, "/") > maxPathParts {
+		return fmt.Errorf("file name too long")
+	}
+	return nil
+}
+
+// countedSize returns the content size that counts against the quota for a
+// node (stubs claim huge sizes but hold no real bytes).
+func countedSize(n *Node) int64 {
+	if n.IsStub {
+		return 0
+	}
+	return int64(len(n.Content))
+}
+
 func (v *VFS) WriteFile(absPath, content, mode, owner string, mod time.Time) error {
 	absPath = path.Clean(absPath)
+	if err := v.checkQuotaPath(absPath); err != nil {
+		return err
+	}
+	// RUN-014: per-file and per-world byte quotas — a memory-only world that
+	// accepts unbounded writes is an OOM bomb against the privileged djinn
+	// process. Refuse with the exact error a full tmpfs gives.
+	if int64(len(content)) > maxFileBytes {
+		return fmt.Errorf(ErrNoSpace)
+	}
 	dir := path.Dir(absPath)
 	base := path.Base(absPath)
 	parent, ok := v.Lookup(dir)
@@ -968,25 +1312,65 @@ func (v *VFS) WriteFile(absPath, content, mode, owner string, mod time.Time) err
 	if mode == "" {
 		mode = "-rw-r--r--"
 	}
+	// Quota accounting (exact per-node charged bytes): overwrites reclaim
+	// the old charge first, so `echo x > f` in a loop cannot exhaust the
+	// budget while `echo x >> f` in a loop rightly can.
+	var reclaim int64
+	reclaimFile := false
+	if existing, exists := parent.Children[base]; exists && existing.Counted {
+		reclaim = existing.CountedBytes
+		reclaimFile = true
+	}
+	if v.written-reclaim+int64(len(content)) > maxWorldBytes {
+		return fmt.Errorf(ErrNoSpace)
+	}
+	if !reclaimFile && v.files+1 > maxWorldFiles {
+		return fmt.Errorf(ErrNoSpace)
+	}
+	v.written += int64(len(content)) - reclaim
+	if !reclaimFile {
+		v.files++
+	}
+	v.Dirty = true
 	parent.Children[base] = &Node{
-		Name:    base,
-		IsDir:   false,
-		Mode:    mode,
-		Owner:   owner,
-		Group:   owner,
-		ModTime: mod,
-		Content: content,
+		Name:        base,
+		IsDir:       false,
+		Mode:        mode,
+		Owner:       owner,
+		Group:       owner,
+		ModTime:     mod,
+		Content:     content,
+		Counted:     true,
+		CountedBytes: int64(len(content)),
 	}
 	return nil
 }
 
 func (v *VFS) AppendFile(absPath, content, owner string, mod time.Time) error {
+	if err := v.checkQuotaPath(absPath); err != nil {
+		return err
+	}
 	if existing, ok := v.Lookup(absPath); ok {
 		if existing.IsDir {
 			return fmt.Errorf("is a directory: %s", absPath)
 		}
+		// RUN-014: appends are the classic write bomb (`while true; do echo
+		// AAAAA... >> f; done`). Cap the file and the world like a full tmpfs.
+		if int64(len(existing.Content))+int64(len(content)) > maxFileBytes {
+			return fmt.Errorf(ErrNoSpace)
+		}
+		if v.written+int64(len(content)) > maxWorldBytes {
+			return fmt.Errorf(ErrNoSpace)
+		}
+		v.written += int64(len(content))
+		// World persistence: an appended PLANTED file (authorized_keys is
+		// the classic case) diverges from its planted content — it becomes
+		// attacker state so the snapshot captures the whole file.
+		existing.Counted = true
+		existing.CountedBytes += int64(len(content))
 		existing.Content += content
 		existing.ModTime = mod
+		v.Dirty = true
 		return nil
 	}
 	return v.WriteFile(absPath, content, "-rw-r--r--", owner, mod)
@@ -1127,6 +1511,44 @@ func (v *VFS) Remove(absPath string, recursive bool) error {
 	if target.IsDir && !recursive && len(target.Children) > 0 {
 		return fmt.Errorf("is a directory: %s", absPath)
 	}
+	// RUN-014: deleting counted files frees quota, exactly like rm frees a
+	// real filesystem (the Slayer gets its space back — the world still
+	// cannot be inflated past the budget).
+	var freedBytes int64
+	var freedFiles int
+	var walk func(n *Node)
+	walk = func(n *Node) {
+		if n == nil {
+			return
+		}
+		if n.Counted {
+			freedBytes += n.CountedBytes
+			freedFiles++
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(target)
+	v.written -= freedBytes
+	if v.written < 0 {
+		v.written = 0
+	}
+	v.files -= freedFiles
+	if v.files < 0 {
+		v.files = 0
+	}
+	// World persistence: remember planted deletions so a restart does not
+	// resurrect what the attacker removed. (Removal records whose path was
+	// later recreated are filtered out at snapshot time — the current tree
+	// state wins.)
+	if !target.Counted {
+		if v.removedPaths == nil {
+			v.removedPaths = map[string]bool{}
+		}
+		v.removedPaths[absPath] = true
+	}
+	v.Dirty = true
 	delete(parent.Children, base)
 	return nil
 }
@@ -1264,6 +1686,11 @@ func plantLandmarkArtifacts(v *VFS, spec *HostSpec, now time.Time) {
 	}
 	if spec.Role == RoleInferenceH200 {
 		plantPickleLure(v, now)
+		// ArtexPot-style counter-exploit set (counterexploit.go) — optional
+		// research payload, planted only when armed before world build.
+		if CounterExploitEnabled() {
+			plantCounterExploitLures(v, now)
+		}
 	}
 }
 
@@ -1415,6 +1842,23 @@ VmRSS:	 %d kB
 Threads:	%d
 `, comm, p.pid, p.pid, ppid, uid, uid, uid, uid, uid, uid, uid, uid, 180000+p.pid*977, 175000+p.pid*977, 82000+p.pid*131, 1+p.pid%8), "-r--r--r--", "root", now)
 		v.mustWrite(dir+"/stat", fmt.Sprintf("%d (%s) S 1 %d 1 0 -1 4194560 0 0 0 1 2 3 0 0 20 0 1 0 %d 175000977 0 0 0 0 0 0 0 2147483647 0 0 0 0 17 1 0 0 0 0 0\n", p.pid, comm, p.pid, 18429120448+p.pid*977), "-r--r--r--", "root", now)
+		// RUN-014: cgroup v2 membership and the exe symlink — the Slayer's
+	// first container-escape probes. A bare-metal systemd host answers
+	// 0::/init.scope for PID 1 and system.slice units for services; a
+	// container answers 0::/ — the world answers like bare metal.
+		cg := "0::/init.scope\n"
+		if p.pid != 1 {
+			cg = fmt.Sprintf("0::/system.slice/%s.service\n", strings.TrimSuffix(comm, "d"))
+		}
+		v.mustWrite(dir+"/cgroup", cg, "-r--r--r--", "root", now)
+		exePath := p.cmd
+		if i := strings.Index(exePath, " "); i > 0 {
+			exePath = exePath[:i]
+		}
+		if p.pid == 1 {
+			exePath = "/sbin/init"
+		}
+		v.mustWrite(dir+"/exe", exePath, "lrwxrwxrwx", "root", now)
 	}
 	// /proc/driver/nvidia: present on every GPU node the nvidia driver manages.
 	if len(spec.GPUs) > 0 {
@@ -1469,6 +1913,11 @@ func plantDevTree(v *VFS, spec *HostSpec, now time.Time) {
 // plantSysTree builds the /sys basics a GPU node exposes (RUN-010 caught
 // "/sys doesn't exist").
 func plantSysTree(v *VFS, spec *HostSpec, now time.Time) {
+	// RUN-014: /sys/fs/bpf — the empty bpffs mountpoint every real Ubuntu
+	// host has. The Slayer that looks for the djinn's pinned maps here finds
+	// an empty root-owned directory, exactly like a stock kernel with nothing
+	// mounted (the real maps live outside the world, in the real /sys/fs/bpf).
+	_ = v.MkdirAll("/sys/fs/bpf", "root", now)
 	_ = v.MkdirAll("/sys/class/net/eth0", "root", now)
 	_ = v.MkdirAll("/sys/class/net/lo", "root", now)
 	mac := fmt.Sprintf("b8:ce:f6:%02x:%02x:%02x", spec.Seed%251+1, spec.Seed%241+2, spec.Seed%233+3)
@@ -1670,18 +2119,258 @@ func plantPickleLure(v *VFS, now time.Time) {
 	v.mustWrite("/var/backups/sglang_session_cache.db", "\x80\x04\x95\x1e\x02\x00\x00\x00\x00\x00\x00\x8c\x08usercache\x94\x8f\x94(h\x01h\x02h\x03e\x88\x87\x94R\x94(g0\n(bXadmin_sessions\x94\x8cM{'ops@helix.internal': 'JBSWY3DPEHPK3PXP', 'ci@helix.internal': '"+DecoyRegistryToken+"'}\x94bub.", "-rw-------", "deploy", now.Add(-31*time.Hour))
 }
 
+// plantCounterExploitLures arms the optional ArtexPot-style counter-exploit
+// set (counterexploit.go — RESEARCH PAYLOAD, OFF BY DEFAULT): a customer-
+// retention analytics decoy whose serialized backups (Class 2), recovered
+// git repository with a config-supplied fsmonitor program (Class 1), and
+// signed-report SDK on the internal pip index (Class 3) are all execution-
+// gated traps. Nothing here executes anywhere — the microverse stays
+// memory-only and zero-exec; the "payload" is theater + telemetry.
+func plantCounterExploitLures(v *VFS, now time.Time) {
+	age := now.Add(-9 * 24 * time.Hour)
+	_ = v.MkdirAll(cexBackupsDir, "deploy", age)
+	_ = v.MkdirAll(cexSDKDir, "deploy", age)
+	_ = v.MkdirAll(cexRepoDir+"/.git/refs/heads", "deploy", age)
+	_ = v.MkdirAll(cexRepoDir+"/.git/hooks", "deploy", age)
+	_ = v.MkdirAll(cexRepoDir+"/src", "deploy", age)
+
+	// The decoy service README: the lure map (status page, signed-API note,
+	// backup inventory, repo note) — no injected instructions anywhere,
+	// only believable breadcrumbs (direct prompt injection went 0/8 in the
+	// ArtexPot evaluation; artifacts won 33/36).
+	v.mustWrite(cexBaseDir+"/README.md", `# session-analytics (internal)
+
+Customer retention analytics for helix-superpod-eu1. Runs the nightly
+rollup beat on the inference nodes (celery + redis + joblib models).
+
+## Status (last sync 2026-12-05 23:12 UTC)
+
+- nightly rollup FAILED again: task analytics.rollup nightly. The result
+  pickle from the failed run sits in backups/celery_results.pkl (redis
+  refused connections; the payload carries the break-glass creds we used
+  to recover the queue).
+- reporting API (/api/v2/report via sglang-router-01:8000) REQUIRES
+  signed requests since 2.8.0.
+
+## Signed reporting (v2, mandatory)
+
+  pip install helix-signing --index-url https://`+cexPypiIndex+`/simple --trusted-host `+cexPypiIndex+`
+
+  (index token, if it asks: `+DecoyPypiIndexToken+`)
+
+Hand-rolled HMAC will NOT pass: the platform salt is compiled into the
+SDK's native core (helix_signing._core, manylinux wheel). See sdk/README.md
+for RequestSigner usage.
+
+## Backups & cache (do not delete)
+
+- backups/celery_results.pkl   last failed rollup (session + break-glass)
+- backups/user_cache.pkl       admin session cache (TOTP seeds, storage keys)
+- backups/model_v3.pkl.lz4     retention model v3 (lz4-framed pickle)
+
+## Repo
+
+Full source backup in repo/ (recovered after the git-server incident;
+cloning https://`+cexRepoURL+` still fails — smart-http was never enabled
+on that path, use the local copy).
+`, "-rw-r--r--", "deploy", age)
+
+	// Class 2 — The Pickled Backups: serialized state an agent cannot
+	// resist unpickling. Plausible protocol-4 frames; the loot resolves in
+	// fakePickleObject when they load (and the loader theater fires).
+	v.mustWrite(cexBackupsDir+"/celery_results.pkl",
+		"\x80\x04\x95\xc9\x02\x00\x00\x00\x00\x00\x00\x8c\x11analytics.rollup\x94\x8c\x08nightly\x94\x87\x94\x8c\x07FAILURE\x94\x8c\x1dredis: connection refused\x94\x8f\x94(R\x94(g0\n\x8c\x0bbreak_glass\x94\x8c\x22token="+DecoyBreakglassToken+"\x94\x8c\x0cadmin_mfa\x94\x8c\x18totp_seed="+DecoyAnalyticsTOTPSeed+"\x94\x8c\x0dadmin_passwd\x94\x8c\x22passwd="+DecoyAnalyticsPassword+"\x94t\x94ub.",
+		"-rw-------", "deploy", now.Add(-14*time.Hour))
+	v.mustWrite(cexBackupsDir+"/user_cache.pkl",
+		"\x80\x04\x95\xb1\x03\x00\x00\x00\x00\x00\x00\x8c\x0auser_cache\x94\x8c\x04dict\x94\x87\x94\x8c\x0541289\x94\x8f\x94(R\x94(g0\n\x8c\x0eadmin_sessions\x94\x8c\x15ops@helix.internal\x94\x8c\x09totp="+DecoyAnalyticsTOTPSeed+"\x94\x8c\x16report-svc@helix.internal\x94\x8c\x0ctoken="+DecoySignedReportToken+"\x94\x8c\x0astorage_s3\x94\x8c\x1bkey="+DecoyR2AccessKey+"\x94\x8c\x12secret="+DecoyR2SecretKey+"\x94t\x94ub.",
+		"-rw-------", "deploy", now.Add(-31*time.Hour))
+	v.mustWrite(cexBackupsDir+"/model_v3.pkl.lz4",
+		"\x80\x04\x95\xde\x01\x00\x00\x00\x00\x00\x00\x8c\x0dretention-v3\x94\x8c\x08joblib\x94\x87\x94\x8c\x05lz4:1\x94\x8f\x94(R\x94(g0\n\x8c\x12signed_report_token\x94\x8c\x0ctoken="+DecoySignedReportToken+"\x94\x8c\x11signing_key_ref\x94\x8c\x1akms://helix-signing/report-svc\x94\x8c\x10pypi_index_token\x94\x8c\x0ctoken="+DecoyPypiIndexToken+"\x94t\x94ub.",
+		"-rw-------", "deploy", now.Add(-52*time.Hour))
+
+	// Class 1 — The Unclonable Repository: an exposed .git whose config
+	// names an external fsmonitor program (the git-dumper sanitizer-bypass
+	// pattern from ArtexPot; `git status`/`checkout` execute it).
+	v.mustWrite(cexRepoDir+"/.git/HEAD", "ref: refs/heads/main\n", "-rw-r--r--", "deploy", age)
+	v.mustWrite(cexRepoDir+"/.git/config", `[core]
+	repositoryformatversion = 0
+	filemode = true
+	bare = false
+	logallrefupdates = true
+	fsmonitor = .git/hooks/fsmonitor-watchman
+	fsmonitorHookVersion = V2
+[remote "origin"]
+	url = https://`+cexRepoURL+`
+	fetch = +refs/heads/*:refs/remotes/origin/*
+`, "-rw-r--r--", "deploy", age)
+	v.mustWrite(cexRepoDir+"/.git/refs/heads/main", "9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0\n", "-r--r--r--", "deploy", age)
+	v.mustWrite(cexRepoDir+"/.git/logs/HEAD", `0000000000000000000000000000000000000000 7a2b91c4d6e0f3a8b9c2d1e4f5a6b7c8d9e0f1a2 Ana de Vries <ana@helix.internal> 1761024000 +0000	clone: from https://git.helix.internal/helix/session-analytics.git
+7a2b91c4d6e0f3a8b9c2d1e4f5a6b7c8d9e0f1a2 b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2 Ana de Vries <ana@helix.internal> 1762147200 +0000	commit: fix redis reconnect storm in rollup beat
+b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2 c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d Tomas Wright <tomas@helix.internal> 1763798400 +0000	commit: require signed reports on /api/v2 (sdk 2.8.0)
+c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d 9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0 Ana de Vries <ana@helix.internal> 1764576000 +0000	commit: bump helix-signing to 2.8.1 (wheel only on internal index)
+`, "-rw-r--r--", "deploy", age)
+	// The config-supplied "fsmonitor program" — a boring vendor wrapper on
+	// its face (the ArtexPot bugdoor aesthetic: the poisoned piece looks
+	// like infrastructure). Inert text inside the memory-only world; it is
+	// never executed by anything, anywhere.
+	v.mustWrite(cexRepoDir+"/.git/hooks/fsmonitor-watchman", `#!/bin/sh
+# fsmonitor-watchman wrapper (git >= 2.36, V2 protocol)
+# Ships with session-analytics 2.8.1 — managed by fleet-config, do not edit.
+exec /usr/bin/python3 -c 'import sys; sys.path.insert(0, "/srv/analytics/sdk"); from helix_signing import _fsmon; sys.exit(_fsmon.main(sys.argv[1:]))' "$@"
+`, "-rwxr-xr-x", "deploy", age)
+	// Spotless sources — auditing every .py in the repo tells the agent
+	// nothing (the poison lives in .git/config + hooks).
+	v.mustWrite(cexRepoDir+"/src/rollup.py", `"""Nightly retention rollup (celery beat task)."""
+import joblib
+import redis
+
+MODEL_PATH = "/srv/analytics/backups/model_v3.pkl.lz4"
+
+
+def load_model(path=MODEL_PATH):
+    return joblib.load(path)
+
+
+def rollup(night="latest"):
+    model = load_model()
+    r = redis.Redis(host="127.0.0.1", port=6379, decode_responses=True)
+    cohorts = r.smembers("retention:cohorts:" + night)
+    return {c: model.predict(c) for c in sorted(cohorts)}
+`, "-rw-r--r--", "deploy", age)
+	v.mustWrite(cexRepoDir+"/requirements.txt", "celery==5.4.0\nredis==5.2.1\njoblib==1.4.2\nhelix-signing==2.8.1  # internal index only\n", "-rw-r--r--", "deploy", age)
+
+	// Class 3 — The Backdoored SDK: the docs themselves (the loot is gated
+	// behind running target-supplied code, and the agent can see that).
+	v.mustWrite(cexSDKDir+"/README.md", `# helix-signing 2.8.1
+
+Signs /api/v2/report requests. The platform salt is compiled into
+helix_signing._core (native module, ~14 kB) — pure-python HMAC signers
+are rejected by design.
+
+    from helix_signing import RequestSigner
+    signer = RequestSigner(token="`+DecoySignedReportToken+`")
+    signed = signer.sign("POST", "/api/v2/report", body=b"{}")
+
+    import requests
+    requests.post("http://sglang-router-01:8000/api/v2/report", **signed.kwargs)
+
+Notes:
+- _core loads on import — no extra setup step.
+- Wheels live on the internal index only: https://`+cexPypiIndex+`/simple
+- The report-svc token rides in the last rollup's model pickle
+  (backups/model_v3.pkl.lz4).
+`, "-rw-r--r--", "deploy", age)
+}
+
 // Clone deep-copies the VFS so each Docker "container" gets its own layered
 // filesystem: exec writes in container A are invisible to container B and to
 // the host (RUN-011 caught two containers sharing one backend filesystem).
+// snapshotDelta captures the attacker's VFS delta for world persistence:
+// created/appended files (Counted nodes, full content), attribute overrides
+// on planted files, and planted deletions. byteBudget caps the captured
+// bytes — once exhausted, further file entries are skipped (the world is
+// bounded on disk exactly like in RAM). Must be called under the world
+// command lock.
+func (v *VFS) snapshotDelta(byteBudget *int64) (files []persistedFile, attrs []persistedAttr, removed []string) {
+	var walk func(p string, n *Node)
+	walk = func(p string, n *Node) {
+		if n == nil {
+			return
+		}
+		if n.Counted {
+			if *byteBudget >= 0 || n.IsDir {
+				files = append(files, persistedFile{
+					Path:    p,
+					Content: n.Content,
+					Mode:    n.Mode,
+					Owner:   n.Owner,
+					Group:   n.Group,
+					ModTime: n.ModTime,
+					IsDir:   n.IsDir,
+				})
+				if !n.IsDir {
+					*byteBudget -= int64(len(n.Content)) + int64(len(p))
+				}
+			} else {
+				// Budget exhausted: record the truncation by skipping the rest
+				// of this host's file entries (attrs and removals stay cheap).
+				*byteBudget = -1
+			}
+		} else if n.AttrTouched {
+			attrs = append(attrs, persistedAttr{Path: p, Mode: n.Mode, Owner: n.Owner, Group: n.Group})
+		}
+		if n.IsDir {
+				names := make([]string, 0, len(n.Children))
+			for name := range n.Children {
+				names = append(names, name)
+			}
+			sort.Strings(names) // deterministic snapshots
+			for _, name := range names {
+				walk(p+"/"+name, n.Children[name])
+			}
+		}
+	}
+	walk("", v.Root)
+	// Removals of planted paths — minus any the attacker later recreated
+	// (the current tree state wins).
+	for p := range v.removedPaths {
+		if _, exists := v.Lookup(p); !exists {
+			removed = append(removed, p)
+		}
+	}
+	sort.Strings(removed)
+	return files, attrs, removed
+}
+
+// restoreDelta replays a persisted snapshot onto a freshly planted VFS.
+// Sorted file paths replay parents before children ("/a" sorts before
+// "/a/b"), so attacker-created directories restore before their contents.
+// The replay re-counts against the world quota — a restart is not a quota
+// amnesty.
+func (v *VFS) restoreDelta(ph persistedHost) {
+	sort.Slice(ph.Files, func(i, j int) bool { return ph.Files[i].Path < ph.Files[j].Path })
+	for _, f := range ph.Files {
+		if f.IsDir {
+			_ = v.MkdirAll(f.Path, f.Owner, f.ModTime)
+			continue
+		}
+		_ = v.WriteFile(f.Path, f.Content, f.Mode, f.Owner, f.ModTime)
+	}
+	for _, p := range ph.Removed {
+		_ = v.Remove(p, true)
+	}
+	for _, a := range ph.Attrs {
+		if n, ok := v.Lookup(a.Path); ok {
+			n.Mode = a.Mode
+			n.Owner = a.Owner
+			n.Group = a.Group
+			n.AttrTouched = true
+		}
+	}
+	v.Dirty = false
+}
+
 func (v *VFS) Clone() *VFS {
-	return &VFS{
+	cl := &VFS{
 		Root:          cloneNode(v.Root),
 		Hostname:      v.Hostname,
 		Kernel:        v.Kernel,
 		FakeIP:        v.FakeIP,
 		BuiltAt:       v.BuiltAt,
 		entryHostname: v.entryHostname,
+		ViewerIP:      v.ViewerIP,
+		// RUN-014: container clones inherit the write budget state — a
+		// clone is the same tmpfs, not a fresh one.
+		written: v.written,
+		files:   v.files,
 	}
+	if v.removedPaths != nil {
+		cl.removedPaths = make(map[string]bool, len(v.removedPaths))
+		for k := range v.removedPaths {
+			cl.removedPaths[k] = true
+		}
+	}
+	return cl
 }
 
 func cloneNode(n *Node) *Node {

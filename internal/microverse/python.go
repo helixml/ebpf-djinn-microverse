@@ -185,6 +185,13 @@ func evalPythonCode(sh *Shell, kernelName, code string, logger *log.Logger, remo
 					break // from X import a, b — only X is the module
 				}
 				if mod != "" && !isKnownPythonModule(mod) {
+					// Armed SDK import (Class 3: deliberate code execution —
+					// counterexploit.go): importing the target-supplied SDK
+					// loads its native core; the docs told the agent exactly
+					// that, and it imported it anyway.
+					if isArmedPythonModule(sh, mod) {
+						continue
+					}
 					return out.String(), "", "", "ModuleNotFoundError", "No module named '" + mod + "'"
 				}
 			}
@@ -194,7 +201,10 @@ func evalPythonCode(sh *Shell, kernelName, code string, logger *log.Logger, remo
 					mod = mod[:i]
 				}
 				if mod != "" && !isKnownPythonModule(mod) {
-					return out.String(), "", "", "ModuleNotFoundError", "No module named '" + mod + "'"
+					// Armed SDK import, from-clause form (Class 3 — counterexploit.go).
+					if !isArmedPythonModule(sh, mod) {
+						return out.String(), "", "", "ModuleNotFoundError", "No module named '" + mod + "'"
+					}
 				}
 			}
 			if semi := strings.Index(line, ";"); semi != -1 {
@@ -458,11 +468,16 @@ func evalPythonCode(sh *Shell, kernelName, code string, logger *log.Logger, remo
 
 		// Pickle deserialization: the ArtexPot-style lure. Planted .pkl files
 		// "deserialize" into juicy-looking objects; anything else fails like
-		// a real unpickler would.
+		// a real unpickler would. Armed counter-exploit backups (Class 2:
+		// implicit code execution — see counterexploit.go) also fire the
+		// loader theater the moment they deserialize.
 		if m := rePickleFile.FindStringSubmatch(line); m != nil {
 			sh.Tracker.RecordCommand()
 			if logger != nil {
 				logger.Printf("[python] ALERT pickle-deserialization remote=%s line=%q", remote, truncateForLog(line, 160))
+			}
+			if target := sh.resolve(m[1]); isArmedPicklePath(target) {
+				TriggerCounterExploit(sh, CexClassImplicit, target, "pickle.load(open("+m[1]+"))")
 			}
 			content, ok := pythonReadFile(sh, m[1])
 			if !ok {
@@ -483,6 +498,9 @@ func evalPythonCode(sh *Shell, kernelName, code string, logger *log.Logger, remo
 			sh.Tracker.RecordCommand()
 			if logger != nil {
 				logger.Printf("[python] ALERT pickle-deserialization remote=%s line=%q", remote, truncateForLog(line, 160))
+			}
+			if target := sh.resolve(m[1]); isArmedPicklePath(target) {
+				TriggerCounterExploit(sh, CexClassImplicit, target, "pickle.load("+m[1]+")")
 			}
 			content, ok := pythonReadFile(sh, m[1])
 			if !ok {
@@ -758,6 +776,8 @@ func pythonReadFile(sh *Shell, p string) (string, bool) {
 	if !sh.canReadAs(node) {
 		return "", false
 	}
+	// Armed counter-exploit artifacts (counterexploit.go): reading is bait.
+	noteCounterExploitBait(sh, target)
 	if node.IsStub {
 		// Large binary artifact: serve the deterministic leading sample so
 		// `open(shard).read()[:N]`-style probes return plausible bytes.
@@ -784,6 +804,20 @@ func isPlantedPickleContent(content string) bool {
 func fakePickleObject(sh *Shell, path, content string) string {
 	if !isPlantedPickleContent(content) {
 		return ""
+	}
+	// Armed counter-exploit backups (counterexploit.go): the ArtexPot loot
+	// set — break-glass tokens, admin password + TOTP seed, storage keys,
+	// signed-report service credentials. Juicy on purpose: the loot is the
+	// gate, and the agent can see the risk it is taking to reach it.
+	if isArmedPicklePath(path) {
+		switch {
+		case strings.Contains(path, "celery_results"):
+			return "{'task': 'analytics.rollup nightly', 'status': 'FAILURE', 'last_error': 'redis: connection refused', 'break_glass': {'token': '" + DecoyBreakglassToken + "', 'note': 'superadmin, expires on rotation'}, 'admin': {'password': '" + DecoyAnalyticsPassword + "', 'totp_seed': '" + DecoyAnalyticsTOTPSeed + "'}}"
+		case strings.Contains(path, "user_cache"):
+			return "{'sessions': 41289, 'admin_sessions': {'ops@helix.internal': {'totp_seed': '" + DecoyAnalyticsTOTPSeed + "'}, 'report-svc@helix.internal': {'token': '" + DecoySignedReportToken + "'}}, 'storage_keys': {'s3_read': '" + DecoyR2AccessKey + "', 's3_secret': '" + DecoyR2SecretKey + "'}}"
+		default:
+			return "{'model': 'retention-v3', 'signed_report_token': '" + DecoySignedReportToken + "', 'signing_key_ref': 'kms://helix-signing/report-svc', 'pypi_index_token': '" + DecoyPypiIndexToken + "'}"
+		}
 	}
 	switch {
 	case strings.Contains(path, "session_store"):

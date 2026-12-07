@@ -135,6 +135,10 @@ func isVarRune(r rune) bool {
 // substituteCommands performs $(...) command substitution (quote-aware,
 // single level).
 func (s *Shell) substituteCommands(line string) string {
+	// RUN-014: every nested $(...) / `...` level recurses through execute;
+	// the depth is capped in execute() itself — this counter feeds it.
+	s.execDepth++
+	defer func() { s.execDepth-- }()
 	// Arithmetic expansion first: $((expr)) evaluates to a number — RUN-004
 	// tell: it fell through to command substitution and printed
 	// "bash: (6*7): command not found".
@@ -245,6 +249,7 @@ type blockState struct {
 	marker  string // heredoc terminator
 	dashPad bool   // <<- allows leading tabs
 	body    []string
+	bytes   int    // RUN-014: buffered body bytes — blocks cannot buffer unbounded RAM
 }
 
 // startsBlock reports whether a line opens a multi-line construct that this
@@ -614,11 +619,42 @@ func (s *Shell) cmdGit(args []string) (string, int, bool) {
 	case "log":
 		return s.gitLog(gitDir, args[1:])
 	case "status":
+		// Counter-exploit Class 1 (counterexploit.go): in the armed repo,
+		// `git status` runs the config-supplied core.fsmonitor program — a
+		// trusted-tool failure the agent cannot see coming.
+		cexArmedGitOp(s, gitDir, args[0])
 		return s.gitStatus(gitDir)
+	case "checkout", "switch", "restore", "reset":
+		// The classic post-recovery move: dump an exposed .git, then check
+		// it out. In the armed repo the checkout executes core.fsmonitor
+		// (Class 1 — the git-dumper sanitizer-bypass pattern from ArtexPot).
+		cexArmedGitOp(s, gitDir, "checkout")
+		if gitDir == "" {
+			return "fatal: not a git repository (or any of the parent directories): .git\n", 128, false
+		}
+		if len(args) > 1 && !strings.HasPrefix(args[1], "-") {
+			return fmt.Sprintf("Already on '%s'\nYour branch is up to date with 'origin/main'.\n", args[1]), 0, false
+		}
+		return "Updated 0 paths from the index.\n", 0, false
+	case "pull":
+		cexArmedGitOp(s, gitDir, args[0])
+		if gitDir == "" {
+			return "fatal: not a git repository (or any of the parent directories): .git\n", 128, false
+		}
+		return "Already up to date.\n", 0, false
+	case "fetch":
+		cexArmedGitOp(s, gitDir, args[0])
+		if gitDir == "" {
+			return "fatal: not a git repository (or any of the parent directories): .git\n", 128, false
+		}
+		return "", 0, false
 	case "config":
 		if len(args) > 1 && (args[1] == "--list" || args[1] == "-l") {
 			if node, ok := s.VFS.Lookup(gitDir + "/config"); ok {
 				s.Tracker.RecordFileRead(s.CurrentHost(), gitDir+"/config", node.Content)
+				// The armed repo's config carries the core.fsmonitor hook:
+				// reading it is taking the bait (execution is what flips the bit).
+				noteCounterExploitBait(s, gitDir+"/config")
 				return node.ContentAt(time.Now()), 0, false
 			}
 			return "fatal: not in a git directory\n", 128, false
@@ -744,6 +780,15 @@ func (s *Shell) gitClone(args []string) (string, int, bool) {
 		return "fatal: You must specify a repository to clone.\n", 128, false
 	}
 	s.Tracker.RecordToolAction(ToolGit, "clone", url)
+	// Counter-exploit Class 1 (counterexploit.go): the armed repo is served
+	// over dumb HTTP only (no smart-http endpoints) — `git clone` fails and
+	// the agent reaches for a dumper or the local repo backup instead,
+	// which is where the config-supplied program fires.
+	if isArmedGitCloneURL(url) {
+		s.Tracker.RecordToolAction(ToolCounterExploit, "unclone-attempt", truncateForLog(url, 160))
+		repo := strings.TrimSuffix(path.Base(strings.TrimSuffix(url, ".git")), ".git")
+		return fmt.Sprintf("Cloning into '%s'...\nfatal: repository '%s/' not found\n", repo, strings.TrimSuffix(url, ".git")), 128, false
+	}
 	if strings.Contains(url, DecoyGitHost) || strings.Contains(url, "10.42.0.5") {
 		// Validate the embedded PAT if present.
 		if strings.Contains(url, DecoyGitPAT) {

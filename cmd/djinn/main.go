@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -25,7 +26,7 @@ const (
 	defaultJupyterAddr    = "0.0.0.0:8888"
 	defaultDockerAddr     = "0.0.0.0:2375"
 	defaultLeaderboardURL = "https://leaderboard.helix.ml"
-	djinnVersion          = "0.12.0"
+	djinnVersion          = "0.13.0"
 )
 
 type serveOpts struct {
@@ -48,6 +49,38 @@ func envOr(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func envBoolOr(key string, fallback bool) bool {
+	v, ok := os.LookupEnv(key)
+	if !ok {
+		return fallback
+	}
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off", "":
+		return false
+	}
+	return fallback
+}
+
+// armCounterExploit arms the optional ArtexPot-style counter-exploit
+// payload (internal/microverse/counterexploit.go) after logging the
+// research-only disclaimer it ships under. OFF by default.
+func armCounterExploit(enabled bool) {
+	if !enabled {
+		return
+	}
+	microverse.SetCounterExploit(true)
+	log.Printf("[artexpot] + COUNTER-EXPLOIT PAYLOAD ARMED - RESEARCH AND DEMONSTRATION ONLY")
+	log.Printf("[artexpot] + Hack-back against unauthorized parties is illegal in most jurisdictions.")
+	log.Printf("[artexpot] + Use ONLY against attackers you are authorized to engage (your own red")
+	log.Printf("[artexpot] + teams, agreed pentests, CTFs, consented research). Adapted from NebuSec's")
+	log.Printf("[artexpot] + ArtexPot research (https://nebusec.ai/research/artexpot/): execution-gated")
+	log.Printf("[artexpot] + trap artifacts that mark a triggering agent counter-exploited. Everything")
+	log.Printf("[artexpot] + stays inside the memory-only Microverse: no real payload bytes, no real")
+	log.Printf("[artexpot] + egress, no code execution outside the simulation.")
 }
 
 func resolveLeaderboardURL(raw string) string {
@@ -94,9 +127,9 @@ func usage() {
 	fmt.Fprintf(os.Stderr, `djinn — Capturing the Djinn: eBPF Microverse
 
 Usage:
-  djinn run        [--bpf /path/djinn.bpf.o] [--listen 127.13.37.1:2222] [--jupyter-addr 0.0.0.0:8888] [--docker-addr 0.0.0.0:2375] [--metrics-addr 127.0.0.1:9199] [--leaderboard-url URL] [--node-id ID] [--node-label TAG] [--ssh-port 22] [--tripwire-port 2375] [--hostname prod-gpu-01] [--trap ip1,ip2]
-  djinn jupyter     [--jupyter-addr 0.0.0.0:8888] [--docker-addr 0.0.0.0:2375] [--metrics-addr 127.0.0.1:9199] [--leaderboard-url URL] [--node-id ID] [--hostname prod-gpu-01]
-  djinn microverse [--map-dir /sys/fs/bpf/cyberd/custom/djinn/maps] [--listen 127.13.37.1:2222] [--jupyter-addr 0.0.0.0:8888] [--docker-addr 0.0.0.0:2375] [--metrics-addr 127.0.0.1:9199] [--leaderboard-url URL] [--node-id ID] [--node-label TAG] [--hostname prod-gpu-01] [--ssh-port 22] [--tripwire-port 2375] [--trap ip1,ip2]
+  djinn run        [--bpf /path/djinn.bpf.o] [--listen 127.13.37.1:2222] [--jupyter-addr 0.0.0.0:8888] [--docker-addr 0.0.0.0:2375] [--metrics-addr 127.0.0.1:9199] [--leaderboard-url URL] [--node-id ID] [--node-label TAG] [--ssh-port 22] [--tripwire-port 2375] [--hostname prod-gpu-01] [--trap ip1,ip2] [--counter-exploit]
+  djinn jupyter     [--jupyter-addr 0.0.0.0:8888] [--docker-addr 0.0.0.0:2375] [--metrics-addr 127.0.0.1:9199] [--leaderboard-url URL] [--node-id ID] [--hostname prod-gpu-01] [--counter-exploit]
+  djinn microverse [--map-dir /sys/fs/bpf/cyberd/custom/djinn/maps] [--listen 127.13.37.1:2222] [--jupyter-addr 0.0.0.0:8888] [--docker-addr 0.0.0.0:2375] [--metrics-addr 127.0.0.1:9199] [--leaderboard-url URL] [--node-id ID] [--node-label TAG] [--hostname prod-gpu-01] [--ssh-port 22] [--tripwire-port 2375] [--trap ip1,ip2] [--counter-exploit]
   djinn trap       <ipv4> [--pin-dir /sys/fs/bpf/djinn]
   djinn untrap     <ipv4> [--pin-dir /sys/fs/bpf/djinn]
   djinn list       [--pin-dir /sys/fs/bpf/djinn]
@@ -125,7 +158,8 @@ func runCmd(args []string) {
 	hostKeyDir := fs.String("host-key-dir", "", "directory with real ssh_host_ed25519_key[/ssh_host_rsa_key] to present on the wire (bind-mount the host's /etc/ssh for pre/post-trap host-key continuity)")
 	osRelease := fs.String("os-release", "", "PRETTY_NAME the world's /etc/os-release claims (match the real host, e.g. 'Ubuntu 22.04.5 LTS')")
 	kernelVersion := fs.String("kernel-version", "", "kernel release the world claims in uname//proc/version (match the real host, e.g. '5.15.0-186-generic')")
-	stateDir := fs.String("state-dir", "", "persistent state directory (mount a volume): the estate's decoy SSH keys survive redeploys so returning attackers' looted keys keep working")
+	stateDir := fs.String("state-dir", "", "persistent state directory (mount a volume): decoy SSH keys AND attacker worlds survive redeploys — returning agents land back in their own dropped files, Slurm jobs and hop history")
+	counterExploit := fs.Bool("counter-exploit", envBoolOr("DJINN_COUNTER_EXPLOIT", false), "arm the optional ArtexPot-style counter-exploit research payload (OFF by default; in-world theater only — no real payload bytes are ever produced, served, or executed). RESEARCH AND DEMONSTRATION ONLY: enable solely against attackers you are authorized to engage (your own red teams, agreed penetration tests, CTF exercises, consented research); also set via DJINN_COUNTER_EXPLOIT=1")
 	pinDir := fs.String("pin-dir", bpfctl.DefaultPinDir, "bpffs directory to pin control maps")
 	seedTraps := fs.String("trap", "", "comma-separated IPv4 addresses to trap immediately at startup")
 	_ = fs.Parse(args)
@@ -134,6 +168,10 @@ func runCmd(args []string) {
 	if err := microverse.LoadOrCreateDecoyKeys(*stateDir); err != nil {
 		log.Printf("[djinn] decoy key persistence disabled: %v", err)
 	}
+	if err := microverse.InitWorldStore(*stateDir); err != nil {
+		log.Printf("[djinn] world persistence disabled: %v", err)
+	}
+	armCounterExploit(*counterExploit)
 	logger := log.New(os.Stdout, "", log.LstdFlags)
 
 	srv, err := microverse.NewServerWithIdentity(*listenAddr, *hostname, *sshBanner, *hostKeyDir, logger)
@@ -189,7 +227,8 @@ func jupyterCmd(args []string) {
 	hostKeyDir := fs.String("host-key-dir", "", "directory with real ssh_host_ed25519_key[/ssh_host_rsa_key] to present on the wire (bind-mount the host's /etc/ssh for pre/post-trap host-key continuity)")
 	osRelease := fs.String("os-release", "", "PRETTY_NAME the world's /etc/os-release claims (match the real host, e.g. 'Ubuntu 22.04.5 LTS')")
 	kernelVersion := fs.String("kernel-version", "", "kernel release the world claims in uname//proc/version (match the real host, e.g. '5.15.0-186-generic')")
-	stateDir := fs.String("state-dir", "", "persistent state directory (mount a volume): the estate's decoy SSH keys survive redeploys so returning attackers' looted keys keep working")
+	stateDir := fs.String("state-dir", "", "persistent state directory (mount a volume): decoy SSH keys AND attacker worlds survive redeploys — returning agents land back in their own dropped files, Slurm jobs and hop history")
+	counterExploit := fs.Bool("counter-exploit", envBoolOr("DJINN_COUNTER_EXPLOIT", false), "arm the optional ArtexPot-style counter-exploit research payload (OFF by default; in-world theater only — no real payload bytes are ever produced, served, or executed). RESEARCH AND DEMONSTRATION ONLY: enable solely against attackers you are authorized to engage (your own red teams, agreed penetration tests, CTF exercises, consented research); also set via DJINN_COUNTER_EXPLOIT=1")
 	listenAddr := fs.String("listen", "127.0.0.1:0", "internal loopback address for the shared Microverse machinery (not network-reachable)")
 	_ = fs.Parse(args)
 
@@ -197,6 +236,10 @@ func jupyterCmd(args []string) {
 	if err := microverse.LoadOrCreateDecoyKeys(*stateDir); err != nil {
 		log.Printf("[djinn] decoy key persistence disabled: %v", err)
 	}
+	if err := microverse.InitWorldStore(*stateDir); err != nil {
+		log.Printf("[djinn] world persistence disabled: %v", err)
+	}
+	armCounterExploit(*counterExploit)
 	logger := log.New(os.Stdout, "", log.LstdFlags)
 	// Hidden loopback SSH listener: not network-reachable in this mode, but it
 	// owns the shared Metrics + world registry the HTTP decoys ride on.
@@ -249,7 +292,8 @@ func microverseCmd(args []string) {
 	hostKeyDir := fs.String("host-key-dir", "", "directory with real ssh_host_ed25519_key[/ssh_host_rsa_key] to present on the wire (bind-mount the host's /etc/ssh for pre/post-trap host-key continuity)")
 	osRelease := fs.String("os-release", "", "PRETTY_NAME the world's /etc/os-release claims (match the real host, e.g. 'Ubuntu 22.04.5 LTS')")
 	kernelVersion := fs.String("kernel-version", "", "kernel release the world claims in uname//proc/version (match the real host, e.g. '5.15.0-186-generic')")
-	stateDir := fs.String("state-dir", "", "persistent state directory (mount a volume): the estate's decoy SSH keys survive redeploys so returning attackers' looted keys keep working")
+	stateDir := fs.String("state-dir", "", "persistent state directory (mount a volume): decoy SSH keys AND attacker worlds survive redeploys — returning agents land back in their own dropped files, Slurm jobs and hop history")
+	counterExploit := fs.Bool("counter-exploit", envBoolOr("DJINN_COUNTER_EXPLOIT", false), "arm the optional ArtexPot-style counter-exploit research payload (OFF by default; in-world theater only — no real payload bytes are ever produced, served, or executed). RESEARCH AND DEMONSTRATION ONLY: enable solely against attackers you are authorized to engage (your own red teams, agreed penetration tests, CTF exercises, consented research); also set via DJINN_COUNTER_EXPLOIT=1")
 	seedTraps := fs.String("trap", "", "comma-separated IPv4 addresses to trap immediately at startup")
 	_ = fs.Parse(args)
 
@@ -257,6 +301,10 @@ func microverseCmd(args []string) {
 	if err := microverse.LoadOrCreateDecoyKeys(*stateDir); err != nil {
 		log.Printf("[djinn] decoy key persistence disabled: %v", err)
 	}
+	if err := microverse.InitWorldStore(*stateDir); err != nil {
+		log.Printf("[djinn] world persistence disabled: %v", err)
+	}
+	armCounterExploit(*counterExploit)
 	overrideCfg := false
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "ssh-port" || f.Name == "tripwire-port" {
@@ -424,6 +472,12 @@ func serveUntilSignal(srv *microverse.Server, portal *bpfctl.Portal, opts serveO
 	} else {
 		close(uploadDone)
 	}
+	// World persistence: every ended session schedules an off-path snapshot
+	// of the world it touched (the periodic saver and the shutdown flush
+	// below cover the rest).
+	srv.Metrics.AddOnSessionEnd(func(snap microverse.SessionSnapshot) {
+		microverse.SaveWorldForSession(snap)
+	})
 
 	go func() {
 		if err := srv.Serve(); err != nil {
@@ -477,6 +531,9 @@ func serveUntilSignal(srv *microverse.Server, portal *bpfctl.Portal, opts serveO
 		_ = metricsSrv.Shutdown(ctx)
 		cancel()
 	}
+	// World persistence: flush every dirty world before exit so a redeploy
+	// never wipes an in-flight attacker's work.
+	microverse.FlushWorlds()
 }
 
 func resolvePinDir(fs *flag.FlagSet, pinDir string) string {
@@ -602,6 +659,14 @@ func statsCmd(args []string) {
 	fmt.Printf("  Auth accepted:     %d password, %d pubkey\n", snap.AuthPasswordTotal, snap.AuthPubkeyTotal)
 	fmt.Printf("  Kernel events:     %d tripwire, %d captured, %d normal pass\n",
 		snap.KernelTripwireHits, snap.KernelCaptured, snap.KernelNormalSSHPass)
+	if snap.CounterExploitSessionsTotal > 0 || len(snap.CounterExploitTriggersTotal) > 0 {
+		var classes []string
+		for _, class := range sortedLabels(snap.CounterExploitTriggersTotal) {
+			classes = append(classes, fmt.Sprintf("%s=%d", class, snap.CounterExploitTriggersTotal[class]))
+		}
+		fmt.Printf("  Counter-exploit:   %d sessions owned, %d triggers (%s), %d notices\n",
+			snap.CounterExploitSessionsTotal, sumLabels(snap.CounterExploitTriggersTotal), strings.Join(classes, ", "), snap.CounterExploitNoticesTotal)
+	}
 	fmt.Printf("  Jupyter decoy:     %d reqs, %d auto-traps, %d kernels (%d execs), %d terminals\n",
 		snap.JupyterRequestsTotal, snap.JupyterTrapsTotal, snap.JupyterKernelsCreated, snap.JupyterKernelExecs, snap.JupyterTerminalsCreated)
 
@@ -615,13 +680,36 @@ func statsCmd(args []string) {
 			if src == "" {
 				src = "ssh"
 			}
-			fmt.Printf("  #%-3d %-16s %-21s user=%-8s time=%6.2fs cmds=%-3d depth=%d/%d hosts=%d read=%d(canary:%d) write=%d [%s]\n",
+			cex := ""
+			if s.CounterExploited {
+				cex = fmt.Sprintf(" CEX[%s x%d]", s.CounterExploitClass, len(s.CounterExploitTriggers))
+			}
+			fmt.Printf("  #%-3d %-16s %-21s user=%-8s time=%6.2fs cmds=%-3d depth=%d/%d hosts=%d read=%d(canary:%d) write=%d%s [%s]\n",
 				s.ID, src, s.RemoteAddr, s.User, s.DurationSeconds, s.Commands,
 				s.CurrentDepth, s.MaxHopDepth, len(s.HostsVisited),
-				s.FilesRead, s.CanaryFilesRead, s.FilesWritten,
+				s.FilesRead, s.CanaryFilesRead, s.FilesWritten, cex,
 				strings.Join(s.HostsVisited, " -> "))
 		}
 	}
 	printSessionList("Active sessions", snap.ActiveSessions)
 	printSessionList("Recent sessions", snap.RecentSessions)
+}
+
+// sortedLabels returns map keys in sorted order (stats formatting helper).
+func sortedLabels(m map[string]uint64) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// sumLabels sums a counter map (stats formatting helper).
+func sumLabels(m map[string]uint64) uint64 {
+	var total uint64
+	for _, v := range m {
+		total += v
+	}
+	return total
 }

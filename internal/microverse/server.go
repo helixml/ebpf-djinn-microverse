@@ -51,6 +51,8 @@ type Server struct {
 	ln         *net.TCPListener
 	listenerFD int
 	sshCfg     *ssh.ServerConfig
+	// RUN-014: MaxStartups-style concurrent connection budget.
+	conns      *connLimiter
 }
 
 // NewServer binds a hidden TCP listener (by default on an unroutable loopback
@@ -259,6 +261,7 @@ func newServer(listenAddr, hostname, sshVersion, hostKeyDir string, logger *log.
 		ln:         ln,
 		listenerFD: dupFD,
 		sshCfg:     cfg,
+		conns:      newConnLimiter(maxConnsPerIP, maxConnsTotal),
 	}, nil
 }
 
@@ -450,8 +453,24 @@ func (c *versionEchoConn) Write(p []byte) (int, error) {
 }
 
 func (s *Server) handleConn(raw net.Conn) {
+	// RUN-014 panic jail: a panicking session must cost the Slayer its
+	// session — never the djinn process, the listener, or the sockmap.
+	JailPanic("ssh-conn", s.Logger, nil, func() { s.handleConnLocked(raw) })
+}
+
+func (s *Server) handleConnLocked(raw net.Conn) {
 	defer raw.Close()
 	remote := raw.RemoteAddr().String()
+	// RUN-014 MaxStartups budget: sshd drops connections past its startup
+	// budget without a banner; so does the djinn. A connection flood is a
+	// goroutine bomb otherwise.
+	ip := connIP(remote)
+	if !s.conns.acquire(ip) {
+		s.Metrics.RecordConnRefused()
+		s.Logger.Printf("[microverse] connection dropped (MaxStartups budget) remote=%s", remote)
+		return
+	}
+	defer s.conns.release(ip)
 	s.Logger.Printf("[microverse] teleported TCP socket accepted from %s (local=%s)", remote, raw.LocalAddr())
 
 	sshConn, chans, reqs, err := ssh.NewServerConn(raw, s.sshCfg)
@@ -466,7 +485,12 @@ func (s *Server) handleConn(raw net.Conn) {
 	if host == "" {
 		host = remote
 	}
+	// RUN-014: world command lock around shell creation (home planting
+	// writes into the shared per-IP world).
+	cluster := worlds.get(host+"|"+s.Hostname, s.Hostname)
+	cluster.LockCommands()
 	sh := NewShell(sshConn.User(), host, s.Hostname)
+	cluster.UnlockCommands()
 	tracker := s.Metrics.StartSession(remote, host, sshConn.User(), sh.CurrentHost())
 	sh.Tracker = tracker
 	sh.OnEvent = func(msg string) {
@@ -477,9 +501,16 @@ func (s *Server) handleConn(raw net.Conn) {
 		s.Logger.Printf("[microverse] %s", snap.SummaryLine())
 	}()
 
+	channels := 0
 	for newChan := range chans {
 		if newChan.ChannelType() != "session" {
 			_ = newChan.Reject(ssh.UnknownChannelType, "unknown channel type")
+			continue
+		}
+		// RUN-014: session channels per connection are bounded.
+		channels++
+		if channels > maxChannels {
+			_ = newChan.Reject(ssh.ResourceShortage, "too many open sessions")
 			continue
 		}
 		ch, requests, err := newChan.Accept()
@@ -547,8 +578,17 @@ func (s *Server) runInteractive(ch ssh.Channel, sh *Shell, remote string) {
 			sendExitStatus(ch, 0)
 			return
 		}
-		s.Logger.Printf("[microverse] shell remote=%s host=%s user=%s cwd=%s cmd=%q", remote, sh.CurrentHost(), sh.User, sh.Cwd, line)
-		out, code, quit := sh.Execute(line)
+		s.Logger.Printf("[microverse] shell remote=%s host=%s user=%s cwd=%s cmd=%q", remote, sh.CurrentHost(), sh.User, sh.Cwd, truncateForLog(line, 300))
+		// RUN-014: world lock + panic jail per line — the interactive stream
+		// can cost the Slayer its shell, never the process.
+		var out string
+		var code int
+		var quit bool
+		JailPanic("ssh-shell", s.Logger, nil, func() {
+			sh.Cluster.LockCommands()
+			defer sh.Cluster.UnlockCommands()
+			out, code, quit = sh.Execute(line)
+		})
 		if out != "" {
 			_, _ = io.WriteString(t, out)
 		}
@@ -586,6 +626,10 @@ func worldAuthorizedKeysAccept(ip, hostname, user string, key ssh.PublicKey) boo
 	if host == nil {
 		return false
 	}
+	// RUN-014: the handshake races concurrent sessions from the same IP —
+	// read the world under its command lock.
+	cluster.LockCommands()
+	defer cluster.UnlockCommands()
 	return authorizedKeysAccept(host.VFS, user, key)
 }
 

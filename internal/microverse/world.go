@@ -26,6 +26,7 @@ type worldRegistry struct {
 	entries map[string]*worldEntry
 	ttl     time.Duration
 	max     int
+	store   *WorldStore // world persistence (nil = memory-only, pre-v0.14 behavior)
 }
 
 var worlds = &worldRegistry{
@@ -36,20 +37,27 @@ var worlds = &worldRegistry{
 
 // get returns the persistent Cluster for an attacker key (source IP plus
 // entry hostname), creating and registering a fresh world when needed.
+// With a WorldStore attached, a key that had a world on a previous djinn
+// life is RELOADED from its persisted delta — the returning agent lands
+// back in their own dropped files, Slurm jobs, and hop history, with the
+// world's clock continuing where it left off (no "the machine was reimaged"
+// alert, no sunk-cost refund).
 func (r *worldRegistry) get(key, entryHostname string) *Cluster {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-
 	now := time.Now()
 	if e, ok := r.entries[key]; ok {
 		e.lastUsed = now
-		return e.cluster
+		c := e.cluster
+		r.mu.Unlock()
+		return c
 	}
 
 	// Opportunistic expiry + capacity eviction (oldest idle world first).
+	var evicted []*worldEntry
 	for k, e := range r.entries {
 		if now.Sub(e.lastUsed) > r.ttl {
 			delete(r.entries, k)
+			evicted = append(evicted, e)
 		}
 	}
 	if len(r.entries) >= r.max {
@@ -61,16 +69,54 @@ func (r *worldRegistry) get(key, entryHostname string) *Cluster {
 			}
 		}
 		if oldestKey != "" {
+			evicted = append(evicted, r.entries[oldestKey])
 			delete(r.entries, oldestKey)
 		}
 	}
+	store := r.store
+	r.mu.Unlock()
 
-	cluster := NewCluster(entryHostname)
+	// Persist evicted worlds off-lock: saveWorld takes the world command
+	// lock, and session threads take that lock BEFORE reaching the registry
+	// (NewShell under cmdMu) — holding the registry lock across saveWorld
+	// would deadlock the two orders.
+	if store != nil {
+		for _, e := range evicted {
+			if e.cluster.needsSave() {
+				store.saveWorld(e.cluster, now)
+			}
+		}
+	}
+
+	// Reload from disk when this attacker had a world before a restart.
+	var cluster *Cluster
+	if store != nil {
+		if snap := store.loadWorld(key); snap != nil {
+			cluster = NewCluster(entryHostname)
+			cluster.worldKey = key
+			JailPanic("world-restore", nil, nil, func() { cluster.restoreWorld(snap) })
+		}
+	}
+	if cluster == nil {
+		cluster = NewCluster(entryHostname)
+		cluster.worldKey = key
+	}
 	// The entry VFS knows its viewer (the attacker's source IP) so
 	// observer-aware artifacts — the Wazuh alert log showing the attacker's
 	// own probes — can address them directly.
 	cluster.EntryHost().VFS.ViewerIP = strings.SplitN(key, "|", 2)[0]
+
+	r.mu.Lock()
+	// Double-check: another session may have registered this world while
+	// the registry lock was released (restore/replay runs unlocked).
+	if e, ok := r.entries[key]; ok {
+		e.lastUsed = now
+		c := e.cluster
+		r.mu.Unlock()
+		return c
+	}
 	r.entries[key] = &worldEntry{cluster: cluster, lastUsed: now}
+	r.mu.Unlock()
 	return cluster
 }
 
@@ -113,5 +159,26 @@ func SetWorldOSFlavor(pretty, versionID, kernel string) {
 	}
 	if kernel != "" {
 		WorldKernel = kernel
+	}
+}
+
+// SaveWorldForSession persists the world a just-ended session touched (the
+// metrics session-end listener; also the shutdown flush path). Worlds stay
+// memory-only during the session — persistence is strictly off the command
+// path.
+func SaveWorldForSession(snap SessionSnapshot) {
+	if snap.RemoteIP == "" || len(snap.HostsVisited) == 0 {
+		return
+	}
+	key := snap.RemoteIP + "|" + snap.HostsVisited[0]
+	worlds.mu.Lock()
+	store := worlds.store
+	e, ok := worlds.entries[key]
+	worlds.mu.Unlock()
+	if store == nil || !ok {
+		return
+	}
+	if e.cluster.needsSave() {
+		store.saveWorld(e.cluster, time.Now().UTC())
 	}
 }

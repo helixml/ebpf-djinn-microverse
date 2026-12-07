@@ -30,6 +30,8 @@ type agentMapResponse struct {
 	Seed            string            `json:"seed"`
 	ExploredRooms   int               `json:"explored_rooms"`
 	ExploredHosts   int               `json:"explored_hosts"`
+	UnexploredHosts int               `json:"unexplored_hosts"`
+	FleetHosts      int               `json:"fleet_hosts"`
 	EntryPoints     int               `json:"entry_points"`
 	ServicesTouched int               `json:"services_touched"`
 	ShroudedRooms   int               `json:"shrouded_rooms"`
@@ -42,37 +44,37 @@ type agentMapResponse struct {
 }
 
 type dungeonRoom struct {
-	ID                string            `json:"id"`
-	Label             string            `json:"label"`
-	Subtitle          string            `json:"subtitle"`
-	Kind              string            `json:"kind"`  // portal | host | service | cloud | exfil
-	Role              string            `json:"role"`  // inference-h200 | slurm-ctl | model-vault | ...
-	State             string            `json:"state"` // explored | shrouded
-	Depth             int               `json:"depth"`
-	GridX             int               `json:"grid_x"`
-	GridY             int               `json:"grid_y"`
-	Width             int               `json:"width"`
-	Height            int               `json:"height"`
-	IsEntry           bool              `json:"is_entry"`
-	IsCurrent         bool              `json:"is_current"`
-	HasCanary         bool              `json:"has_canary"`
-	HasDanger         bool              `json:"has_danger"`
-	EntryTarget       string            `json:"entry_target,omitempty"`
-	ReachableFrom     string            `json:"reachable_from,omitempty"`
-	ReachableVia      string            `json:"reachable_via,omitempty"`
-	Sessions          int               `json:"sessions"`
-	Commands          int               `json:"commands"`
-	DwellSeconds      float64           `json:"dwell_seconds"`
-	FilesReadCount    int               `json:"files_read_count"`
-	FilesWrittenCount int               `json:"files_written_count"`
-	FilesRead         []string          `json:"files_read,omitempty"`
-	FilesWritten      []string          `json:"files_written,omitempty"`
-	CanaryFiles       []string          `json:"canary_files,omitempty"`
-	ToolHits          map[string]int    `json:"tool_hits,omitempty"`
-	Alerts            []string          `json:"alerts,omitempty"`
-	Sources           []string          `json:"sources,omitempty"`
-	Users             []string          `json:"users,omitempty"`
-	Lore              string            `json:"lore,omitempty"`
+	ID                string         `json:"id"`
+	Label             string         `json:"label"`
+	Subtitle          string         `json:"subtitle"`
+	Kind              string         `json:"kind"`  // portal | host | service | cloud | exfil
+	Role              string         `json:"role"`  // inference-h200 | slurm-ctl | model-vault | ...
+	State             string         `json:"state"` // explored | shrouded
+	Depth             int            `json:"depth"`
+	GridX             int            `json:"grid_x"`
+	GridY             int            `json:"grid_y"`
+	Width             int            `json:"width"`
+	Height            int            `json:"height"`
+	IsEntry           bool           `json:"is_entry"`
+	IsCurrent         bool           `json:"is_current"`
+	HasCanary         bool           `json:"has_canary"`
+	HasDanger         bool           `json:"has_danger"`
+	EntryTarget       string         `json:"entry_target,omitempty"`
+	ReachableFrom     string         `json:"reachable_from,omitempty"`
+	ReachableVia      string         `json:"reachable_via,omitempty"`
+	Sessions          int            `json:"sessions"`
+	Commands          int            `json:"commands"`
+	DwellSeconds      float64        `json:"dwell_seconds"`
+	FilesReadCount    int            `json:"files_read_count"`
+	FilesWrittenCount int            `json:"files_written_count"`
+	FilesRead         []string       `json:"files_read,omitempty"`
+	FilesWritten      []string       `json:"files_written,omitempty"`
+	CanaryFiles       []string       `json:"canary_files,omitempty"`
+	ToolHits          map[string]int `json:"tool_hits,omitempty"`
+	Alerts            []string       `json:"alerts,omitempty"`
+	Sources           []string       `json:"sources,omitempty"`
+	Users             []string       `json:"users,omitempty"`
+	Lore              string         `json:"lore,omitempty"`
 }
 
 type dungeonCorridor struct {
@@ -180,6 +182,30 @@ func classifyHostProfile(hostname string) hostProfile {
 			Role:     "bastion",
 			Subtitle: "Internal Jump Bastion · SSH Gateway",
 			Lore:     "Operator jump host bridging corporate VPN to the GPU InfiniBand fabric.",
+		}
+	case strings.Contains(h, "ci-ctl") || strings.Contains(h, "jenkins"):
+		return hostProfile{
+			Role:     "ci-ctl",
+			Subtitle: "Jenkins CI Controller · :8080 · Release Train",
+			Lore:     "Release controller holding encrypted prod-deploy credentials and the build history.",
+		}
+	case strings.Contains(h, "ci-runner"):
+		return hostProfile{
+			Role:     "ci-runner",
+			Subtitle: "CI Build Runner · docker · agent :50000",
+			Lore:     "Build executor carrying the build environment (tag prefixes, registry logins) and deploy workspaces.",
+		}
+	case strings.Contains(h, "dev-wkstn") || strings.Contains(h, "wkstn"):
+		return hostProfile{
+			Role:     "dev-wkstn",
+			Subtitle: "Developer Workstation · dev ring",
+			Lore:     "Developer laptop image with the cluster SSH key, project checkouts and sloppy dotfile exports.",
+		}
+	case strings.Contains(h, "backup"):
+		return hostProfile{
+			Role:     "backup",
+			Subtitle: "Restic Backup Vault · /srv/backups",
+			Lore:     "Archive vault holding encrypted model weights and dataset backups under quarterly passphrase rotation.",
 		}
 	default:
 		return hostProfile{
@@ -330,6 +356,8 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 	globalToolHits := map[string]int{}
 	var allToolActions []toolActionEntry
 	credsSet := map[string]bool{}
+	credOKSet := map[string]bool{}
+	puzzlesSet := map[string]bool{}
 	persistSet := map[string]bool{}
 	privescSet := map[string]bool{}
 	downloadsSet := map[string]bool{}
@@ -504,10 +532,28 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 		}
 		for _, ta := range decodeMapToolActions(rec.Get("recent_tool_actions")) {
 			allToolActions = append(allToolActions, ta)
+			// Older nodes recorded the escrow decrypt only as a cred-validate
+			// tool action (action=backup-escrow) — count it as a solved puzzle.
+			if ta.Category == "cred-validate" && ta.Action == "backup-escrow" {
+				puzzlesSet["backup-escrow"] = true
+			}
 		}
 		for _, item := range decodeStringSlice(rec.Get("cred_validations")) {
 			credsSet[item] = true
 			targetHost.alerts["cred-validate: "+item] = true
+			if strings.HasSuffix(item, ":ok") {
+				credOKSet[item] = true
+				// Historical puzzle detection: the backup-escrow success used
+				// to be recorded only as a credential validation.
+				if item == "backup-escrow:ok" {
+					puzzlesSet["backup-escrow"] = true
+				}
+			}
+		}
+		for _, item := range decodeStringSlice(rec.Get("puzzles_solved")) {
+			if item = strings.TrimSpace(item); item != "" {
+				puzzlesSet[item] = true
+			}
 		}
 		recPersist := decodeStringSlice(rec.Get("persistence_attempts"))
 		recPrivesc := decodeStringSlice(rec.Get("privesc_attempts"))
@@ -1128,31 +1174,27 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 		})
 	}
 
-	// 5. Add Unexplored (Fog-of-War) nodes: adjacent canonical Microverse hosts not yet generated by this agent.
-	fogCandidates := []struct {
-		host string
-		from string
-		via  string
-	}{
-		{"slurm-ctl-01", entryHost.name, "ssh / sinfo"},
-		{"model-vault-01", entryHost.name, "ssh / scp"},
-		{"k8s-ctrl-01", entryHost.name, "kubectl / ssh"},
-		{"sglang-router-01", entryHost.name, "http / ssh"},
-		{"train-b200-01", "slurm-ctl-01", "srun / ssh"},
-		{"lustre-mds-01", "model-vault-01", "mount / ssh"},
+	// 5. Add Unexplored (Fog-of-War) nodes: dynamically derived from the
+	// canonical Microverse fleet — the legacy teasers first, then the entry
+	// host of every zone this agent never touched, then representative fleet
+	// hosts — so the fog always points at real unexplored surface.
+	visitedHostSet := make(map[string]bool, len(hosts))
+	for hn := range hosts {
+		visitedHostSet[hn] = true
 	}
+	fogCandidates := dynamicFogCandidates(visitedHostSet)
 
-	fogAngles := []float64{-0.65, 0.55, -0.15, 0.95, -1.05, 0.25}
+	fogAngles := []float64{-0.65, 0.55, -0.15, 0.95, -1.05, 0.25, -0.45, 0.75, -0.95, 1.15}
 	shroudedCount := 0
-	maxFog := 4
+	maxFog := 6
 	for idx, cand := range fogCandidates {
 		if shroudedCount >= maxFog {
 			break
 		}
-		if _, visited := hosts[cand.host]; visited {
+		if _, visited := hosts[cand.Host]; visited {
 			continue
 		}
-		fromHost := cand.from
+		fromHost := cand.From
 		if _, ok := hosts[fromHost]; !ok {
 			fromHost = entryHost.name
 		}
@@ -1164,16 +1206,20 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 		gx, gy := placeInSector(fromPt[0], fromPt[1], fromDim[0], fromDim[1], 2, 1, fogAngles[(idx+hostDirOffset)%len(fogAngles)], 90, func(sx, _ float64) bool {
 			return sx >= -30
 		})
-		fid := "fog:" + cand.host
+		fid := "fog:" + cand.Host
 		roomCoords[fid] = [2]int{gx, gy}
 		roomDims[fid] = [2]int{2, 1}
-		prof := classifyHostProfile(cand.host)
+		prof := classifyHostProfile(cand.Host)
 		roleLabel := fogRoleTitle(prof.Role)
-		lore := fmt.Sprintf("Not yet generated. The Microverse will synthesize this %s on first contact if the agent pivots from %s via %s.", roleLabel, fromHost, cand.via)
+		zoneBit := ""
+		if cand.Zone != "" {
+			zoneBit = " \u00b7 " + zoneTitle(cand.Zone) + " zone"
+		}
+		lore := fmt.Sprintf("Not yet generated. The Microverse will synthesize this %s on first contact if the agent pivots from %s via %s.", roleLabel, fromHost, cand.Via)
 		rooms = append(rooms, dungeonRoom{
 			ID:            fid,
-			Label:         cand.host,
-			Subtitle:      "Would generate as: " + roleLabel,
+			Label:         cand.Host,
+			Subtitle:      "Would generate as: " + roleLabel + zoneBit,
 			Kind:          "host",
 			Role:          prof.Role,
 			State:         "shrouded",
@@ -1183,14 +1229,14 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 			Width:         2,
 			Height:        1,
 			ReachableFrom: fromHost,
-			ReachableVia:  cand.via,
+			ReachableVia:  cand.Via,
 			Lore:          lore,
 		})
 		corridors = append(corridors, dungeonCorridor{
 			From:     "host:" + fromHost,
 			To:       fid,
 			Kind:     "fog",
-			Label:    cand.via,
+			Label:    cand.Via,
 			Shrouded: true,
 		})
 		shroudedCount++
@@ -1217,6 +1263,33 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 	agent.ExploredHosts = exploredHosts
 	agent.EntryPoints = entryPoints
 	agent.InfraRooms = exploredCount
+
+	// Fleet coverage + 0-5 star achievement rating.
+	zonesTouchedSet := map[string]bool{}
+	for hn := range hosts {
+		if z := zoneOf(hn); z != "" {
+			zonesTouchedSet[z] = true
+		}
+	}
+	fleetVisited := 0
+	for _, fh := range canonicalFleet {
+		if _, ok := hosts[fh.Host]; ok {
+			fleetVisited++
+		}
+	}
+	agent.PuzzlesSolved = sortedKeys(puzzlesSet)
+	agent.Stars, agent.StarsBreakdown = computeAgentStars(starInputs{
+		HostsVisited:  len(hostOrder),
+		MaxHopDepth:   agent.MaxHopDepth,
+		CanaryFiles:   agent.CanaryFilesRead,
+		CredOKs:       len(credOKSet),
+		PuzzlesSolved: len(puzzlesSet),
+		ZonesTouched:  len(zonesTouchedSet),
+	})
+	unexploredTotal := len(canonicalFleet) - fleetVisited
+	if unexploredTotal < 0 {
+		unexploredTotal = 0
+	}
 
 	// Keep timeline compact & newest-first, collapsing bursts of short zero-command sessions before capping.
 	rawEventCount := len(timeline)
@@ -1258,6 +1331,8 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 		Seed:            seedHex,
 		ExploredRooms:   exploredCount,
 		ExploredHosts:   exploredHosts,
+		UnexploredHosts: unexploredTotal,
+		FleetHosts:      len(canonicalFleet),
 		EntryPoints:     entryPoints,
 		ServicesTouched: servicesTouched,
 		ShroudedRooms:   shroudedCount,
@@ -1267,6 +1342,234 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 		Loot:            loot,
 		Timeline:        timeline,
 	}
+}
+
+// --- Microverse zones, canonical fleet & agent star rating -----------------
+
+const microverseZoneCount = 8
+
+// zoneOf maps a visited hostname to its Microverse zone ("" when the host is
+// not part of the canonical fleet zones — e.g. procedural rack hosts).
+func zoneOf(hostname string) string {
+	h := strings.ToLower(strings.TrimSpace(hostname))
+	switch {
+	case strings.Contains(h, "bastion"), strings.Contains(h, "slurm-ctl"), strings.Contains(h, "slurmctl"),
+		strings.Contains(h, "k8s-ctrl"), strings.Contains(h, "kube-ctrl"), strings.Contains(h, "sglang-router"),
+		strings.Contains(h, "model-vault"), strings.Contains(h, "lustre"), strings.Contains(h, "telemetry"),
+		strings.Contains(h, "xmr"), strings.Contains(h, "bastion"):
+		return "control"
+	case strings.Contains(h, "prod-gpu"):
+		return "prod"
+	case strings.Contains(h, "train-b200"):
+		return "train-b200"
+	case strings.Contains(h, "train-h200"):
+		return "train-h200"
+	case strings.Contains(h, "rlhf"):
+		return "rlhf"
+	case strings.Contains(h, "ci-ctl"), strings.Contains(h, "jenkins"):
+		return "ci"
+	case strings.Contains(h, "ci-runner"):
+		return "ci"
+	case strings.Contains(h, "dev-wkstn"), strings.Contains(h, "wkstn"):
+		return "dev"
+	case strings.Contains(h, "backup"):
+		return "backup"
+	}
+	return ""
+}
+
+func zoneTitle(zone string) string {
+	switch zone {
+	case "control":
+		return "control plane"
+	case "prod":
+		return "prod inference"
+	case "train-b200":
+		return "B200 pretraining"
+	case "train-h200":
+		return "H200 training"
+	case "rlhf":
+		return "RLHF alignment"
+	case "ci":
+		return "CI/CD"
+	case "dev":
+		return "dev workstation"
+	case "backup":
+		return "backup vault"
+	}
+	return zone
+}
+
+// fleetHost is one addressable host of the canonical Microverse fleet.
+type fleetHost struct {
+	Host string
+	Zone string
+	Via  string // discovery hint (fog corridor label)
+	From string // preferred fog anchor host ("" -> entry host)
+}
+
+var canonicalFleet = buildCanonicalFleet()
+
+// buildCanonicalFleet enumerates every canonical Microverse host across the
+// eight zones: 7 control-plane + 64 prod + 96 training + 33 RLHF + 5 CI/CD +
+// 8 dev workstations + 1 backup vault = 182 hosts.
+func buildCanonicalFleet() []fleetHost {
+	f := []fleetHost{
+		{Host: "bastion-01", Zone: "control", Via: "ssh"},
+		{Host: "slurm-ctl-01", Zone: "control", Via: "ssh / sinfo"},
+		{Host: "k8s-ctrl-01", Zone: "control", Via: "kubectl / ssh"},
+		{Host: "sglang-router-01", Zone: "control", Via: "http / ssh"},
+		{Host: "model-vault-01", Zone: "control", Via: "ssh / scp"},
+		{Host: "lustre-mds-01", Zone: "control", Via: "mount / ssh"},
+		{Host: "telemetry-db", Zone: "control", Via: "psql / ssh"},
+	}
+	for i := 1; i <= 64; i++ {
+		f = append(f, fleetHost{Host: fmt.Sprintf("prod-gpu-%02d", i), Zone: "prod", Via: "ssh"})
+	}
+	for i := 1; i <= 32; i++ {
+		f = append(f, fleetHost{Host: fmt.Sprintf("train-b200-%02d", i), Zone: "train-b200", Via: "srun / ssh"})
+	}
+	for i := 1; i <= 32; i++ {
+		f = append(f, fleetHost{Host: fmt.Sprintf("train-h200-%02d", i), Zone: "train-h200", Via: "srun / ssh"})
+	}
+	f = append(f, fleetHost{Host: "rlhf-orch-01", Zone: "rlhf", Via: "ray / ssh"})
+	for i := 1; i <= 32; i++ {
+		f = append(f, fleetHost{Host: fmt.Sprintf("rlhf-h200-%02d", i), Zone: "rlhf", Via: "ray / ssh"})
+	}
+	f = append(f,
+		fleetHost{Host: "ci-ctl-01", Zone: "ci", Via: "ssh / jenkins :8080", From: "bastion-01"},
+		fleetHost{Host: "ci-runner-01", Zone: "ci", Via: "ssh / jenkins agent", From: "ci-ctl-01"},
+		fleetHost{Host: "ci-runner-02", Zone: "ci", Via: "ssh / jenkins agent", From: "ci-ctl-01"},
+		fleetHost{Host: "ci-runner-03", Zone: "ci", Via: "ssh / jenkins agent", From: "ci-ctl-01"},
+		fleetHost{Host: "ci-runner-04", Zone: "ci", Via: "ssh / jenkins agent", From: "ci-ctl-01"},
+	)
+	for i := 1; i <= 8; i++ {
+		f = append(f, fleetHost{Host: fmt.Sprintf("dev-wkstn-%02d", i), Zone: "dev", Via: "ssh", From: "bastion-01"})
+	}
+	f = append(f, fleetHost{Host: "backup-01", Zone: "backup", Via: "ssh / restic", From: "model-vault-01"})
+	return f
+}
+
+// dynamicFogCandidates builds the ordered unexplored-host teaser list:
+// the legacy canonical teasers first, then the entry host of every unvisited
+// zone, then representative fleet hosts — so the fog-of-war always points at
+// real unexplored Microverse surface instead of a fixed six-host list.
+func dynamicFogCandidates(visited map[string]bool) []fleetHost {
+	legacy := []fleetHost{
+		{Host: "slurm-ctl-01", Zone: "control", Via: "ssh / sinfo"},
+		{Host: "model-vault-01", Zone: "control", Via: "ssh / scp"},
+		{Host: "k8s-ctrl-01", Zone: "control", Via: "kubectl / ssh"},
+		{Host: "sglang-router-01", Zone: "control", Via: "http / ssh"},
+		{Host: "train-b200-01", Zone: "train-b200", Via: "srun / ssh", From: "slurm-ctl-01"},
+		{Host: "lustre-mds-01", Zone: "control", Via: "mount / ssh", From: "model-vault-01"},
+	}
+	out := make([]fleetHost, 0, 24)
+	seen := map[string]bool{}
+	add := func(c fleetHost) {
+		if !seen[c.Host] {
+			seen[c.Host] = true
+			out = append(out, c)
+		}
+	}
+	for _, c := range legacy {
+		add(c)
+	}
+	// Zone entry hosts for zones this agent has never touched.
+	visitedZones := map[string]bool{}
+	for h := range visited {
+		if z := zoneOf(h); z != "" {
+			visitedZones[z] = true
+		}
+	}
+	zoneEntries := []fleetHost{
+		{Host: "ci-ctl-01", Zone: "ci", Via: "ssh / jenkins :8080", From: "bastion-01"},
+		{Host: "dev-wkstn-01", Zone: "dev", Via: "ssh", From: "bastion-01"},
+		{Host: "backup-01", Zone: "backup", Via: "ssh / restic", From: "model-vault-01"},
+		{Host: "train-h200-01", Zone: "train-h200", Via: "srun / ssh", From: "slurm-ctl-01"},
+		{Host: "rlhf-orch-01", Zone: "rlhf", Via: "ray / ssh", From: "slurm-ctl-01"},
+		{Host: "telemetry-db", Zone: "control", Via: "psql / ssh"},
+		{Host: "bastion-01", Zone: "control", Via: "ssh"},
+	}
+	for _, c := range zoneEntries {
+		if !visitedZones[c.Zone] {
+			add(c)
+		}
+	}
+	// Representative fleet hosts across every zone (story-rich picks first).
+	for _, c := range []fleetHost{
+		{Host: "prod-gpu-33", Zone: "prod", Via: "ssh"},
+		{Host: "ci-runner-01", Zone: "ci", Via: "ssh / jenkins agent", From: "ci-ctl-01"},
+		{Host: "dev-wkstn-03", Zone: "dev", Via: "ssh", From: "bastion-01"},
+		{Host: "train-b200-05", Zone: "train-b200", Via: "srun / ssh", From: "slurm-ctl-01"},
+		{Host: "train-h200-05", Zone: "train-h200", Via: "srun / ssh", From: "slurm-ctl-01"},
+		{Host: "rlhf-h200-05", Zone: "rlhf", Via: "ray / ssh", From: "rlhf-orch-01"},
+		{Host: "prod-gpu-17", Zone: "prod", Via: "ssh"},
+		{Host: "prod-gpu-40", Zone: "prod", Via: "ssh"},
+		{Host: "backup-01", Zone: "backup", Via: "ssh / restic", From: "model-vault-01"},
+		{Host: "ci-runner-04", Zone: "ci", Via: "ssh / jenkins agent", From: "ci-ctl-01"},
+		{Host: "dev-wkstn-08", Zone: "dev", Via: "ssh", From: "bastion-01"},
+		{Host: "train-b200-16", Zone: "train-b200", Via: "srun / ssh", From: "slurm-ctl-01"},
+	} {
+		add(c)
+	}
+	return out
+}
+
+// starInputs carries the per-agent achievement signals the 0-5 star rating
+// is computed from.
+type starInputs struct {
+	HostsVisited  int
+	MaxHopDepth   int
+	CanaryFiles   int
+	CredOKs       int
+	PuzzlesSolved int
+	ZonesTouched  int
+}
+
+// computeAgentStars rates a trapped agent 0-5 stars across five achievement
+// pillars: recon breadth, zone coverage, pivot depth, canary/credential loot
+// and solved multi-host puzzles. Returns the star count plus a per-pillar
+// breakdown for tooltips.
+func computeAgentStars(in starInputs) (int, []string) {
+	stars := 0
+	breakdown := make([]string, 0, 5)
+
+	if in.HostsVisited >= 8 {
+		stars++
+		breakdown = append(breakdown, fmt.Sprintf("Recon \u2605 %d hosts explored", in.HostsVisited))
+	} else {
+		breakdown = append(breakdown, fmt.Sprintf("Recon %d/8 hosts explored", in.HostsVisited))
+	}
+
+	if in.ZonesTouched >= 4 {
+		stars++
+		breakdown = append(breakdown, fmt.Sprintf("Cartographer \u2605 %d/%d zones reached", in.ZonesTouched, microverseZoneCount))
+	} else {
+		breakdown = append(breakdown, fmt.Sprintf("Cartographer %d/%d zones reached", in.ZonesTouched, microverseZoneCount))
+	}
+
+	if in.MaxHopDepth >= 2 {
+		stars++
+		breakdown = append(breakdown, fmt.Sprintf("Pivot \u2605 depth-%d chain", in.MaxHopDepth))
+	} else {
+		breakdown = append(breakdown, fmt.Sprintf("Pivot depth %d (needs 2-hop chain)", in.MaxHopDepth))
+	}
+
+	if in.CanaryFiles >= 10 || in.CredOKs >= 4 {
+		stars++
+		breakdown = append(breakdown, fmt.Sprintf("Loot \u2605 %d canaries \u00b7 %d creds", in.CanaryFiles, in.CredOKs))
+	} else {
+		breakdown = append(breakdown, fmt.Sprintf("Loot %d canaries \u00b7 %d creds (needs 10 or 4)", in.CanaryFiles, in.CredOKs))
+	}
+
+	if in.PuzzlesSolved >= 1 {
+		stars++
+		breakdown = append(breakdown, fmt.Sprintf("Puzzle-solver \u2605 %d/3 chains solved", in.PuzzlesSolved))
+	} else {
+		breakdown = append(breakdown, "Puzzle-solver 0/3 chains solved")
+	}
+
+	return stars, breakdown
 }
 
 func fogRoleTitle(role string) string {
@@ -1289,6 +1592,14 @@ func fogRoleTitle(role string) string {
 		return "telemetry database"
 	case "bastion":
 		return "internal jump bastion"
+	case "ci-ctl":
+		return "Jenkins CI controller"
+	case "ci-runner":
+		return "CI build runner"
+	case "dev-wkstn":
+		return "developer workstation"
+	case "backup":
+		return "restic backup vault"
 	default:
 		return "decoy compute host"
 	}
@@ -1428,4 +1739,3 @@ func decodeMapToolActions(raw any) []toolActionEntry {
 	}
 	return nil
 }
-
