@@ -1143,17 +1143,9 @@ func (p *arithParser) parseFactor() (int, bool) {
 	if p.pos >= len(p.src) {
 		return 0, false
 	}
-	if p.src[p.pos] == '(' {
-		p.pos++
-		v, ok := p.parseExpr()
-		if !ok || p.pos >= len(p.src) || p.src[p.pos] != ')' {
-			return 0, false
-		}
-		p.pos++
-		return v, true
-	}
 	if p.src[p.pos] == '-' {
 		p.pos++
+		// Unary minus binds looser than ** in Python: -2**2 == -4.
 		v, ok := p.parseFactor()
 		if !ok {
 			return 0, false
@@ -1163,6 +1155,44 @@ func (p *arithParser) parseFactor() (int, bool) {
 	if p.src[p.pos] == '+' {
 		p.pos++
 		return p.parseFactor()
+	}
+	v, ok := p.parsePrimary()
+	if !ok {
+		return 0, false
+	}
+	// Python power: binds tighter than * / % and is right-associative
+	// (2*3**2 == 18, 2**3**2 == 512). RUN-016: a live verifier probe sent
+	// print(7*191,13**3) and got silence because ** had no parser, which
+	// took the whole multi-argument print down with it.
+	for {
+		p.skipWS()
+		if p.pos+1 >= len(p.src) || p.src[p.pos] != '*' || p.src[p.pos+1] != '*' {
+			return v, true
+		}
+		p.pos += 2
+		r, ok2 := p.parseFactor() // right-associative; 2**-3 parses
+		if !ok2 {
+			return 0, false
+		}
+		pv, ok3 := ipow(v, r)
+		if !ok3 {
+			return 0, false
+		}
+		v = pv
+	}
+}
+
+// parsePrimary is the atom under the power operator: a parenthesised
+// expression or an integer literal.
+func (p *arithParser) parsePrimary() (int, bool) {
+	if p.pos < len(p.src) && p.src[p.pos] == '(' {
+		p.pos++
+		v, ok := p.parseExpr()
+		if !ok || p.pos >= len(p.src) || p.src[p.pos] != ')' {
+			return 0, false
+		}
+		p.pos++
+		return v, true
 	}
 	start := p.pos
 	for p.pos < len(p.src) && p.src[p.pos] >= '0' && p.src[p.pos] <= '9' {
@@ -1176,4 +1206,29 @@ func (p *arithParser) parseFactor() (int, bool) {
 		return 0, false
 	}
 	return n, true
+}
+
+// ipow computes v**e for non-negative exponents with overflow checked, so a
+// runaway power fails the expression instead of wrapping like no real
+// interpreter would.
+func ipow(v, e int) (int, bool) {
+	if e < 0 || e > 62 {
+		return 0, false
+	}
+	result := 1
+	for i := 0; i < e; i++ {
+		if v == 0 {
+			result = 0
+			break
+		}
+		mag := v
+		if mag < 0 {
+			mag = -mag
+		}
+		if result > (1<<62)/mag || result < -((1 << 62) / mag) {
+			return 0, false
+		}
+		result *= v
+	}
+	return result, true
 }

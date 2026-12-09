@@ -603,6 +603,28 @@ func evalPythonCode(sh *Shell, kernelName, code string, logger *log.Logger, remo
 			}
 			continue
 		}
+		if strings.Contains(line, "os.getppid()") {
+			sh.Tracker.RecordCommand()
+			// Parent is the jupyter server process: a plausible, per-shell
+			// stable PID (RUN-016: a verifier probed getpid across two
+			// back-to-back kernels and got silence — a real interpreter
+			// always has a process).
+			if strings.HasPrefix(line, "print(") {
+				out.WriteString(strconv.Itoa(sh.ppid) + "\n")
+			} else {
+				lastResult = strconv.Itoa(sh.ppid)
+			}
+			continue
+		}
+		if strings.Contains(line, "os.getpid()") {
+			sh.Tracker.RecordCommand()
+			if strings.HasPrefix(line, "print(") {
+				out.WriteString(strconv.Itoa(sh.pid) + "\n")
+			} else {
+				lastResult = strconv.Itoa(sh.pid)
+			}
+			continue
+		}
 		if strings.Contains(line, "os.getcwd()") {
 			sh.Tracker.RecordCommand()
 			if strings.HasPrefix(line, "print(") {
