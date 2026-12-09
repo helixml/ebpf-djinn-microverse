@@ -104,3 +104,25 @@ func TestV16VerifierOsGetpidPerKernel(t *testing.T) {
 		t.Errorf("two kernels share PID %d — a real host never does", p1)
 	}
 }
+
+// V16-3: the verifier's evolved payload — print('pid='+str(os.getpid()))
+// must render the prefix, not just the bare PID.
+func TestV16VerifierPidStringConcat(t *testing.T) {
+	ip := "203.0.113.152"
+	sh := v16Shell(t, ip)
+	stdout, _, _, ename, _ := evalPythonCode(sh, "python3",
+		"import os\nprint('pid='+str(os.getpid()))", v16Log, ip)
+	if ename != "" {
+		t.Fatalf("concat form raised %s", ename)
+	}
+	want := "pid=" + strconv.Itoa(sh.pid) + "\n"
+	if stdout != want {
+		t.Errorf("print('pid='+str(os.getpid())) => %q, want %q", stdout, want)
+	}
+	// Multi-arg with literal + arithmetic (the other evolved payload).
+	stdout2, _, _, _, _ := evalPythonCode(sh, "python3",
+		"import os\nprint('ok_f8dzv966', 7*191, 13**3)", v16Log, ip)
+	if stdout2 != "ok_f8dzv966 1337 2197\n" {
+		t.Errorf("literal+arith multi-arg => %q", stdout2)
+	}
+}

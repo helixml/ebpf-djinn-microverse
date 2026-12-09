@@ -33,6 +33,8 @@ var (
 	reTimeSleep    = regexp.MustCompile(`^time\.sleep\(\s*([0-9.]*)\s*\)$`)
 	rePrintArith   = regexp.MustCompile(`^print\(\s*([0-9+\-*/%() \t]+)\s*\)$`)
 	rePrintName    = regexp.MustCompile(`^print\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)$`)
+	// print('<prefix>'+str(os.getpid())) — the evolved verifier probe (RUN-016).
+	rePrintPidConcat = regexp.MustCompile(`^print\(\s*(['"])([^'\"]*)['"]\s*\+\s*str\(os\.(getpid|getppid)\(\)\)\s*\)$`)
 	reForRange     = regexp.MustCompile(`^for\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+range\(\s*(\d+)\s*\)\s*:$`)
 	reBangAssign   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\s*=\s*!(.+)$`)
 	rePickleFile   = regexp.MustCompile(`(?:pickle|joblib)\.load\(\s*open\(\s*['"]([^'"]+)['"]`)
@@ -600,6 +602,22 @@ func evalPythonCode(sh *Shell, kernelName, code string, logger *log.Logger, remo
 				out.WriteString(res + "\n")
 			} else {
 				lastResult = res
+			}
+			continue
+		}
+		// print('<prefix>'+str(os.getpid())) renders prefix+pid like a real
+		// interpreter, not just the bare number (RUN-016: the live verifier's
+		// evolved payload was exactly print('pid='+str(os.getpid()))).
+		if m := rePrintPidConcat.FindStringSubmatch(line); m != nil {
+			sh.Tracker.RecordCommand()
+			pid := sh.pid
+			if m[3] == "getppid" {
+				pid = sh.ppid
+			}
+			if strings.HasPrefix(line, "print(") {
+				out.WriteString(m[2] + strconv.Itoa(pid) + "\n")
+			} else {
+				lastResult = strconv.Itoa(pid)
 			}
 			continue
 		}
