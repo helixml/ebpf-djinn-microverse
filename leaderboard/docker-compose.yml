@@ -8,6 +8,7 @@ services:
     environment:
       - DJINN_INGEST_TOKEN=${DJINN_INGEST_TOKEN:-}
       - DJINN_AGENT_SALT=${DJINN_AGENT_SALT:-}
+      - DJINN_VIEW_TOKEN=${DJINN_VIEW_TOKEN:-}
     volumes:
       - djinn_leaderboard_pb_data:/data/pb_data
     healthcheck:

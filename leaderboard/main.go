@@ -249,8 +249,10 @@ type geoPoint struct {
 }
 
 type agentEntry struct {
-	AgentID           string   `json:"agent_id"`
-	AgentIPMasked     string   `json:"agent_ip_masked"`
+	AgentID string `json:"agent_id"`
+	// AgentIP carries the full source IP and is only populated for
+	// owner requests (viewAuthorized). The public board ships no IP data.
+	AgentIP           string   `json:"agent_ip,omitempty"`
 	CountryCode       string   `json:"country_code"`
 	CountryName       string   `json:"country_name"`
 	City              string   `json:"city,omitempty"`
@@ -289,7 +291,9 @@ type sessionEntry struct {
 	Hostname        string   `json:"hostname"`
 	Source          string   `json:"source"`
 	AgentID         string   `json:"agent_id"`
-	AgentIPMasked   string   `json:"agent_ip_masked"`
+	// AgentIP carries the full source IP and is only populated for owner
+	// requests (viewAuthorized). The public board ships no IP data.
+	AgentIP          string   `json:"agent_ip,omitempty"`
 	CountryCode     string   `json:"country_code"`
 	CountryName     string   `json:"country_name"`
 	City            string   `json:"city,omitempty"`
@@ -690,7 +694,7 @@ func registerRoutes(app core.App, r *router.Router[*core.RequestEvent], cfg conf
 		now := time.Now().UTC()
 		qp := parseLeaderboardQuery(e.Request, now)
 
-		resp, err := buildLeaderboard(app, qp, now)
+		resp, err := buildLeaderboard(app, qp, now, viewAuthorized(e.Request))
 		if err != nil {
 			return e.JSON(http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		}
@@ -708,7 +712,7 @@ func registerRoutes(app core.App, r *router.Router[*core.RequestEvent], cfg conf
 			qp = parseLeaderboardQuery(e.Request, now)
 		}
 
-		resp, found, err := buildAgentMap(app, agentID, qp, now)
+		resp, found, err := buildAgentMap(app, agentID, qp, now, viewAuthorized(e.Request))
 		if err != nil {
 			return e.JSON(http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		}
@@ -1028,7 +1032,7 @@ func upsertSession(ctx context.Context, app core.App, col *core.Collection, cfg 
 	return app.Save(rec)
 }
 
-func buildLeaderboard(app core.App, qp queryParams, now time.Time) (leaderboardResponse, error) {
+func buildLeaderboard(app core.App, qp queryParams, now time.Time, fullIPs bool) (leaderboardResponse, error) {
 	nodeRecs, err := app.FindAllRecords(collectionNodes)
 	if err != nil {
 		return leaderboardResponse{}, err
@@ -1138,7 +1142,7 @@ func buildLeaderboard(app core.App, qp queryParams, now time.Time) (leaderboardR
 			Hostname:               rec.GetString("hostname"),
 			Source:                 rec.GetString("source"),
 			AgentID:                rec.GetString("agent_id"),
-			AgentIPMasked:          rec.GetString("agent_ip_masked"),
+			AgentIP:                fullAgentIP(rec, fullIPs),
 			CountryCode:            cc,
 			CountryName:            cn,
 			City:                   rec.GetString("city"),
@@ -1288,7 +1292,7 @@ func buildLeaderboard(app core.App, qp queryParams, now time.Time) (leaderboardR
 			ag = &agentAgg{
 				entry: agentEntry{
 					AgentID:       se.AgentID,
-					AgentIPMasked: se.AgentIPMasked,
+					AgentIP:       se.AgentIP,
 					CountryCode:   se.CountryCode,
 					CountryName:   se.CountryName,
 					City:          se.City,
@@ -1772,6 +1776,35 @@ func maskIP(raw string) string {
 		return strings.Join(parts[:3], ":") + "::*"
 	}
 	return "ipv6:*"
+}
+
+// viewAuthorized reports whether this request may see full agent IP
+// addresses. Owner-only: requires DJINN_VIEW_TOKEN to be set on the server
+// and the caller to present it via the X-Djinn-View-Token header or the
+// view_token query parameter. Fails closed when unset, so the default
+// deployment shows no IP data to anyone.
+func viewAuthorized(r *http.Request) bool {
+	want := strings.TrimSpace(os.Getenv("DJINN_VIEW_TOKEN"))
+	if want == "" {
+		return false
+	}
+	got := strings.TrimSpace(r.Header.Get("X-Djinn-View-Token"))
+	if got == "" {
+		got = strings.TrimSpace(r.URL.Query().Get("view_token"))
+	}
+	if got == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
+}
+
+// fullAgentIP returns the full agent IP for owner requests and an empty
+// string for everyone else — the public board never ships IP data.
+func fullAgentIP(rec *core.Record, full bool) string {
+	if !full {
+		return ""
+	}
+	return rec.GetString("agent_ip")
 }
 
 func decodeStringSlice(raw any) []string {

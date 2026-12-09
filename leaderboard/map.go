@@ -234,7 +234,7 @@ func classifyPortal(source string) (label, subtitle, role, lore string) {
 	}
 }
 
-func buildAgentMap(app core.App, agentID string, qp queryParams, now time.Time) (agentMapResponse, bool, error) {
+func buildAgentMap(app core.App, agentID string, qp queryParams, now time.Time, fullIPs bool) (agentMapResponse, bool, error) {
 	agentID = clampString(strings.TrimSpace(agentID), 64)
 	if agentID == "" {
 		return agentMapResponse{}, false, nil
@@ -273,12 +273,12 @@ func buildAgentMap(app core.App, agentID string, qp queryParams, now time.Time) 
 		return agentMapResponse{}, false, nil
 	}
 
-	resp := buildAgentDungeonFromRecords(agentID, matched, now)
+	resp := buildAgentDungeonFromRecords(agentID, matched, now, fullIPs)
 	resp.WindowFallback = windowFallback
 	return resp, true, nil
 }
 
-func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.Time) agentMapResponse {
+func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.Time, fullIPs bool) agentMapResponse {
 	// Sort chronologically oldest -> newest so path & discovery order match reality.
 	ordered := make([]*core.Record, len(recs))
 	copy(ordered, recs)
@@ -382,8 +382,8 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 		if cn == "" {
 			cn = cc
 		}
-		if agent.AgentIPMasked == "" {
-			agent.AgentIPMasked = rec.GetString("agent_ip_masked")
+		if fullIPs && agent.AgentIP == "" {
+			agent.AgentIP = rec.GetString("agent_ip")
 		}
 		if agent.CountryCode == "" || agent.CountryCode == "UN" {
 			agent.CountryCode = cc

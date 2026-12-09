@@ -2801,6 +2801,10 @@
 
   <script>
     const state = {
+      // Owner view token from the URL fragment (#view_token=...) — never sent
+      // to the server as part of a URL, only as the X-Djinn-View-Token header,
+      // which unlocks full agent IPs. Absent → public view, no IP data.
+      viewToken: (location.hash.match(/view_token=([A-Za-z0-9_-]+)/) || [])[1] || '',
       range: 'all',
       from: '',
       to: '',
@@ -3554,7 +3558,7 @@
         if (f.search.trim()) {
           const hay = [
             a.agent_id,
-            a.agent_ip_masked,
+            a.agent_ip,
             a.country_code,
             a.country_name,
             a.city,
@@ -3586,7 +3590,7 @@
           const hay = [
             s.agent_id,
             s.user,
-            s.agent_ip_masked,
+            s.agent_ip,
             s.country_code,
             s.country_name,
             s.city,
@@ -3800,9 +3804,9 @@
         const hosts = a.explored_hosts || (a.hosts_visited ? a.hosts_visited.length : 1) || 1;
         const entries = a.entry_points || (a.sources ? a.sources.length : 1) || 1;
         const mapTip = `${hosts} explored host${hosts === 1 ? '' : 's'} · ${entries} entry point${entries === 1 ? '' : 's'}`;
-        const usersText = (a.users && a.users.length) ? ' · ' + a.users.slice(0, 3).join(', ') + (a.users.length > 3 ? ` +${a.users.length - 3}` : '') : '';
-        const subText = `${a.agent_ip_masked || ''}${usersText}`;
-        const fullSubTip = `${a.agent_ip_masked || ''}${a.users && a.users.length ? ' · users: ' + a.users.join(', ') : ''}`;
+        const usersText = (a.users && a.users.length) ? a.users.slice(0, 3).join(', ') + (a.users.length > 3 ? ` +${a.users.length - 3}` : '') : '';
+        const subText = [a.agent_ip || '', usersText].filter(Boolean).join(' · ');
+        const fullSubTip = [a.agent_ip || '', (a.users && a.users.length) ? 'users: ' + a.users.join(', ') : ''].filter(Boolean).join(' · ');
         const country = a.country_name || (a.country_code && a.country_code !== 'UN' ? a.country_code : 'Unknown');
         return `
         <tr role="row" class="clickable-row" data-agent-id="${esc(a.agent_id)}" title="Click to open Infra Map for ${esc(a.agent_id)} (${mapTip})">
@@ -3881,7 +3885,7 @@
         const credBadge = (s.cred_validations && s.cred_validations.length) ? ` <span class="badge badge-canary">${s.cred_validations.length} cred</span>` : '';
         const agentPct = s.agent_likelihood_pct ? ` · ${fmtNum(s.agent_likelihood_pct)}% AI` : '';
         const agentSub = (s.agent_signals && s.agent_signals.length) ? s.agent_signals.join(', ') : '';
-        const userLine = `${s.user || 'root'} @ ${s.agent_ip_masked || ''}${agentPct}`;
+        const userLine = `${s.user || 'root'}${s.agent_ip ? ' @ ' + s.agent_ip : ''}${agentPct}`;
         const detailKey = `sessions:${s.session_key}`;
         return `
           <tr role="row" data-row-key="${esc(detailKey)}" data-expanded="${state.expandedRows.has(detailKey)}" class="clickable-row" data-agent-id="${esc(s.agent_id)}" title="Click to open Infra Map for ${esc(s.agent_id)}">
@@ -4269,7 +4273,7 @@
 
       try {
         const url = '/api/djinn/agents/' + encodeURIComponent(agentId) + '/map' + mapQueryParams();
-        const res = await fetch(url, { cache: 'no-store' });
+        const res = await fetch(url, { cache: 'no-store', headers: state.viewToken ? { 'X-Djinn-View-Token': state.viewToken } : undefined });
         if (seq !== d2State.reqSeq || !d2State.open) return;
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const data = await res.json();
@@ -4444,7 +4448,7 @@
         ? '<span class="badge badge-online">ACTIVE</span>'
         : '<span class="badge badge-offline">EXITED</span>') + starsBit;
       document.getElementById('d2-modal-sub').textContent =
-        `${flagEmoji(ag.country_code)} ${place} (${ag.agent_ip_masked || '?'}) · ${fmtDuration(ag.total_dwell_seconds)} surf · ${fmtNum(ag.sessions_total)} sessions · ${fmtNum(ag.commands_total)} cmds` +
+        `${flagEmoji(ag.country_code)} ${place}${ag.agent_ip ? ' (' + esc(ag.agent_ip) + ')' : ''} · ${fmtDuration(ag.total_dwell_seconds)} surf · ${fmtNum(ag.sessions_total)} sessions · ${fmtNum(ag.commands_total)} cmds` +
         (ag.agent_likelihood_pct ? ` · ${ag.agent_likelihood_pct}% AI` : '') +
         ` · ${winNote}${sigNote}`;
 
@@ -5163,7 +5167,7 @@
       const request = new AbortController();
       dashboardRequest = request;
       try {
-        const res = await fetch(buildQueryURL(), { cache: 'no-store', signal: request.signal });
+        const res = await fetch(buildQueryURL(), { cache: 'no-store', signal: request.signal, headers: state.viewToken ? { 'X-Djinn-View-Token': state.viewToken } : undefined });
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const data = await res.json();
         if (request.signal.aborted) return;
