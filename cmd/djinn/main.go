@@ -26,7 +26,7 @@ const (
 	defaultJupyterAddr    = "0.0.0.0:8888"
 	defaultDockerAddr     = "0.0.0.0:2375"
 	defaultLeaderboardURL = "https://leaderboard.helix.ml"
-	djinnVersion          = "0.14.0"
+	djinnVersion          = "0.14.1"
 )
 
 type serveOpts struct {
@@ -40,6 +40,8 @@ type serveOpts struct {
 	leaderboardURL      string
 	leaderboardToken    string
 	leaderboardInterval time.Duration
+	portalURL           string
+	portalToken         string
 	nodeID              string
 	nodeLabel           string
 }
@@ -149,6 +151,8 @@ func runCmd(args []string) {
 	leaderboardURL := fs.String("leaderboard-url", envOr("DJINN_LEADERBOARD_URL", defaultLeaderboardURL), "central Djinn leaderboard URL for telemetry uploads (empty or 'off' to disable)")
 	leaderboardToken := fs.String("leaderboard-token", os.Getenv("DJINN_LEADERBOARD_TOKEN"), "optional bearer token for leaderboard ingest")
 	leaderboardInterval := fs.Duration("leaderboard-interval", 30*time.Second, "telemetry upload heartbeat interval")
+	portalURL := fs.String("portal-url", envOr("DJINN_PORTAL_URL", ""), "optional second telemetry target: Helix Cyber SaaS (PTaaS) portal ingest URL that turns trapped source IPs into Defence response signals (empty or 'off' to disable; a bare origin gets /api/ptaas/defence/djinn/ingest appended)")
+	portalToken := fs.String("portal-token", os.Getenv("DJINN_PORTAL_TOKEN"), "optional bearer token (canary token) for the portal ingest")
 	nodeID := fs.String("node-id", os.Getenv("DJINN_NODE_ID"), "stable identifier for this trap deployment on the leaderboard")
 	nodeLabel := fs.String("node-label", os.Getenv("DJINN_NODE_LABEL"), "optional human-readable label/region for the leaderboard")
 	sshPort := fs.Uint("ssh-port", 22, "TCP port to intercept for trapped IPs")
@@ -204,6 +208,8 @@ func runCmd(args []string) {
 		leaderboardURL:      resolveLeaderboardURL(*leaderboardURL),
 		leaderboardToken:    *leaderboardToken,
 		leaderboardInterval: *leaderboardInterval,
+		portalURL:           resolveLeaderboardURL(*portalURL),
+		portalToken:         *portalToken,
 		nodeID:              *nodeID,
 		nodeLabel:           *nodeLabel,
 	}, logger, "detaching sk_lookup portal")
@@ -220,6 +226,8 @@ func jupyterCmd(args []string) {
 	leaderboardURL := fs.String("leaderboard-url", envOr("DJINN_LEADERBOARD_URL", defaultLeaderboardURL), "central Djinn leaderboard URL for telemetry uploads (empty or 'off' to disable)")
 	leaderboardToken := fs.String("leaderboard-token", os.Getenv("DJINN_LEADERBOARD_TOKEN"), "optional bearer token for leaderboard ingest")
 	leaderboardInterval := fs.Duration("leaderboard-interval", 30*time.Second, "telemetry upload heartbeat interval")
+	portalURL := fs.String("portal-url", envOr("DJINN_PORTAL_URL", ""), "optional second telemetry target: Helix Cyber SaaS (PTaaS) portal ingest URL that turns trapped source IPs into Defence response signals (empty or 'off' to disable; a bare origin gets /api/ptaas/defence/djinn/ingest appended)")
+	portalToken := fs.String("portal-token", os.Getenv("DJINN_PORTAL_TOKEN"), "optional bearer token (canary token) for the portal ingest")
 	nodeID := fs.String("node-id", os.Getenv("DJINN_NODE_ID"), "stable identifier for this trap deployment on the leaderboard")
 	nodeLabel := fs.String("node-label", os.Getenv("DJINN_NODE_LABEL"), "optional human-readable label/region for the leaderboard")
 	hostname := fs.String("hostname", "prod-gpu-01", "fake hostname inside the Microverse")
@@ -264,6 +272,8 @@ func jupyterCmd(args []string) {
 		leaderboardURL:      resolveLeaderboardURL(*leaderboardURL),
 		leaderboardToken:    *leaderboardToken,
 		leaderboardInterval: *leaderboardInterval,
+		portalURL:           resolveLeaderboardURL(*portalURL),
+		portalToken:         *portalToken,
 		nodeID:              *nodeID,
 		nodeLabel:           *nodeLabel,
 	}, logger, "stopping HTTP decoys")
@@ -283,6 +293,8 @@ func microverseCmd(args []string) {
 	leaderboardURL := fs.String("leaderboard-url", envOr("DJINN_LEADERBOARD_URL", defaultLeaderboardURL), "central Djinn leaderboard URL for telemetry uploads (empty or 'off' to disable)")
 	leaderboardToken := fs.String("leaderboard-token", os.Getenv("DJINN_LEADERBOARD_TOKEN"), "optional bearer token for leaderboard ingest")
 	leaderboardInterval := fs.Duration("leaderboard-interval", 30*time.Second, "telemetry upload heartbeat interval")
+	portalURL := fs.String("portal-url", envOr("DJINN_PORTAL_URL", ""), "optional second telemetry target: Helix Cyber SaaS (PTaaS) portal ingest URL that turns trapped source IPs into Defence response signals (empty or 'off' to disable; a bare origin gets /api/ptaas/defence/djinn/ingest appended)")
+	portalToken := fs.String("portal-token", os.Getenv("DJINN_PORTAL_TOKEN"), "optional bearer token (canary token) for the portal ingest")
 	nodeID := fs.String("node-id", os.Getenv("DJINN_NODE_ID"), "stable identifier for this trap deployment on the leaderboard")
 	nodeLabel := fs.String("node-label", os.Getenv("DJINN_NODE_LABEL"), "optional human-readable label/region for the leaderboard")
 	sshPort := fs.Uint("ssh-port", 22, "override TCP port to intercept (only written if explicitly set)")
@@ -347,6 +359,8 @@ func microverseCmd(args []string) {
 		leaderboardURL:      resolveLeaderboardURL(*leaderboardURL),
 		leaderboardToken:    *leaderboardToken,
 		leaderboardInterval: *leaderboardInterval,
+		portalURL:           resolveLeaderboardURL(*portalURL),
+		portalToken:         *portalToken,
 		nodeID:              *nodeID,
 		nodeLabel:           *nodeLabel,
 	}, logger, "unregistering Microverse socket from djinn_sockmap")
@@ -450,7 +464,7 @@ func serveUntilSignal(srv *microverse.Server, portal *bpfctl.Portal, opts serveO
 
 	uploadCtx, cancelUpload := context.WithCancel(context.Background())
 	uploadDone := make(chan struct{})
-	if opts.leaderboardURL != "" {
+	if opts.leaderboardURL != "" || opts.portalURL != "" {
 		uploader := microverse.NewTelemetryUploader(
 			opts.leaderboardURL,
 			opts.leaderboardToken,
@@ -462,6 +476,9 @@ func serveUntilSignal(srv *microverse.Server, portal *bpfctl.Portal, opts serveO
 			srv.Metrics,
 			logger,
 		)
+		if opts.portalURL != "" {
+			uploader.WithPortal(opts.portalURL, opts.portalToken)
+		}
 		srv.Metrics.SetOnSessionEnd(func(microverse.SessionSnapshot) {
 			uploader.Trigger()
 		})

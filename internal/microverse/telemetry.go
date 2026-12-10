@@ -27,22 +27,30 @@ type TelemetryReport struct {
 
 // TelemetryUploader ships Microverse node & trapped session telemetry to a
 // Djinn leaderboard server without ever blocking SSH/Jupyter/eBPF paths.
+// An optional second target — typically the Helix Cyber SaaS (PTaaS) portal
+// ingest, `/api/ptaas/defence/djinn/ingest`, authenticated by a canary token —
+// receives the same report: each target fails and recovers independently, so
+// a dead portal never silences the leaderboard (and vice versa).
 type TelemetryUploader struct {
-	Endpoint  string
-	Token     string
-	NodeID    string
-	NodeLabel string
-	Hostname  string
-	Version   string
-	Interval  time.Duration
-	Metrics   *Metrics
-	Logger    *log.Logger
-	Client    *http.Client
+	Endpoint string
+	Token    string
+	// PortalEndpoint/PortalToken are the optional second target (Cyber SaaS
+	// ingest). PortalToken is that target's own Bearer credential.
+	PortalEndpoint string
+	PortalToken    string
+	NodeID         string
+	NodeLabel      string
+	Hostname       string
+	Version        string
+	Interval       time.Duration
+	Metrics        *Metrics
+	Logger         *log.Logger
+	Client         *http.Client
 
 	triggerCh chan struct{}
 	once      sync.Once
 	mu        sync.Mutex
-	lastErr   string
+	lastErrs  map[string]string // per-target last error (log once per change)
 }
 
 func NewTelemetryUploader(baseURL, token, nodeID, nodeLabel, fakeHostname, version string, interval time.Duration, metrics *Metrics, logger *log.Logger) *TelemetryUploader {
@@ -76,7 +84,27 @@ func NewTelemetryUploader(baseURL, token, nodeID, nodeLabel, fakeHostname, versi
 		Logger:    logger,
 		Client:    &http.Client{Timeout: 5 * time.Second},
 		triggerCh: make(chan struct{}, 1),
+		lastErrs:  map[string]string{},
 	}
+}
+
+// WithPortal arms the optional second telemetry target: the Helix Cyber
+// SaaS portal ingest, which turns trapped source IPs into Defence response
+// signals. The endpoint is used verbatim when it carries a path (the portal
+// route is /api/ptaas/defence/djinn/ingest); a bare origin gets that default
+// route appended.
+func (u *TelemetryUploader) WithPortal(rawURL, token string) *TelemetryUploader {
+	if u == nil {
+		return u
+	}
+	u.PortalEndpoint = normalizePortalIngestURL(rawURL)
+	u.PortalToken = strings.TrimSpace(token)
+	return u
+}
+
+// active reports whether any telemetry target is configured.
+func (u *TelemetryUploader) active() bool {
+	return u != nil && (u.Endpoint != "" || u.PortalEndpoint != "")
 }
 
 func normalizeIngestURL(raw string) string {
@@ -94,9 +122,31 @@ func normalizeIngestURL(raw string) string {
 	return u + "/api/djinn/ingest"
 }
 
+// normalizePortalIngestURL resolves the portal ingest endpoint. Unlike the
+// leaderboard URL (whose /api/djinn/ingest route is appended), a URL that
+// already carries a path is used verbatim so the portal's
+// /api/ptaas/defence/djinn/ingest route can be named exactly; a bare origin
+// gets the default portal route appended.
+func normalizePortalIngestURL(raw string) string {
+	u := strings.TrimSpace(raw)
+	if u == "" {
+		return ""
+	}
+	if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+		u = "https://" + u
+	}
+	u = strings.TrimRight(u, "/")
+	if idx := strings.Index(u, "://"); idx >= 0 {
+		if path := u[idx+3:]; strings.Contains(path, "/") {
+			return u // full URL with a path: trust it verbatim
+		}
+	}
+	return u + "/api/ptaas/defence/djinn/ingest"
+}
+
 // Trigger requests a near-immediate telemetry upload (coalesced across bursts).
 func (u *TelemetryUploader) Trigger() {
-	if u == nil || u.Endpoint == "" {
+	if u == nil || !u.active() {
 		return
 	}
 	select {
@@ -108,12 +158,16 @@ func (u *TelemetryUploader) Trigger() {
 // Start runs the background heartbeat + event-driven upload loop until ctx is canceled.
 // On cancellation it performs one final best-effort flush.
 func (u *TelemetryUploader) Start(ctx context.Context) {
-	if u == nil || u.Endpoint == "" || u.Metrics == nil {
+	if u == nil || !u.active() || u.Metrics == nil {
 		return
 	}
 	u.once.Do(func() {
 		u.Logger.Printf("[leaderboard] telemetry uploader armed: endpoint=%s node_id=%s label=%q interval=%s",
 			u.Endpoint, u.NodeID, u.NodeLabel, u.Interval)
+		if u.PortalEndpoint != "" {
+			u.Logger.Printf("[portal] telemetry uploader armed: endpoint=%s node_id=%s interval=%s",
+				u.PortalEndpoint, u.NodeID, u.Interval)
+		}
 
 		// Initial startup heartbeat so the node appears immediately.
 		u.uploadLogged(ctx)
@@ -149,26 +203,36 @@ func (u *TelemetryUploader) Start(ctx context.Context) {
 }
 
 func (u *TelemetryUploader) uploadLogged(ctx context.Context) {
-	err := u.UploadOnce(ctx)
+	_ = u.UploadOnce(ctx)
+}
+
+// noteTargetErr/OK log a target's failure/recovery once per error change, per
+// target, so a permanently-dead portal does not spam the log every interval.
+func (u *TelemetryUploader) noteTargetErr(name, endpoint string, err error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if err != nil {
-		msg := err.Error()
-		if msg != u.lastErr {
-			u.Logger.Printf("[leaderboard] upload failed (%s): %v", u.Endpoint, err)
-			u.lastErr = msg
-		}
-		return
-	}
-	if u.lastErr != "" {
-		u.Logger.Printf("[leaderboard] upload recovered (%s)", u.Endpoint)
-		u.lastErr = ""
+	msg := err.Error()
+	if u.lastErrs[name] != msg {
+		u.Logger.Printf("[%s] upload failed (%s): %v", name, endpoint, err)
+		u.lastErrs[name] = msg
 	}
 }
 
-// UploadOnce snapshots current Microverse metrics and POSTs them to the leaderboard.
+func (u *TelemetryUploader) noteTargetOK(name, endpoint string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.lastErrs[name] != "" {
+		u.Logger.Printf("[%s] upload recovered (%s)", name, endpoint)
+		u.lastErrs[name] = ""
+	}
+}
+
+// UploadOnce snapshots current Microverse metrics and POSTs the same report
+// to every configured target (leaderboard, and the portal when armed). Each
+// target fails and recovers independently; the first target's error is
+// returned for callers that still want a single error signal.
 func (u *TelemetryUploader) UploadOnce(ctx context.Context) error {
-	if u == nil || u.Endpoint == "" || u.Metrics == nil {
+	if u == nil || !u.active() || u.Metrics == nil {
 		return nil
 	}
 	report := TelemetryReport{
@@ -184,14 +248,37 @@ func (u *TelemetryUploader) UploadOnce(ctx context.Context) error {
 		return fmt.Errorf("marshal telemetry: %w", err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.Endpoint, bytes.NewReader(body))
+	var firstErr error
+	if u.Endpoint != "" {
+		if err := u.postReport(ctx, u.Endpoint, u.Token, body); err != nil {
+			u.noteTargetErr("leaderboard", u.Endpoint, err)
+			firstErr = err
+		} else {
+			u.noteTargetOK("leaderboard", u.Endpoint)
+		}
+	}
+	if u.PortalEndpoint != "" {
+		if err := u.postReport(ctx, u.PortalEndpoint, u.PortalToken, body); err != nil {
+			u.noteTargetErr("portal", u.PortalEndpoint, err)
+			if firstErr == nil {
+				firstErr = err
+			}
+		} else {
+			u.noteTargetOK("portal", u.PortalEndpoint)
+		}
+	}
+	return firstErr
+}
+
+func (u *TelemetryUploader) postReport(ctx context.Context, endpoint, token string, body []byte) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "djinn-microverse/"+u.Version)
-	if u.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+u.Token)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 
 	resp, err := u.Client.Do(req)
@@ -202,7 +289,7 @@ func (u *TelemetryUploader) UploadOnce(ctx context.Context) error {
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("leaderboard returned HTTP %d", resp.StatusCode)
+		return fmt.Errorf("ingest returned HTTP %d", resp.StatusCode)
 	}
 	return nil
 }
