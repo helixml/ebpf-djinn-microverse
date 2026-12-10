@@ -3,6 +3,7 @@ package microverse
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -94,5 +95,111 @@ func TestTelemetryUploaderTriggersOnSessionEnd(t *testing.T) {
 	}
 	if last.Metrics.SessionsTotal != 1 || last.Metrics.MaxHopDepth != 1 || last.Metrics.CanaryFilesReadTotal != 1 {
 		t.Fatalf("unexpected uploaded metrics: %+v", last.Metrics)
+	}
+}
+
+func TestTelemetryUploaderDualEndpoints(t *testing.T) {
+	type capture struct {
+		auth  string
+		paths []string
+	}
+	var mu sync.Mutex
+	var lb, portal capture
+
+	lbSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		lb.auth = r.Header.Get("Authorization")
+		lb.paths = append(lb.paths, r.URL.Path)
+		mu.Unlock()
+		if r.URL.Path != "/api/djinn/ingest" {
+			http.Error(w, "wrong path", http.StatusNotFound)
+			return
+		}
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer lbSrv.Close()
+
+	portalSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		portal.auth = r.Header.Get("Authorization")
+		portal.paths = append(portal.paths, r.URL.Path)
+		mu.Unlock()
+		_, _ = io.Copy(io.Discard, r.Body)
+		http.Error(w, "boom", http.StatusInternalServerError) // portal is down
+	}))
+	defer portalSrv.Close()
+
+	m := NewMetrics()
+	st := m.StartSession("203.0.113.9:53422", "203.0.113.9", "root", "")
+	_ = st
+	u := NewTelemetryUploader(lbSrv.URL, "lb-tok", "node-x", "", "prod-gpu-01", "test", time.Hour, m, nil).
+		WithPortal(portalSrv.URL+"/api/ptaas/defence/djinn/ingest", "cw-tok")
+
+	// The leaderboard target succeeds even while the portal target 500s.
+	if err := u.UploadOnce(context.Background()); err == nil {
+		t.Fatal("expected the failing portal target to surface an error")
+	}
+	mu.Lock()
+	lbPaths := append([]string(nil), lb.paths...)
+	lbAuth := lb.auth
+	portalPaths := append([]string(nil), portal.paths...)
+	portalAuth := portal.auth
+	mu.Unlock()
+	if len(lbPaths) != 1 || lbPaths[0] != "/api/djinn/ingest" {
+		t.Fatalf("leaderboard did not receive the report: %v", lbPaths)
+	}
+	if lbAuth != "Bearer lb-tok" {
+		t.Fatalf("leaderboard auth = %q", lbAuth)
+	}
+	if len(portalPaths) != 1 || portalPaths[0] != "/api/ptaas/defence/djinn/ingest" {
+		t.Fatalf("portal did not receive the report: %v", portalPaths)
+	}
+	if portalAuth != "Bearer cw-tok" {
+		t.Fatalf("portal auth = %q", portalAuth)
+	}
+
+	// A dead leaderboard must not block the portal either.
+	u.Endpoint = lbSrv.URL + "/wrong-path"
+	if err := u.UploadOnce(context.Background()); err == nil {
+		t.Fatal("expected the failing leaderboard target to surface an error")
+	}
+	mu.Lock()
+	nPortal := len(portal.paths)
+	mu.Unlock()
+	if nPortal != 2 {
+		t.Fatalf("portal uploads blocked by leaderboard failure: %d", nPortal)
+	}
+
+	// Portal-only mode (leaderboard off) still ships.
+	u2 := NewTelemetryUploader("", "", "node-x", "", "prod-gpu-01", "test", time.Hour, m, nil).
+		WithPortal(portalSrv.URL+"/api/ptaas/defence/djinn/ingest", "cw-tok")
+	if !u2.active() {
+		t.Fatal("portal-only uploader must be active")
+	}
+	if err := u2.UploadOnce(context.Background()); err == nil {
+		t.Fatal("portal still failing, expected error")
+	}
+	mu.Lock()
+	nPortal2 := len(portal.paths)
+	mu.Unlock()
+	if nPortal2 != 3 {
+		t.Fatalf("portal-only upload missing: %d", nPortal2)
+	}
+}
+
+func TestNormalizePortalIngestURL(t *testing.T) {
+	cases := map[string]string{
+		"":                        "",
+		"https://cyber.helix.ml":  "https://cyber.helix.ml/api/ptaas/defence/djinn/ingest",
+		"https://cyber.helix.ml/": "https://cyber.helix.ml/api/ptaas/defence/djinn/ingest",
+		"cyber.helix.ml":          "https://cyber.helix.ml/api/ptaas/defence/djinn/ingest",
+		"https://cyber.helix.ml/api/ptaas/defence/djinn/ingest": "https://cyber.helix.ml/api/ptaas/defence/djinn/ingest",
+		"https://cyber.helix.ml/api/ptaas/canary-agent/djinn":   "https://cyber.helix.ml/api/ptaas/canary-agent/djinn",
+	}
+	for in, want := range cases {
+		if got := normalizePortalIngestURL(in); got != want {
+			t.Fatalf("normalizePortalIngestURL(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
