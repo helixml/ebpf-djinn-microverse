@@ -147,6 +147,109 @@ before acting, then:
 paid-split across 2026–2029), `TestHRSeasons`. Race-clean, full suite +
 leaderboard module (separate go.mod) vet/test clean.
 
+## 2026-12-12 21:31 — Iteration 7 + branch hygiene
+
+**Change (commit d84357c):** round-5 polish — Pay period CSV column
+(withdrawn rows keep their period with an empty pay date), one dashed
+filename convention, explicit newest-reference-first tie-break for
+same-day entries, deterministic office-hours timestamps on history events.
+Accepted: bare leading-zero payroll IDs in CSV (real-world spreadsheet
+hazard, not a realism tell — reviewers themselves framed it that way).
+
+**Hygiene (commit a7a8a30):** an earlier whole-directory `gofmt -w` had
+reformatted thirteen microverse files this study never touched
+(alignment-only churn); restored them so the branch diff is exactly the
+eight HR files. Full-package race suite (all microverse tests, `-race`):
+PASS in 23.3s.
+
+---
+
+# Wrap-up (drafted 21:31Z, finalised after round 6)
+
+## Summary
+
+Eight-hour realism study of the optional IIS HR honeypot
+(`internal/microverse/iis.go`, `hr_history.go`, `hr.tmpl`), branch
+`research/iis-hr-41b6bb0`, no pushes/deploys. Seven code iterations, eleven
+independent blind GLM 5.3 Flash reviews (baseline + rounds 1–6b) against
+loopback candidates with leaderboard, portal, Jupyter, Docker and metrics
+disabled.
+
+## Verdict progression across independent reviewers
+
+- Baseline (public portal): "coherent, fully functional simulation" — clean
+  counts, but one-day review, no pagination, no continuity evidence.
+- Round 1: five verified defects (post-payday approvals, no cut-off, 20/61
+  verbatim archive repeats, snow gritting in June, weekend activity dates).
+- Rounds 2–3: mechanics fully reconciled; remaining tells were statistical
+  (zero attrition, flat volumes, self-authorisation).
+- Rounds 4–4b: "behaves like a real production system" + two data traps
+  (withdrawn CSV pay dates, filename collisions).
+- Rounds 5–5b (final build): QA lens "Yes — behaves like a real production
+  internal payroll-reporting system"; data-analyst lens "Yes — this data
+  could plausibly come from a real production payroll system" (a flip from
+  round 3b's "fixture data"). Remaining items are texture, not defects.
+
+## What was built (all verified by tests before commit)
+
+1. Deterministic payroll-calendar register: every period's cases, dates and
+   references are pure functions of the period (epoch-anchored generation,
+   so retention sliding never rewrites history).
+2. Business-day workflow: received → sent → approved → paid (or withdrawn),
+   with per-case business-day lags, a three-business-day payroll cut-off,
+   approvals always before the pay run, and pay dates on the 25th-or-
+   preceding-weekday rule with a pre-Christmas December run.
+3. Attrition and variance: withdrawn cases (employee-owned history row,
+   terminal status, empty CSV pay date with period retained), recurring
+   payments with varied volumes, one-off instructions that never repeat in
+   any view, seasonal work, monthly volume 6–14 with January/April uplift
+   and December dip, arrears/backpay corrections of past runs.
+4. UI realism: pagination with accurate Showing X–Y of N and complete
+   filtered exports, per-filter filenames, watch-list PRG with confirmation
+   and anti-forgery tokens, accessible markup (skip link, captions, scopes,
+   labels, aria-current, focus styles), office-hours audit timestamps.
+5. Tests: 15 HR tests incl. golden snapshot, determinism, multi-day
+   continuity, pay-period rollover, calendar/season invariants across
+   2026–2029, cooldowns, pagination, export details, query robustness,
+   HTTP-level time travel; benchmarks (register 214µs, pages 324–533µs);
+   telemetry sanitisation test; full-suite + full-package `-race` clean;
+   leaderboard module (separate go.mod) vet+tests clean.
+
+## Limitations (accepted, with rationale)
+
+- Perfect reconciliation across views is inherent to the deterministic
+  design; real systems drift. Reviewers consistently note it as the main
+  soft tell.
+- No structured Amount column: amounts live in instruction text; adding 90+
+  consistent amounts risks new inconsistencies (noted as remaining work).
+- No Rejected/On-hold outcomes beyond Withdrawn.
+- Leading-zero payroll IDs export bare (real-world hazard, kept for
+  realism).
+- Silent clamping of out-of-range pages and the plain IIS 404 page are
+  authentic platform behaviour.
+- Weekday-only activity dates are a deliberate payroll-office model.
+- Deployment framing (sslip.io hostname, no-auth shared workstation,
+  v4.8.17 footer) is out of code scope.
+
+## Remaining work
+
+- Structured Amount column (or a companion amounts export) with per-case
+  amounts derived consistently from instruction text.
+- A rare Rejected outcome (manager refuses) alongside Withdrawn.
+- Employee directory/headcount export for entity cross-checks.
+- Optional: occasional deliberately-late or amended records for extra
+  organic texture, if a future reviewer round asks for it.
+
+## Environment finding
+
+go1.25.0 on this machine fails to compile `x.ServeHTTP(htptest.NewRecorder(),
+r)` — any method call with `httptest.NewRecorder()` inline as the first
+argument — with `undefined: htptest`, while the identical expression
+assigned to a variable first compiles cleanly. Reproduced in a scratch
+package; bisected to the inline first-argument form. Worked around in
+tests. Worth reporting upstream independently of this study.
+
+
 ## 2026-12-12 21:20 — Rounds 4 + 4b, Iteration 6: data traps and finish
 
 **Evidence — GLM 5.3 Flash round 4 (QA lens, commit 9f8a683 build, 35/35
