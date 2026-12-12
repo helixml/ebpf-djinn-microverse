@@ -59,7 +59,67 @@ filtered exports. Then independent GLM Flash rounds per substantial increment.
 
 ---
 
-## Iteration notes template
+## 2026-12-12 20:17 — Iteration 1: rolling register, pluralization, pagination
 
-Each iteration logs: hypothesis → change → tests (unit/race/vet) → commit →
-blind review round → verified findings → actions.
+**Changes (commits fb3e4e0, a46961f, 7b358a9):**
+
+- fb3e4e0: "1 records" → "1 record" (reproduced with a failing test first).
+- a46961f: replaced static open/closed case lists with a deterministic
+  payroll-calendar register (`hr_history.go` rewrite):
+  - Every pay period has a fixed case set (FNV-seeded selection from a
+    50-template fictional roster), fixed received dates and refs that are a
+    pure function of the received date — stable across visits, monotonic,
+    gapped.
+  - Open cases progress Pending → Awaiting → Approved by age vs per-case
+    lags; closed periods settle unchanged at rollover; the six-period
+    archive rolls with the calendar (never goes stale).
+  - Two-period cooldown so the same case content does not recur in adjacent
+    periods; injectable server clock (`nowFn`) for time-travel tests.
+  - New tests: golden snapshot (Dec 12 2026: 69 entries, 8 current 1/2/5,
+    3 cross-month), determinism, multi-day continuity (D vs D+1: same
+    refs/dates, forward-only status), rollover (Dec 18→19 settles December,
+    June slides out of retention), change cooldown, pagination.
+- 7b358a9: Requests.aspx paginates (20/page, Showing X–Y of N, prev/next
+  preserving filters, out-of-range clamped, junk → 400); exports stay
+  complete; dashboard watch list from full register; CSV CRLF.
+
+**Toolchain finding (environment, not repo):** go1.25.0 on this machine
+fails to compile `x.ServeHTTP(htptest.NewRecorder(), r)` — any method call
+with `httptest.NewRecorder()` inline as first argument — with
+`undefined: htptest`, while the same expression assigned to a variable
+first compiles. Reproduced in a scratch package; bisected to the inline
+first-argument form. Worked around in tests (extract recorder/request to
+variables). Logged for the wrap-up report.
+
+**Evidence — GLM 5.3 Flash round 1 (blind, loopback candidate @8086,
+commit a46961f build, 30/30 requests, finished 20:13Z):**
+
+Verified correct: all counts reconcile end-to-end (tiles/list/CSVs/archive),
+pay-date calendar weekday-aware, refs unique/ascending/non-overlapping,
+field fidelity incl. leading-zero payroll IDs, search, watch-list flow.
+
+**Concrete defects (verified before acting):**
+
+- D1 Approvals dated *after* the pay date they allegedly fed (HR-4856:
+  approved 30 Nov, paid 25 Nov; same for 4492, 4364; 2 more by arithmetic).
+- D2 No payroll cut-off: cases received 0–2 days before payday paid same run.
+- D3 20/61 closed rows are verbatim repeats (same employee+change+text+
+  amount) — e.g. welding certification GBP 320 reimbursed 3×, the same
+  mileage correction twice to the penny.
+- D4 Seasonal impossibility: "Snow gritting callout" paid in June payroll.
+- D5 25% of activity dates fall on weekends (logged/approved on Sat/Sun).
+
+Cosmetic/impression: ISO vs long date mix in one CSV row; "Office" vs
+"Location" label mismatch; ref density (~4/day since an implied Jan go-live);
+closed items stay "Approved" forever (no Paid state); archive 100% approval.
+
+**Hypotheses → iteration 2 plan:** business-day calendar for all activity
+dates (D5); 3-business-day payroll cut-off so late cases roll to the next
+period (D1+D2); approval lag capped to fit inside the period (D1); roster
+split into one-off (never repeat in window) vs recurring (repeat with varied
+amounts) templates with season constraints (D3+D4); slower ref growth with a
+higher base (long-running system); "Paid" status + "Paid in <period>
+payroll" history row for closed cases; CSV ISO dates; "Office" label
+everywhere.
+
+

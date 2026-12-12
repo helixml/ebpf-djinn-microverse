@@ -219,7 +219,7 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	data := struct {
 		Page, Query, Status, Period, Today string
-		Received, Sent, Processed          string
+		Received, Sent, Processed, Paid    string
 		Rows                               []hrEntry
 		Runs                               []hrRun
 		Month, Current                     string
@@ -285,8 +285,9 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			mac.Write([]byte(c.ID))
 			data.State = base64.StdEncoding.EncodeToString(mac.Sum(nil))
 			data.Received = c.Logged.Format("02 Jan 2006")
-			data.Sent = c.Logged.AddDate(0, 0, c.PendingDays).Format("02 Jan 2006")
-			data.Processed = c.Logged.AddDate(0, 0, c.ApproveDays).Format("02 Jan 2006")
+			data.Sent = hrAddBusinessDays(c.Logged, c.PendingDays).Format("02 Jan 2006")
+			data.Processed = hrAddBusinessDays(c.Logged, c.ApproveDays).Format("02 Jan 2006")
+			data.Paid = c.Pay.Format("02 Jan 2006")
 		}
 		if data.Status != "" && data.Status != c.Status {
 			continue
@@ -374,7 +375,7 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		out.UseCRLF = true
 		out.Write([]string{"Reference", "Employee", "Department", "Office", "Change", "Status", "Received", "Payroll ID", "Manager", "Cost centre", "Instruction", "Pay date"})
 		for _, c := range data.Rows {
-			out.Write([]string{"HR-" + c.ID, c.Name, c.Team, c.Office, c.Change, c.Status, c.Logged.Format("2006-01-02"), c.Employee, c.Manager, c.CostCentre, c.ChangeDetail, c.Pay.Format("02 Jan 2006")})
+			out.Write([]string{"HR-" + c.ID, c.Name, c.Team, c.Office, c.Change, c.Status, c.Logged.Format("2006-01-02"), c.Employee, c.Manager, c.CostCentre, c.ChangeDetail, c.Pay.Format("2006-01-02")})
 		}
 		out.Flush()
 		return

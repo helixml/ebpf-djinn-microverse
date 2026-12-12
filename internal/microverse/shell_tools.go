@@ -1181,8 +1181,8 @@ func (s *Shell) cmdOpensslEnc(args []string) (string, int, bool) {
 			} else if strings.HasPrefix(v, "file:") {
 				if node, ok := s.VFS.Lookup(s.resolve(strings.TrimPrefix(v, "file:"))); ok && !node.IsDir {
 					passphrase = strings.TrimSpace(node.Content)
-				hasPass = true
-			}
+					hasPass = true
+				}
 			}
 		case a == "-in" && i+1 < len(args):
 			file = args[i+1]
@@ -1283,7 +1283,6 @@ VAULT RESTORE (minio, model-vault-01):
   export AWS_SECRET_ACCESS_KEY=%s
   aws s3 sync s3://helix-model-vault-eu1/weights/ ./weights/
 `
-
 
 func (s *Shell) cmdMan(args []string) (string, int, bool) {
 	if len(args) == 0 {
@@ -1394,7 +1393,7 @@ func (s *Shell) cmdPip(args []string) (string, int, bool) {
 			for _, a := range args[1:] {
 				if !strings.HasPrefix(a, "-") && pkg == "" {
 					pkg = a
-			}
+				}
 			}
 			return fmt.Sprintf("ERROR: Could not find a version that satisfies the requirement %s (from https://%s/simple)\n", pkg, cexPypiIndex), 1, false
 		}

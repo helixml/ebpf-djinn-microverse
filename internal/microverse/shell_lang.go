@@ -249,7 +249,7 @@ type blockState struct {
 	marker  string // heredoc terminator
 	dashPad bool   // <<- allows leading tabs
 	body    []string
-	bytes   int    // RUN-014: buffered body bytes — blocks cannot buffer unbounded RAM
+	bytes   int // RUN-014: buffered body bytes — blocks cannot buffer unbounded RAM
 }
 
 // startsBlock reports whether a line opens a multi-line construct that this
@@ -1225,7 +1225,7 @@ func ipow(v, e int) (int, bool) {
 		if mag < 0 {
 			mag = -mag
 		}
-		if result > (1<<62)/mag || result < -((1 << 62) / mag) {
+		if result > (1<<62)/mag || result < -((1<<62)/mag) {
 			return 0, false
 		}
 		result *= v
