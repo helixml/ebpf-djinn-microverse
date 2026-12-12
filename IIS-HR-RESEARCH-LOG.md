@@ -618,3 +618,20 @@ payroll ID shapelessness (already semi-sequential by joiner cohort),
 friction-free history (deterministic model), December pay on the 18th
 (defensible UK early-Christmas practice, praised by earlier rounds).
 Round 14 launched as the final confirmation.
+
+## 2026-12-12 23:20 — Round 14 + Iteration 16: branded errors, org texture
+
+**Evidence — GLM 5.3 Flash round 14 (final confirmation, commit da15d1e
+build, 35/35 requests):** "Every functional and reconciliation test a
+black-box reviewer can run passes cleanly." Cross-site departments
+confirmed; entity consistency green; the one reference inversion read as
+"ordinary shared-sequence noise". Texture tells: stock IIS 404 page,
+exactly two managers per department, no first-name collisions, uniform
+text conventions, frozen UTC "today" (the reviewer compared against
+their local timezone — the app is UTC-consistent).
+
+**Change (commit 7eae511):** error pages carry the portal chrome,
+navigation and a return link (custom errors mode); Engineering and
+Facilities gain a third line manager; the staff pool gains a first-name
+collision (Sarah Boyle joins Sara Khan). Round 15 launched as the last
+confirmation on the final build.
