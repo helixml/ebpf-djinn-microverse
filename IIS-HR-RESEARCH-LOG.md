@@ -635,3 +635,25 @@ navigation and a return link (custom errors mode); Engineering and
 Facilities gain a third line manager; the staff pool gains a first-name
 collision (Sarah Boyle joins Sara Khan). Round 15 launched as the last
 confirmation on the final build.
+
+## 2026-12-12 23:30 — Round 15 + Iteration 17: the last confirmation
+
+**Evidence — GLM 5.3 Flash round 15 (last confirmation, commit 7eae511
+build, 30/30 requests):** "I would sign this off as a production internal
+portal... well beyond typical mock fidelity." Branded error pages,
+cross-site departments, entity consistency, bank-holiday-aware pay dates
+("the kind of details only someone who has run UK payroll would encode")
+all confirmed. Residual tells all model-inherent: perfect reconciliation,
+uniform page construction, lenient junk-filter semantics, fossil headers,
+no operational noise. One actionable item: malformed month filters
+returned an empty 200 while malformed pages 400.
+
+**Change (commit 94cf00a):** malformed pay-period filters (banana,
+2026-1) now return the same plain 400 as other bad requests;
+well-formed-but-unknown periods (2026-13, 9999-99) still filter to empty.
+Full validation on the final build: all 20 HR tests, full repo suite,
+race, vet, leaderboard module and benchmarks green.
+
+**Study closed at 16 code iterations and 17 independent blind GLM 5.3
+Flash reviews (baseline + rounds 1–16b).** Closing confirmations A/B are
+running against the final build; their verdicts are recorded below.
