@@ -544,3 +544,24 @@ weekend-free activity (payroll-office model), residual ref affineness
 (the series is a function of date by design; the note explains the gap
 ratio), cross-employee standard-scheme texts, modern security headers on
 an old stack (defensive decoy choice).
+
+## 2026-12-12 22:58 — Round 12 + Iteration 14: manager regression fixed
+
+**Evidence — GLM 5.3 Flash round 12 (final sign-off lens, commit c130267
+build, 35/35 requests):** "Functionally airtight — every count reconciles
+across tiles, lists, pagination, reports, exports and the watch-list
+flow; workflow, pay-run and calendar logic internally consistent and
+holiday-aware." Found a REAL regression from iteration 11: the second-
+manager alternation was per template, so an employee with several change
+types could flip line managers between periods (William Grant, FIN-118
+within December). Also: q-scoped exports shared a generic filename;
+Pending review rendered an empty badge class; uniform 09:00 pay stamps
+read as templated alongside the weekday-only activity (accepted: a
+scheduled batch does stamp identically); the shared-sequence note read
+as self-justifying (accepted: round 11 demanded it).
+
+**Change (commit c09daf9):** line manager fixed per employee (first
+roster occurrence) with a consistency test; departments still field two
+managers across their people; search-scoped export filenames (strictly
+sanitised); Pending review badge class. Round 13 launched as the closing
+confirmation.
