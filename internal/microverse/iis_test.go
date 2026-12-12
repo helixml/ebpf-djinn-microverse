@@ -308,16 +308,17 @@ func TestIISQueryRobustness(t *testing.T) {
 		path  string
 		code  int
 		empty bool
+		want  string
 	}{
-		{"/Requests.aspx?month=2026-13", 200, true},
-		{"/Requests.aspx?month=9999-99", 200, true},
-		{"/Requests.aspx?status=Bogus", 200, true},
-		{"/Requests.aspx?q=%20%20", 200, true},
-		{"/Requests.aspx?page=2147483647", 200, true},
-		{"/Requests.aspx?page=99999999999999999999", 400, false},
-		{"/Requests.aspx?month=2026-11&page=abc", 400, false},
-		{"/Requests.aspx?q=" + strings.Repeat("a", 81), 400, false},
-		{"/Export.ashx?q=" + strings.Repeat("a", 81), 400, false},
+		{"/Requests.aspx?month=2026-13", 200, true, ""},
+		{"/Requests.aspx?month=9999-99", 200, true, ""},
+		{"/Requests.aspx?status=Bogus", 200, true, ""},
+		{"/Requests.aspx?q=%20%20", 200, false, "74 records"},  // whitespace-only query is no filter
+		{"/Requests.aspx?page=2147483647", 200, false, "61&ndash;74 of 74 records"}, // clamps to last page
+		{"/Requests.aspx?page=99999999999999999999", 400, false, ""},
+		{"/Requests.aspx?month=2026-11&page=abc", 400, false, ""},
+		{"/Requests.aspx?q=" + strings.Repeat("a", 81), 400, false, ""},
+		{"/Export.ashx?q=" + strings.Repeat("a", 81), 400, false, ""},
 	} {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest("GET", tc.path, nil)
@@ -327,6 +328,9 @@ func TestIISQueryRobustness(t *testing.T) {
 		}
 		if tc.empty && w.Code == 200 && !strings.Contains(w.Body.String(), "0 records") {
 			t.Errorf("%s: expected empty result set", tc.path)
+		}
+		if tc.want != "" && w.Code == 200 && !strings.Contains(w.Body.String(), tc.want) {
+			t.Errorf("%s: expected %q in body", tc.path, tc.want)
 		}
 	}
 }
