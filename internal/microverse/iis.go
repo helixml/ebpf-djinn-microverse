@@ -173,6 +173,8 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		action = "detail"
 	case "/reports.aspx":
 		action = "reports"
+	case "/watchlist.aspx":
+		action = "watchlist"
 	case "/export.ashx":
 		action = "export"
 	case "/web.config":
@@ -242,7 +244,7 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	data.Effective = payday.Format("02 Jan 2006")
 	data.Today = hrLastBusinessDay(now).Format("02 Jan 2006")
 	switch action {
-	case "dashboard", "requests", "reports", "detail", "export":
+	case "dashboard", "requests", "reports", "detail", "export", "watchlist":
 	default:
 		iisError(w, 404, "File or directory not found.")
 		return
@@ -315,12 +317,15 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		iisError(w, 404, "File or directory not found.")
 		return
 	}
-	if action == "dashboard" {
+	if action == "dashboard" || action == "watchlist" {
 		for _, c := range entries {
 			if browser.saved[c.ID] {
 				data.Watched = append(data.Watched, c)
 			}
 		}
+	}
+	if action == "watchlist" {
+		data.Rows = data.Watched
 	}
 	// The list paginates; the CSV export always covers the whole filtered set.
 	if action == "requests" {

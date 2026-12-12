@@ -501,8 +501,12 @@ func hrRefFor(received time.Time, tie int) string {
 // hrEventTime renders a stable time-of-day for a history event, the way a
 // real audit trail stamps every action during office hours. Two rounds of
 // avalanche mixing keep unrelated cases — and stages of the same case —
-// from sharing time-of-day echoes.
+// from sharing time-of-day echoes. Pay runs are the exception: they are a
+// scheduled batch, so every payment is stamped at the same time of day.
 func hrEventTime(id string, stage int) string {
+	if stage == 3 {
+		return "09:00" // the morning payroll batch
+	}
 	h := fnv.New32a()
 	h.Write([]byte(id))
 	x := h.Sum32() ^ (uint32(stage)+1)*0x9e3779b9

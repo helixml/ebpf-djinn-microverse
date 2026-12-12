@@ -382,6 +382,50 @@ func TestHRYearLongContinuity(t *testing.T) {
 	}
 }
 
+// The watch list has a page of its own, reachable from the navigation.
+func TestIISWatchlistPage(t *testing.T) {
+	s := hrTestServer(hrGoldenDay)
+	defer s.Close()
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/Watchlist.aspx", nil)
+	s.ServeHTTP(w, req)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "Your watch list is empty") || !strings.Contains(w.Body.String(), `href="/Watchlist.aspx"`) {
+		t.Fatalf("empty watch list page: %d", w.Code)
+	}
+	watch := func(id string, cookie *http.Cookie) {
+		first := httptest.NewRequest("GET", "/Request.aspx?id="+id, nil)
+		first.AddCookie(cookie)
+		wg := httptest.NewRecorder()
+		s.ServeHTTP(wg, first)
+		tok := regexp.MustCompile(`name="__RequestVerificationToken" value="([^"]+)"`).FindStringSubmatch(wg.Body.String())
+		post := httptest.NewRequest("POST", "/Request.aspx?id="+id, strings.NewReader(url.Values{"__RequestVerificationToken": {html.UnescapeString(tok[1])}}.Encode()))
+		post.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		post.AddCookie(cookie)
+		w2 := httptest.NewRecorder()
+		s.ServeHTTP(w2, post)
+		if w2.Code != 303 {
+			t.Fatalf("watch POST %s: %d", id, w2.Code)
+		}
+	}
+	g := httptest.NewRequest("GET", "/Request.aspx?id=9544", nil)
+	wg := httptest.NewRecorder()
+	s.ServeHTTP(wg, g)
+	cookie := wg.Result().Cookies()[0]
+	watch("9544", cookie)
+	watch("9557", cookie)
+	list := httptest.NewRequest("GET", "/Watchlist.aspx", nil)
+	list.AddCookie(cookie)
+	wl := httptest.NewRecorder()
+	s.ServeHTTP(wl, list)
+	body := wl.Body.String()
+	if !strings.Contains(body, "2 records on your watch list") || !strings.Contains(body, "HR-9544") || !strings.Contains(body, "HR-9557") {
+		t.Fatalf("watch list page missing watched records")
+	}
+	if strings.Contains(body, "HR-9560") {
+		t.Fatal("unwatched record leaked onto watch list page")
+	}
+}
+
 func TestHRArchive(t *testing.T) {
 	now := hrTestClock(hrGoldenDay)()
 	payday := hrCurrentPayday(now)
