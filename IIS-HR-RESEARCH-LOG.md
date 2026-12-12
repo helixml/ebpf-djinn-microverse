@@ -404,3 +404,39 @@ snapshot semantics).
 Golden re-pinned (Dec 12: 65 entries — 10 open 1/4/4/1 incl. one withdrawn,
 50 paid + 5 withdrawn closed; withdrawals spread 1/1/1/2/0/0 by period;
 December closes 8 paid + 2 withdrawn).
+
+## 2026-12-12 21:56 — Rounds 7 + 7b, Iteration 9: generator fingerprints
+
+**Evidence — GLM 5.3 Flash round 7 (QA lens, commit 92b4eb8 build, 35/35
+requests):** "It behaves like a real production internal payroll-reporting
+system... no numerical or calendar contradiction anywhere"; praised the
+relational data model, withdrawal representation and human texture
+(withdrawn-then-resubmitted case). **Strong finding:** history event
+timestamps repeat fixed offsets across unrelated records (+3h01m sent,
++5h59m, +3min approval).
+
+**Evidence — GLM 5.3 Flash round 7b (skeptical-operations lens, 33/35
+requests):** zero reconciliation failures, but "exposed as false at the
+data level" on three fingerprints: (1) HR-9288 arrears "from the August
+run" received 14 Jul and paid 24 Jul — referencing a payroll run a month
+in its own future; (2) reference counter consumed at exactly 2.0000/day
+for 198 days, never stalling or bursting; (3) zero weekend receives in 6.5
+months while the counter runs weekends. Plus: identical recurring rota
+text ("3 rotations at GBP 150") for two different engineers.
+
+**Verification:** all real. The timestamp artifact is a genuine
+mathematical bug — FNV-1a's byte-append structure makes hash(id+stage1) −
+hash(id+stage0) = ±prime for every id, so stage offsets were constant per
+parity class. The arrears text was a static month name in a roster
+template that selection could place in any period. The 2.0000/day counter
+is the ref formula days*2.
+
+**Change (commit 7e780fc):** event times mix the stage non-linearly
+(xorshift-multiply) so offsets vary per case; arrears/backpay/pension
+instructions name a month derived relative to their pay period ({M}
+placeholder, 1–3 months back), quarter and Black-Friday instructions are
+season-constrained to after the event; reference consumption is lumpy
+(busier days burn 3–5 numbers, quiet days 2); recurring scheme volumes
+deduplicate across everyone on the scheme, not per person. Accepted:
+zero weekend receives (payroll-office model), perfect reconciliation
+(inherent determinism).
