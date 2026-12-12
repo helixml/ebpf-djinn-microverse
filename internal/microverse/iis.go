@@ -418,7 +418,7 @@ func hrPayday(year int, month time.Month) time.Time {
 	if d.Month() == time.December {
 		d = d.AddDate(0, 0, -5)
 	}
-	for d.Weekday() == time.Saturday || d.Weekday() == time.Sunday {
+	for !hrIsBusinessDay(d) {
 		d = d.AddDate(0, 0, -1)
 	}
 	return d

@@ -26,6 +26,9 @@ type hrRun struct {
 type hrEntry struct {
 	hrCase
 	Logged, Pay time.Time
+	// Approver is who signed the payroll approval: the line manager, or
+	// their deputy when the manager is away.
+	Approver string
 	// PendingDays, ApproveDays and WithdrawDays are business-day offsets
 	// from Logged; WithdrawDays is zero when the case runs to approval.
 	PendingDays, ApproveDays, WithdrawDays int
@@ -128,7 +131,7 @@ var hrRoster = []hrTemplate{
 	{"10634", "Maya Collins", "Operations", "Leeds", "J. Harding", "OPS-210", "Leave carryover", "Payment in lieu of 3 days untaken leave", 0, 0, false, "", 0},
 	{"08419", "Oliver Shah", "Finance", "London", "Priya Patel", "FIN-118", "Training reimbursement", "Reimburse regulatory exam fee, GBP 310", 0, 0, false, "", 0},
 	{"09603", "Nina Bell", "Engineering", "Bristol", "Gavin Woods", "ENG-418", "Training reimbursement", "Reimburse design systems workshop, GBP 240", 0, 0, false, "", 0},
-	{"07184", "Marcus Reed", "Sales", "London", "Louise Webb", "SAL-202", "Bonus adjustment", "Correct Q1 accelerator proration, GBP 96.20", 0, 0, false, "", 0},
+	{"07184", "Marcus Reed", "Sales", "London", "Louise Webb", "SAL-202", "Bonus adjustment", "Client bonus accelerator underpaid, GBP 96.20", 0, 0, false, "", 0},
 	{"11307", "Peter Lang", "Finance", "Bristol", "Priya Patel", "FIN-140", "Mileage correction", "Inter-site mileage underpayment, GBP 28.60", 0, 0, false, "", 0},
 	{"10225", "Anna Holt", "Sales", "London", "Louise Webb", "SAL-202", "Allowance adjustment", "Add phone allowance, GBP 12 per month", 0, 0, false, "", 0},
 	{"08662", "James Cooper", "Finance", "London", "Priya Patel", "FIN-140", "Pension correction", "Apply salary sacrifice from 01 {M}", 0, 0, false, "", 3},
@@ -174,7 +177,50 @@ func hrIsBusinessDay(t time.Time) bool {
 	case time.Saturday, time.Sunday:
 		return false
 	}
-	return true
+	return !hrIsBankHoliday(t)
+}
+
+// hrEaster is the anonymous Gregorian computus.
+func hrEaster(year int) time.Time {
+	a := year % 19
+	b := year / 100
+	c := year % 100
+	d := b / 4
+	e := b % 4
+	f := (b + 8) / 25
+	g := (b - f + 1) / 3
+	h := (19*a + b - d - g + 15) % 30
+	i := c / 4
+	k := c % 4
+	l := (32 + 2*e + 2*i - h - k) % 7
+	m := (a + 11*h + 22*l) / 451
+	return time.Date(year, time.Month((h+l-7*m+114)/31), ((h+l-7*m+114)%31)+1, 0, 0, 0, 0, time.UTC)
+}
+
+// hrIsBankHoliday reports England and Wales bank holidays.
+func hrIsBankHoliday(t time.Time) bool {
+	switch t.Format("01-02") {
+	case "01-01", "12-25", "12-26":
+		return true
+	}
+	easter := hrEaster(t.Year())
+	if t.Format("2006-01-02") == easter.AddDate(0, 0, -2).Format("2006-01-02") { // Good Friday
+		return true
+	}
+	if t.Format("2006-01-02") == easter.AddDate(0, 0, 1).Format("2006-01-02") { // Easter Monday
+		return true
+	}
+	switch t.Month() {
+	case time.May:
+		if t.Weekday() == time.Monday && (t.Day() <= 7 || t.Day() >= 25) {
+			return true // early May and spring bank holidays
+		}
+	case time.August:
+		if t.Weekday() == time.Monday && t.Day() >= 25 {
+			return true // summer bank holiday
+		}
+	}
+	return false
 }
 
 // hrAddBusinessDays advances n business days; weekends are skipped.
@@ -263,6 +309,7 @@ type hrPick struct {
 	tmpl     int
 	n        int
 	received time.Time
+	deputy   bool
 	// pending, approve and withdraw are business-day offsets from received.
 	pending, approve, withdraw int
 }
@@ -357,6 +404,7 @@ func hrPeriodPicks(payday time.Time, exclude map[int]bool) []hrPick {
 				pick.withdraw = pick.pending + 2
 			}
 		}
+		pick.deputy = r.next()%6 == 0
 		if t.nhi > t.nlo {
 			pick.n = t.nlo + int(r.next()%uint64(t.nhi-t.nlo+1))
 		}
@@ -373,17 +421,20 @@ func hrPeriodPicks(payday time.Time, exclude map[int]bool) []hrPick {
 
 // References are a pure function of the received date, so they are stable
 // per case, increase with time and leave believable gaps for other request
-// types. Daily consumption is lumpy: busier days burn extra numbers.
+// types. Daily consumption is lumpy: most days burn a couple of numbers,
+// some days burst, and month-ends push.
 func hrRefFor(received time.Time, tie int) string {
 	days := int(received.Sub(hrEpoch).Hours() / 24)
 	n := hrRefBase + days*2 + tie
 	for d := 0; d < days; d++ {
 		h := fnv.New32a()
 		h.Write([]byte{byte(d), byte(d >> 8), byte(d >> 16)})
-		switch h.Sum32() % 23 {
+		switch h.Sum32() % 13 {
 		case 0:
-			n += 2
+			n += 6 // intake burst
 		case 1, 2, 3:
+			n += 2
+		case 4, 5, 6, 7:
 			n++
 		}
 	}
@@ -391,8 +442,9 @@ func hrRefFor(received time.Time, tie int) string {
 }
 
 // hrEventTime renders a stable time-of-day for a history event, the way a
-// real audit trail stamps every action during office hours. The stage is
-// mixed in non-linearly so unrelated cases never share fixed time offsets.
+// real audit trail stamps every action during office hours. Two rounds of
+// avalanche mixing keep unrelated cases — and stages of the same case —
+// from sharing time-of-day echoes.
 func hrEventTime(id string, stage int) string {
 	h := fnv.New32a()
 	h.Write([]byte(id))
@@ -400,8 +452,21 @@ func hrEventTime(id string, stage int) string {
 	x ^= x >> 16
 	x *= 0x21f0aaad
 	x ^= x >> 15
+	x *= 0x735a2d97
+	x ^= x >> 15
 	minutes := 8*60 + 30 + int(x%540) // 08:30 .. 17:30
 	return fmt.Sprintf("%02d:%02d", minutes/60, minutes%60)
+}
+
+// Deputy managers step in when the line manager is away, the way a real
+// approvals pipeline never depends on exactly one person.
+var hrDeputies = map[string]string{
+	"Operations":       "K. Simmons",
+	"Finance":          "H. Zhou",
+	"Engineering":      "M. Ashworth",
+	"Sales":            "T. Bevan",
+	"Customer Support": "L. Moreau",
+	"Facilities":       "G. Preece",
 }
 
 func hrRegister(now, payday time.Time) ([]hrEntry, []hrRun) {
@@ -510,7 +575,11 @@ func hrRegister(now, payday time.Time) ([]hrEntry, []hrRun) {
 					status = "Withdrawn"
 				}
 			}
-			entries = append(entries, hrEntry{hrCase{hrRefFor(pick.received, tie), t.name, t.team, t.office, t.change, status, t.emp, t.manager, detail, t.centre}, pick.received, p, pick.pending, pick.approve, pick.withdraw})
+			approver := t.manager
+			if pick.deputy {
+				approver = hrDeputies[t.team]
+			}
+			entries = append(entries, hrEntry{hrCase{hrRefFor(pick.received, tie), t.name, t.team, t.office, t.change, status, t.emp, t.manager, detail, t.centre}, pick.received, p, approver, pick.pending, pick.approve, pick.withdraw})
 			if !open {
 				if pick.withdraw > 0 {
 					withdrawn[p.Format("2006-01")]++
