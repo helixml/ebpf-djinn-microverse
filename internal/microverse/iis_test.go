@@ -53,8 +53,8 @@ func TestIISPortal(t *testing.T) {
 		{"/Reports.aspx", 200, "Withdrawn this period", ""},
 		{"/Export.ashx?status=Approved", 200, "HR-9544", "HR-9560"},
 		{"/Export.ashx?month=2026-11", 200, "Tomasz Kowalski", "Leila Atkins"},
-		{"/Request.aspx?id=42", 404, "Server Error", ""},
-		{"/web.config", 404, "Server Error", ""},
+		{"/Request.aspx?id=42", 404, "Return to the overview", ""},
+		{"/web.config", 404, "File or directory not found.", ""},
 	} {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest("GET", tc.path, nil)

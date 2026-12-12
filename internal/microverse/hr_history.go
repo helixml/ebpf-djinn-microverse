@@ -60,10 +60,10 @@ var hrRoster = []hrTemplate{
 	// Recurring payments: standard schemes that legitimately repeat.
 	{"10104", "Aidan Walker", "Engineering", "Bristol", "Gavin Woods", "ENG-418", "On call", "Weekend duty rota, %d rotations at GBP 150 per rotation", 2, 6, true, "", 0},
 	{"07632", "Leo Parker", "Engineering", "Bristol", "Raphael Adeyemi", "ENG-418", "On call", "Weekend duty rota, %d rotations at GBP 150 per rotation", 2, 6, true, "", 0},
-	{"09771", "Robin Ellis", "Engineering", "Bristol", "Gavin Woods", "ENG-410", "On call", "Duty rota cover, %d weekday shifts at GBP 96 per shift", 2, 5, true, "", 0},
+	{"09771", "Robin Ellis", "Engineering", "Bristol", "Bianca Osei", "ENG-410", "On call", "Duty rota cover, %d weekday shifts at GBP 96 per shift", 2, 5, true, "", 0},
 	{"10713", "Tara Hughes", "Facilities", "Leeds", "Sofia Evans", "FAC-167", "On call", "Out-of-hours callout rota, %d callouts at GBP 45 per callout", 2, 6, true, "", 0},
 	{"11414", "Zoe Marsh", "Operations", "Leeds", "James Harding", "OPS-210", "Overtime", "Stocktake cover, %d hours at time and a half", 3, 8, true, "", 0},
-	{"11742", "Rowan Kemp", "Facilities", "Leeds", "Brendan Nkemelu", "FAC-167", "Overtime", "Building access cover, %d hours at standard rate", 4, 9, true, "", 0},
+	{"11742", "Rowan Kemp", "Facilities", "Leeds", "Aisha Benning", "FAC-167", "Overtime", "Building access cover, %d hours at standard rate", 4, 9, true, "", 0},
 	{"10498", "Rhys Morgan", "Facilities", "Leeds", "Sofia Evans", "FAC-167", "Overtime", "Snow gritting callout, %d hours at premium rate", 2, 6, true, "11,12,1,2", 0},
 	{"06511", "Leila Atkins", "Facilities", "Leeds", "Brendan Nkemelu", "FAC-167", "Overtime", "Deep clean weekend, %d hours at time and a half", 5, 9, true, "", 0},
 	{"07923", "Grace Miller", "Operations", "Leeds", "Priya Sutton", "OPS-210", "Shift premium", "Twilight shift supplement for %d shifts", 8, 16, true, "", 0},
@@ -121,7 +121,7 @@ var hrRoster = []hrTemplate{
 	{"13805", "Viktor Malek", "Operations", "Leeds", "Priya Sutton", "OPS-210", "Shift premium", "Cover supervisor premium, 8 shifts at GBP 15", 0, 0, false, "", 0},
 	{"13860", "Elodie Laurent", "Finance", "Bristol", "Priya Patel", "FIN-140", "Professional subscription", "Reimburse AAT membership, GBP 92", 0, 0, false, "", 0},
 	{"13914", "Jonas Weber", "Engineering", "Bristol", "Raphael Adeyemi", "ENG-418", "Relocation support", "Relocation allowance final instalment, GBP 400", 0, 0, false, "", 0},
-	{"13969", "Saffron Boyle", "Sales", "London", "Louise Webb", "SAL-202", "Bonus adjustment", "Spot bonus for Q3 campaign, GBP 250", 0, 0, false, "10,11,12,1,2", 0},
+	{"13969", "Sarah Boyle", "Sales", "London", "Louise Webb", "SAL-202", "Bonus adjustment", "Spot bonus for Q3 campaign, GBP 250", 0, 0, false, "10,11,12,1,2", 0},
 	{"14021", "Tomasz Kowalski", "Operations", "Bristol", "James Harding", "OPS-210", "Hours amendment", "Temporary 45-hour weeks for peak dispatch", 0, 0, false, "", 0},
 	{"14076", "Delphine Osei", "Customer Support", "Bristol", "Nadia Whitfield", "CS-026", "Grading change", "Move to senior agent grade 3", 0, 0, false, "", 0},
 	{"14130", "Hugo Bramley", "Facilities", "Leeds", "Brendan Nkemelu", "FAC-167", "Overtime", "Summer shutdown reconfiguration, 12 hours at time and a half", 0, 0, false, "6,7", 0},
@@ -153,7 +153,7 @@ var hrRoster = []hrTemplate{
 	{"12806", "Theo Walsh", "Engineering", "Bristol", "Gavin Woods", "ENG-418", "Relocation support", "Relocation travel claim, GBP 220", 0, 0, false, "", 0},
 	{"13097", "Charlotte Vane", "Finance", "London", "Priya Patel", "FIN-118", "Mileage correction", "Client site mileage, GBP 71.80", 0, 0, false, "", 0},
 	{"13424", "Talia Green", "Engineering", "Bristol", "Raphael Adeyemi", "ENG-418", "Leave carryover", "Carry over 5 days annual leave", 0, 0, false, "", 0},
-	{"13969", "Saffron Boyle", "Sales", "London", "Louise Webb", "SAL-202", "Mileage correction", "Territory mileage overpayment, GBP 19.05", 0, 0, false, "", 0},
+	{"13969", "Sarah Boyle", "Sales", "London", "Louise Webb", "SAL-202", "Mileage correction", "Territory mileage overpayment, GBP 19.05", 0, 0, false, "", 0},
 	{"14185", "Marta Nowak", "Finance", "London", "Claire Fontaine", "FIN-118", "Training reimbursement", "Reimburse AML refresher course, GBP 130", 0, 0, false, "", 0},
 	{"14348", "Dara O'Neill", "Sales", "London", "Devi Anand", "SAL-202", "Contract extension", "Extend probation by one month", 0, 0, false, "", 0},
 	{"14402", "Ffion Hughes", "Customer Support", "Bristol", "Nadia Whitfield", "CS-026", "Allowance adjustment", "Add language skills allowance, GBP 35 per month", 0, 0, false, "", 0},
@@ -161,7 +161,7 @@ var hrRoster = []hrTemplate{
 	{"13208", "Gemma Pike", "Operations", "Leeds", "Priya Sutton", "OPS-210", "Backpay", "Grading change backpay to 01 {M}, GBP 214", 0, 0, false, "", 2},
 	{"06511", "Leila Atkins", "Facilities", "Leeds", "Sofia Evans", "FAC-167", "Arrears payment", "Missed overtime from the {M} run, GBP 76.10", 0, 0, false, "", 2},
 	{"12877", "Freya Dawson", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Backpay", "Contract uplift backpay from 01 {M}, GBP 168.45", 0, 0, false, "", 1},
-	{"09771", "Robin Ellis", "Engineering", "Bristol", "Gavin Woods", "ENG-410", "Arrears payment", "On-call callout omitted from the {M} run, GBP 45", 0, 0, false, "", 2},
+	{"09771", "Robin Ellis", "Engineering", "Bristol", "Bianca Osei", "ENG-410", "Arrears payment", "On-call callout omitted from the {M} run, GBP 45", 0, 0, false, "", 2},
 }
 
 const (
