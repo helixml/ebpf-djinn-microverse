@@ -17,7 +17,7 @@
 <tr><td>{{.Received}}</td><td>Change logged</td><td>{{.Item.Team}} administration</td></tr>
 {{if ne .Item.Status "Pending review"}}<tr><td>{{.Sent}}</td><td>Sent for authorisation</td><td>{{.Item.Team}} administration</td></tr>{{end}}
 {{if eq .Item.Status "Withdrawn"}}<tr><td>{{.WithdrawnOn}}</td><td>Change withdrawn</td><td>{{.Item.Name}}</td></tr>{{end}}
-{{if or (eq .Item.Status "Approved") (eq .Item.Status "Paid")}}<tr><td>{{.Processed}}</td><td>Approved for payroll</td><td>{{.Item.Approver}}</td></tr>{{end}}
+{{if or (eq .Item.Status "Approved") (eq .Item.Status "Paid")}}<tr><td>{{.Processed}}</td><td>Approved for payroll</td><td>{{.Item.Approver}}{{if .Item.Deputy}} (deputy){{end}}</td></tr>{{end}}
 {{if eq .Item.Status "Paid"}}<tr><td>{{.Paid}}</td><td>Paid in {{.Period}} payroll</td><td>Payroll</td></tr>{{end}}
 </tbody></table></section>
 {{else if eq .Page "reports"}}

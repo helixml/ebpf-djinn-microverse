@@ -38,21 +38,21 @@ func TestIISPortal(t *testing.T) {
 		status       int
 		want, absent string
 	}{
-		{"/", 200, "HR-10154", "HR-10095"},
-		{"/REQUESTS.aspx?status=Approved", 200, "HR-10095", "HR-10154"},
-		{"/Requests.aspx?q=Leeds", 200, "Leila Atkins", "Aisha Rahman"},
+		{"/", 200, "HR-9560", "HR-9545"},
+		{"/REQUESTS.aspx?status=Approved", 200, "HR-9544", "HR-9560"},
+		{"/Requests.aspx?q=Leeds", 200, "Leila Atkins", "Nadia Rossi"},
 		{"/Requests.aspx?q=%3Cscript%3E", 200, "No changes", "<script>"},
-		{"/Requests.aspx?month=2026-11", 200, "HR-10072", "HR-10154"},
-		{"/Requests.aspx?status=Paid&month=2026-11", 200, "Rory Quinn", "Aisha Rahman"},
-		{"/Request.aspx?id=10136", 200, "Aisha Rahman", "Tara Hughes"},
-		{"/Request.aspx?id=10072", 200, "Paid in November 2026 payroll", ""},
-		{"/Request.aspx?id=9819", 200, "Change withdrawn", ""},
-		{"/Request.aspx?id=9978", 200, "Reimburse ACCA membership, GBP 164", ""},
+		{"/Requests.aspx?month=2026-11", 200, "HR-9526", "HR-9560"},
+		{"/Requests.aspx?status=Paid&month=2026-11", 200, "Tomasz Kowalski", "Leila Atkins"},
+		{"/Request.aspx?id=9557", 200, "Aisha Rahman", "Leila Atkins"},
+		{"/Request.aspx?id=9526", 200, "Paid in November 2026 payroll", ""},
+		{"/Request.aspx?id=9525", 200, "Change withdrawn", ""},
+		{"/Request.aspx?id=9483", 200, "Reimburse ACCA membership, GBP 164", ""},
 		{"/Reports.aspx", 200, "Payroll handover", ""},
 		{"/Reports.aspx", 200, "Changes paid", ""},
 		{"/Reports.aspx", 200, "Withdrawn this period", ""},
-		{"/Export.ashx?status=Approved", 200, "HR-10095", "HR-10154"},
-		{"/Export.ashx?month=2026-11", 200, "Rory Quinn", "Aisha Rahman"},
+		{"/Export.ashx?status=Approved", 200, "HR-9544", "HR-9560"},
+		{"/Export.ashx?month=2026-11", 200, "Tomasz Kowalski", "Leila Atkins"},
 		{"/Request.aspx?id=42", 404, "Server Error", ""},
 		{"/web.config", 404, "Server Error", ""},
 	} {
@@ -114,7 +114,7 @@ func TestIISLeaderboard(t *testing.T) {
 func TestIISWatchList(t *testing.T) {
 	s := hrTestServer(hrGoldenDay)
 	defer s.Close()
-	const page = "/Request.aspx?id=10136"
+	const page = "/Request.aspx?id=9557"
 	visit := func(cookie *http.Cookie, token string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("GET", page, nil)
 		if token != "" {
@@ -147,7 +147,7 @@ func TestIISWatchList(t *testing.T) {
 	}
 	// A watched record keeps its reference, dates and history across visits.
 	again := visit(cookie, "")
-	for _, want := range []string{"HR-10136", "Aisha Rahman", "08 Dec 2026", "18 Dec 2026"} {
+	for _, want := range []string{"HR-9557", "Aisha Rahman", "10 Dec 2026", "18 Dec 2026"} {
 		if !strings.Contains(again.Body.String(), want) {
 			t.Fatalf("detail page lost %q", want)
 		}
@@ -158,10 +158,10 @@ func TestIISRecordCounts(t *testing.T) {
 	s := hrTestServer(hrGoldenDay)
 	defer s.Close()
 	for _, tc := range []struct{ query, want string }{
-		{"10154", "Showing 1&ndash;1 of 1 record"}, // singular hit
-		{"zzzqx", "0 records"},                     // no hits
-		{"Leeds", "Showing 1&ndash;18 of 18 records"},
-		{"Operations", "Showing 1&ndash;12 of 12 records"},
+		{"9560", "Showing 1&ndash;1 of 1 record"}, // singular hit
+		{"zzzqx", "0 records"},                    // no hits
+		{"Leeds", "Showing 1&ndash;19 of 19 records"},
+		{"Operations", "Showing 1&ndash;11 of 11 records"},
 	} {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest("GET", "/Requests.aspx?q="+tc.query, nil)
@@ -194,7 +194,7 @@ func TestIISPagination(t *testing.T) {
 		{"/Requests.aspx?page=2", "Showing 21&ndash;40 of 63 records", 20, true, true},
 		{"/Requests.aspx?page=4", "Showing 61&ndash;63 of 63 records", 3, true, false},
 		{"/Requests.aspx?page=99", "Showing 61&ndash;63 of 63 records", 3, true, false},
-		{"/Requests.aspx?page=2&q=Leeds", "Showing 1&ndash;18 of 18 records", 18, false, false},
+		{"/Requests.aspx?page=2&q=Leeds", "Showing 1&ndash;19 of 19 records", 19, false, false},
 		{"/Requests.aspx?month=2026-11", "Showing 1&ndash;7 of 7 records", 7, false, false},
 	} {
 		w := get(tc.path)
@@ -213,16 +213,16 @@ func TestIISPagination(t *testing.T) {
 	}
 	// The export always covers the complete filtered set, never a page.
 	w := get("/Export.ashx?q=Leeds&page=3")
-	if w.Code != 200 || strings.Count(w.Body.String(), "\r\n") != 19 { // header + 18 rows
-		t.Errorf("filtered export should hold all 18 rows regardless of page, got %d lines", strings.Count(w.Body.String(), "\r\n"))
+	if w.Code != 200 || strings.Count(w.Body.String(), "\r\n") != 20 { // header + 19 rows
+		t.Errorf("filtered export should hold all 19 rows regardless of page, got %d lines", strings.Count(w.Body.String(), "\r\n"))
 	}
 	// A watched case from beyond page one still appears on the dashboard.
-	first := get("/Request.aspx?id=9434")
+	first := get("/Request.aspx?id=9184")
 	tok := regexp.MustCompile(`name="__RequestVerificationToken" value="([^"]+)"`).FindStringSubmatch(first.Body.String())
 	if len(tok) != 2 {
 		t.Fatal("missing token")
 	}
-	post := httptest.NewRequest("POST", "/Request.aspx?id=9434", strings.NewReader(url.Values{"__RequestVerificationToken": {html.UnescapeString(tok[1])}}.Encode()))
+	post := httptest.NewRequest("POST", "/Request.aspx?id=9184", strings.NewReader(url.Values{"__RequestVerificationToken": {html.UnescapeString(tok[1])}}.Encode()))
 	post.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	if c := first.Result().Cookies(); len(c) > 0 {
 		post.AddCookie(c[0])
@@ -238,7 +238,7 @@ func TestIISPagination(t *testing.T) {
 	homeReq.AddCookie(first.Result().Cookies()[0])
 	home := httptest.NewRecorder()
 	s.ServeHTTP(home, homeReq)
-	if !strings.Contains(home.Body.String(), "My watch list") || !strings.Contains(home.Body.String(), "HR-9434") {
+	if !strings.Contains(home.Body.String(), "My watch list") || !strings.Contains(home.Body.String(), "HR-9184") {
 		t.Error("watched page-3 case missing from dashboard watch list")
 	}
 }
@@ -272,15 +272,15 @@ func TestIISTimeTravelHTTP(t *testing.T) {
 		s.ServeHTTP(w, req)
 		return w.Body.String()
 	}
-	day1 := get("/Request.aspx?id=10130")
-	for _, want := range []string{"HR-10130", "Tara Hughes", "Awaiting manager", "07 Dec 2026"} {
+	day1 := get("/Request.aspx?id=9545")
+	for _, want := range []string{"HR-9545", "Charlotte Vane", "Awaiting manager", "30 Nov 2026"} {
 		if !strings.Contains(day1, want) {
 			t.Fatalf("Dec 12 detail lost %q", want)
 		}
 	}
 	s.nowFn = hrTestClock("2026-12-16")
-	day2 := get("/Request.aspx?id=10130")
-	for _, want := range []string{"HR-10130", "07 Dec 2026", "18 Dec 2026"} {
+	day2 := get("/Request.aspx?id=9545")
+	for _, want := range []string{"HR-9545", "30 Nov 2026", "18 Dec 2026"} {
 		if !strings.Contains(day2, want) {
 			t.Fatalf("Dec 16 detail lost %q", want)
 		}
@@ -289,7 +289,7 @@ func TestIISTimeTravelHTTP(t *testing.T) {
 		t.Fatal("status did not advance between visits")
 	}
 	s.nowFn = hrTestClock("2026-12-19")
-	after := get("/Request.aspx?id=10130")
+	after := get("/Request.aspx?id=9545")
 	if !strings.Contains(after, "Paid in December 2026 payroll") {
 		t.Fatalf("case not paid after rollover:\n%s", after[:400])
 	}
@@ -393,12 +393,12 @@ func TestHRArchive(t *testing.T) {
 		t.Fatalf("expected six closed periods, got %d", len(runs))
 	}
 	want := []hrRun{
-		{"November 2026", "2026-11", 7, 0},
+		{"November 2026", "2026-11", 6, 1},
 		{"October 2026", "2026-10", 10, 0},
 		{"September 2026", "2026-09", 7, 2},
-		{"August 2026", "2026-08", 8, 1},
+		{"August 2026", "2026-08", 9, 0},
 		{"July 2026", "2026-07", 8, 1},
-		{"June 2026", "2026-06", 9, 2},
+		{"June 2026", "2026-06", 10, 1},
 	}
 	if !reflect.DeepEqual(runs, want) {
 		t.Fatalf("golden closed periods changed: %+v", runs)
@@ -443,7 +443,7 @@ func TestHRArchive(t *testing.T) {
 			withdrawnClosed++
 		}
 	}
-	if pending != 2 || waiting != 4 || approved != 2 || crossMonth != 3 || len(entries) != 63 || paid != 49 || withdrawnClosed != 6 || withdrawnOpen != 0 {
+	if pending != 3 || waiting != 4 || approved != 1 || crossMonth != 3 || len(entries) != 63 || paid != 50 || withdrawnClosed != 5 || withdrawnOpen != 0 {
 		t.Fatalf("golden December mix changed: pending=%d waiting=%d approved=%d withdrawnOpen=%d crossMonth=%d paid=%d withdrawnClosed=%d total=%d", pending, waiting, approved, withdrawnOpen, crossMonth, paid, withdrawnClosed, len(entries))
 	}
 }
@@ -641,8 +641,8 @@ func TestIISExportDetails(t *testing.T) {
 	req := httptest.NewRequest("GET", "/Export.ashx?status=Withdrawn", nil)
 	s.ServeHTTP(w, req)
 	body := w.Body.String()
-	if n := strings.Count(body, ",\r\n"); n != 6 { // six withdrawn rows end with an empty pay date
-		t.Errorf("withdrawn export should end %d rows with an empty pay date, got %d", 6, n)
+	if n := strings.Count(body, ",\r\n"); n != 5 { // five withdrawn rows end with an empty pay date
+		t.Errorf("withdrawn export should end %d rows with an empty pay date, got %d", 5, n)
 	}
 	if !strings.Contains(body, "Withdrawn") {
 		t.Error("withdrawn export should contain withdrawn statuses")

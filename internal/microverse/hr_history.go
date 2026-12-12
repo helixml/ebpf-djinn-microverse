@@ -30,6 +30,7 @@ type hrEntry struct {
 	// Approver is who signed the payroll approval: the line manager, or
 	// their deputy when the manager is away.
 	Approver string
+	Deputy   bool
 	// PendingDays, ApproveDays and WithdrawDays are business-day offsets
 	// from Logged; WithdrawDays is zero when the case runs to approval.
 	PendingDays, ApproveDays, WithdrawDays int
@@ -319,6 +320,10 @@ type hrPick struct {
 	n        int
 	received time.Time
 	deputy   bool
+	// refLag is how many business days after receipt the request was
+	// registered, so reference order occasionally inverts like real
+	// multi-administrator intake.
+	refLag int
 	// pending, approve and withdraw are business-day offsets from received.
 	pending, approve, withdraw int
 }
@@ -367,6 +372,7 @@ func hrPeriodPicks(payday time.Time, exclude map[int]bool) []hrPick {
 	picks := make([]hrPick, 0, n)
 	used := make(map[string]bool)
 	days := make(map[int]int)
+	refDates := map[time.Time]int{}
 	withdrawnSoFar := 0
 	for _, i := range order {
 		if len(picks) == n {
@@ -382,16 +388,24 @@ func hrPeriodPicks(payday time.Time, exclude map[int]bool) []hrPick {
 		} else {
 			slot = 1 + int(r.next()%uint64(window))
 		}
-		if days[slot] >= 2 {
+		received := hrAddBusinessDays(prev, slot)
+		// A day only carries as many new references as the counter issued,
+		// counting both same-day receipts and any request registered late.
+		dayIdx := int(received.Sub(hrEpoch).Hours() / 24)
+		capacity := 2
+		if dayIdx >= 0 {
+			capacity = hrRefDay(dayIdx)
+		}
+		if refDates[received] >= capacity {
 			continue
 		}
-		received := hrAddBusinessDays(prev, slot)
 		if t.season != "" && !hrInSeason(t, map[time.Month]bool{received.Month(): true}) {
 			continue // seasonal work is only received in its season
 		}
 		days[slot]++
+		refDates[received]++
 		used[t.name] = true
-		pick := hrPick{tmpl: i, received: hrAddBusinessDays(prev, slot), pending: 1 + int(r.next()%3)}
+		pick := hrPick{tmpl: i, received: received, pending: 1 + int(r.next()%3)}
 		pick.approve = pick.pending + 1 + int(r.next()%10) // most clear within a week, some chase on
 		if r.next()%9 == 0 {
 			pick.approve = pick.pending // the occasional same-day sign-off
@@ -420,6 +434,16 @@ func hrPeriodPicks(payday time.Time, exclude map[int]bool) []hrPick {
 		if t.nhi > t.nlo {
 			pick.n = t.nlo + int(r.next()%uint64(t.nhi-t.nlo+1))
 		}
+		// Sole requests are occasionally registered a few days after
+		// receipt, so reference order inverts against received order the
+		// way multi-administrator intake does.
+		if days[slot] == 1 && r.next()%9 == 0 {
+			refDay := hrAddBusinessDays(pick.received, 2+int(r.next()%2))
+			if idx := int(refDay.Sub(hrEpoch).Hours() / 24); (idx < 0 || hrRefDay(idx) >= 1) && refDates[refDay] == 0 {
+				refDates[refDay] = 1
+				pick.refLag = int(hrBusinessDays(pick.received, refDay))
+			}
+		}
 		picks = append(picks, pick)
 	}
 	sort.Slice(picks, func(a, b int) bool {
@@ -431,7 +455,9 @@ func hrPeriodPicks(payday time.Time, exclude map[int]bool) []hrPick {
 	return picks
 }
 
-// hrRefDay is how many reference numbers day d burns.
+// hrRefDay is how many reference numbers day d burns. Intake is
+// event-driven: whole weeks run hot or quiet, weekends are near-silent,
+// and occasional days burst.
 func hrRefDay(d int) int {
 	day := hrEpoch.AddDate(0, 0, d)
 	h := fnv.New32a()
@@ -442,9 +468,9 @@ func hrRefDay(d int) int {
 	}
 	w := fnv.New32a()
 	w.Write([]byte{'w', byte(d / 7), byte(d / 21), byte(d >> 11)})
-	n := 2 + int(w.Sum32()%5) + int(v%3) // whole weeks run hot or quiet
-	if v%29 == 0 {
-		n += 6 // intake burst
+	n := 1 + int(w.Sum32()%3) + int(v%2)
+	if v%37 == 0 {
+		n += 4 // intake burst
 	}
 	return n
 }
@@ -551,14 +577,12 @@ func hrRegister(now, payday time.Time) ([]hrEntry, []hrRun) {
 		}
 		picks := hrPeriodPicks(p, exclude)
 		older, newer = newer, make(map[int]bool)
-		tie := 0
+		ties := map[time.Time]int{}
 		for i := range picks {
-			if i > 0 && picks[i-1].received.Equal(picks[i].received) {
-				tie++
-			} else {
-				tie = 0
-			}
 			pick := picks[i]
+			refDate := hrAddBusinessDays(pick.received, pick.refLag)
+			tie := ties[refDate]
+			ties[refDate] = tie + 1
 			newer[pick.tmpl] = true
 			t := hrRoster[pick.tmpl]
 			if !t.recurring {
@@ -610,7 +634,7 @@ func hrRegister(now, payday time.Time) ([]hrEntry, []hrRun) {
 			if pick.deputy {
 				approver = hrDeputies[t.team]
 			}
-			entries = append(entries, hrEntry{hrCase{hrRefFor(pick.received, tie), t.name, t.team, t.office, t.change, status, t.emp, t.manager, detail, t.centre}, pick.received, p, approver, pick.pending, pick.approve, pick.withdraw})
+			entries = append(entries, hrEntry{hrCase{hrRefFor(hrAddBusinessDays(pick.received, pick.refLag), tie), t.name, t.team, t.office, t.change, status, t.emp, t.manager, detail, t.centre}, pick.received, p, approver, pick.deputy, pick.pending, pick.approve, pick.withdraw})
 			if !open {
 				if pick.withdraw > 0 {
 					withdrawn[p.Format("2006-01")]++
