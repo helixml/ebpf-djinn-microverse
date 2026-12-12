@@ -1,0 +1,25 @@
+[Unit]
+Description=Djinn IIS HTTP listener
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+ExecStart=/usr/local/bin/djinn-iis jupyter --jupyter-addr= --docker-addr= --metrics-addr=127.0.0.1:9206 --iis-addr=127.0.0.1:8086 --hostname=HR-WEB02 --node-id=%H-iis --node-label=IIS --leaderboard-url=https://leaderboard.helix.ml --portal-url=off
+Restart=on-failure
+RestartSec=5
+MemoryMax=128M
+TasksMax=64
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

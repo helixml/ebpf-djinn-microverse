@@ -1,0 +1,11 @@
+hr.example.org {
+ header -Via
+ reverse_proxy 127.0.0.1:8086 {
+  header_up X-Real-IP {remote_host}
+  header_up -CF-Connecting-IP
+ }
+}
+http://hr.example.org {
+ header -Server
+ redir https://{host}{uri} 301
+}

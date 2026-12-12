@@ -30,6 +30,7 @@ const (
 )
 
 type serveOpts struct {
+	iisAddr             string
 	metricsAddr         string
 	sshBanner           string
 	hostKeyDir          string
@@ -129,9 +130,9 @@ func usage() {
 	fmt.Fprintf(os.Stderr, `djinn — Capturing the Djinn: eBPF Microverse
 
 Usage:
-  djinn run        [--bpf /path/djinn.bpf.o] [--listen 127.13.37.1:2222] [--jupyter-addr 0.0.0.0:8888] [--docker-addr 0.0.0.0:2375] [--metrics-addr 127.0.0.1:9199] [--leaderboard-url URL] [--node-id ID] [--node-label TAG] [--ssh-port 22] [--tripwire-port 2375] [--hostname prod-gpu-01] [--trap ip1,ip2] [--counter-exploit]
-  djinn jupyter     [--jupyter-addr 0.0.0.0:8888] [--docker-addr 0.0.0.0:2375] [--metrics-addr 127.0.0.1:9199] [--leaderboard-url URL] [--node-id ID] [--hostname prod-gpu-01] [--counter-exploit]
-  djinn microverse [--map-dir /sys/fs/bpf/cyberd/custom/djinn/maps] [--listen 127.13.37.1:2222] [--jupyter-addr 0.0.0.0:8888] [--docker-addr 0.0.0.0:2375] [--metrics-addr 127.0.0.1:9199] [--leaderboard-url URL] [--node-id ID] [--node-label TAG] [--hostname prod-gpu-01] [--ssh-port 22] [--tripwire-port 2375] [--trap ip1,ip2] [--counter-exploit]
+  djinn run        [--bpf /path/djinn.bpf.o] [--listen 127.13.37.1:2222] [--iis-addr ADDR] [--jupyter-addr 0.0.0.0:8888] [--docker-addr 0.0.0.0:2375] [--metrics-addr 127.0.0.1:9199] [--leaderboard-url URL] [--node-id ID] [--node-label TAG] [--ssh-port 22] [--tripwire-port 2375] [--hostname prod-gpu-01] [--trap ip1,ip2] [--counter-exploit]
+  djinn jupyter     [--iis-addr ADDR] [--jupyter-addr 0.0.0.0:8888] [--docker-addr 0.0.0.0:2375] [--metrics-addr 127.0.0.1:9199] [--leaderboard-url URL] [--node-id ID] [--hostname prod-gpu-01] [--counter-exploit]
+  djinn microverse [--map-dir /sys/fs/bpf/cyberd/custom/djinn/maps] [--listen 127.13.37.1:2222] [--iis-addr ADDR] [--jupyter-addr 0.0.0.0:8888] [--docker-addr 0.0.0.0:2375] [--metrics-addr 127.0.0.1:9199] [--leaderboard-url URL] [--node-id ID] [--node-label TAG] [--hostname prod-gpu-01] [--ssh-port 22] [--tripwire-port 2375] [--trap ip1,ip2] [--counter-exploit]
   djinn trap       <ipv4> [--pin-dir /sys/fs/bpf/djinn]
   djinn untrap     <ipv4> [--pin-dir /sys/fs/bpf/djinn]
   djinn list       [--pin-dir /sys/fs/bpf/djinn]
@@ -143,6 +144,7 @@ func runCmd(args []string) {
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
 	bpfObj := fs.String("bpf", "/usr/local/lib/djinn/djinn.bpf.o", "path to compiled djinn.bpf.o")
 	listenAddr := fs.String("listen", "127.13.37.1:2222", "hidden loopback address for Microverse SSH listener")
+	iisAddr := fs.String("iis-addr", "", "optional IIS HR decoy listener (use 127.0.0.1:8086 behind Caddy)")
 	jupyterAddr := fs.String("jupyter-addr", defaultJupyterAddr, "HTTP address for fake unprotected Jupyter Server trap (empty to disable)")
 	jupyterAutoTrap := fs.Bool("jupyter-auto-trap", true, "automatically add IPs probing the fake Jupyter API into djinn_trapped_ips")
 	dockerAddr := fs.String("docker-addr", defaultDockerAddr, "HTTP address for fake unprotected Docker Engine API trap on the canary port (empty to disable)")
@@ -201,6 +203,7 @@ func runCmd(args []string) {
 
 	serveUntilSignal(srv, portal, serveOpts{
 		metricsAddr:         *metricsAddr,
+		iisAddr:             *iisAddr,
 		jupyterAddr:         *jupyterAddr,
 		jupyterAutoTrap:     *jupyterAutoTrap,
 		dockerAddr:          *dockerAddr,
@@ -220,6 +223,7 @@ func runCmd(args []string) {
 // a reverse proxy, or for testing the web trap locally.
 func jupyterCmd(args []string) {
 	fs := flag.NewFlagSet("jupyter", flag.ExitOnError)
+	iisAddr := fs.String("iis-addr", "", "optional IIS HR decoy listener (use 127.0.0.1:8086 behind Caddy)")
 	jupyterAddr := fs.String("jupyter-addr", defaultJupyterAddr, "HTTP address for the fake unprotected Jupyter Server (empty to disable)")
 	dockerAddr := fs.String("docker-addr", defaultDockerAddr, "HTTP address for the fake unprotected Docker Engine API (empty to disable)")
 	metricsAddr := fs.String("metrics-addr", defaultMetricsAddr, "local HTTP address for Prometheus /metrics and /stats.json (empty to disable)")
@@ -255,16 +259,11 @@ func jupyterCmd(args []string) {
 	if err != nil {
 		logger.Fatalf("create microverse server: %v", err)
 	}
-	go func() {
-		if err := srv.Serve(); err != nil {
-			logger.Printf("[microverse] server stopped: %v", err)
-		}
-	}()
-
 	serveUntilSignal(srv, nil, serveOpts{
 		metricsAddr:         *metricsAddr,
 		sshBanner:           *sshBanner,
 		hostKeyDir:          *hostKeyDir,
+		iisAddr:             *iisAddr,
 		jupyterAddr:         *jupyterAddr,
 		jupyterAutoTrap:     false, // no eBPF map to trap into in this mode
 		dockerAddr:          *dockerAddr,
@@ -285,6 +284,7 @@ func microverseCmd(args []string) {
 	fs := flag.NewFlagSet("microverse", flag.ExitOnError)
 	mapDir := fs.String("map-dir", bpfctl.DefaultCyberdMapDir, "bpffs directory containing maps pinned by cyberd")
 	listenAddr := fs.String("listen", "127.13.37.1:2222", "hidden loopback address for Microverse SSH listener")
+	iisAddr := fs.String("iis-addr", "", "optional IIS HR decoy listener (use 127.0.0.1:8086 behind Caddy)")
 	jupyterAddr := fs.String("jupyter-addr", defaultJupyterAddr, "HTTP address for fake unprotected Jupyter Server trap (empty to disable)")
 	jupyterAutoTrap := fs.Bool("jupyter-auto-trap", true, "automatically add IPs probing the fake Jupyter API into djinn_trapped_ips")
 	dockerAddr := fs.String("docker-addr", defaultDockerAddr, "HTTP address for fake unprotected Docker Engine API trap on the canary port (empty to disable)")
@@ -352,6 +352,7 @@ func microverseCmd(args []string) {
 
 	serveUntilSignal(srv, portal, serveOpts{
 		metricsAddr:         *metricsAddr,
+		iisAddr:             *iisAddr,
 		jupyterAddr:         *jupyterAddr,
 		jupyterAutoTrap:     *jupyterAutoTrap,
 		dockerAddr:          *dockerAddr,
@@ -402,6 +403,18 @@ func serveUntilSignal(srv *microverse.Server, portal *bpfctl.Portal, opts serveO
 		}()
 	}
 
+	var iis *microverse.IISServer
+	var iisHTTP *http.Server
+	if opts.iisAddr != "" {
+		iis = microverse.NewIISServer(srv.Hostname, srv.Metrics)
+		iisHTTP = &http.Server{Addr: opts.iisAddr, Handler: iis, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32768}
+		go func() {
+			logger.Printf("[iis] listening on %s", opts.iisAddr)
+			if err := iisHTTP.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				logger.Fatalf("[iis] %v", err)
+			}
+		}()
+	}
 	var jupyterSrv *http.Server
 	if opts.jupyterAddr != "" {
 		var onTrap func(ip netip.Addr, path string) bool
@@ -526,6 +539,12 @@ func serveUntilSignal(srv *microverse.Server, portal *bpfctl.Portal, opts serveO
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	sig := <-sigCh
 	logger.Printf("[djinn] received %s, %s and shutting down", sig, shutdownMsg)
+	if iisHTTP != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		_ = iisHTTP.Shutdown(ctx)
+		cancel()
+		iis.Close()
+	}
 	cancelUpload()
 	<-uploadDone
 	if jupyterSrv != nil {

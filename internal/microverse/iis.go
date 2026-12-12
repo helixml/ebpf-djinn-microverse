@@ -1,0 +1,365 @@
+package microverse
+
+import (
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	_ "embed"
+	"encoding/base32"
+	"encoding/base64"
+	"encoding/csv"
+	"html/template"
+	"maps"
+	"net/http"
+	"net/netip"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+//go:embed hr.tmpl
+var hrHTML string
+var hrPage = template.Must(template.New("hr").Parse(hrHTML))
+
+type hrCase struct {
+	ID, Name, Team, Office, Change, Status      string
+	Days                                        int
+	Employee, Manager, ChangeDetail, CostCentre string
+}
+
+var hrCases = []hrCase{
+	{"4928", "Maya Collins", "Operations", "Leeds", "Contract extension", "Pending review", 1, "10634", "J. Harding", "Extend fixed term by six months, 37.5 hours per week", "OPS-210"},
+	{"4926", "Oliver Shah", "Finance", "London", "Cost centre transfer", "Awaiting manager", 2, "08419", "Priya Patel", "Move from FIN-140 to FIN-118", "FIN-118"},
+	{"4921", "Nina Bell", "Engineering", "Bristol", "Parental leave", "Approved", 3, "09603", "Gavin Woods", "Shared parental leave, 6 weeks at statutory rate", "ENG-418"},
+	{"4917", "Marcus Reed", "Sales", "London", "Allowance adjustment", "Pending review", 4, "07184", "Louise Webb", "Car allowance GBP 280 to GBP 325 per month", "SAL-202"},
+	{"4910", "Sara Khan", "Operations", "Leeds", "Return to work", "Approved", 6, "09276", "J. Harding", "Resume 30 hours per week following phased return", "OPS-210"},
+	{"4903", "Peter Lang", "Finance", "Bristol", "Hours amendment", "Awaiting manager", 8, "11307", "Priya Patel", "Increase weekly hours from 30 to 35", "FIN-140"},
+	{"4896", "Anna Holt", "Sales", "London", "Contract extension", "Approved", 9, "10225", "Louise Webb", "Extend maternity cover by three months", "SAL-202"},
+	{"4891", "Leo Parker", "Engineering", "Bristol", "Cost centre transfer", "Approved", 11, "07632", "Gavin Woods", "Move from ENG-410 to ENG-418", "ENG-418"},
+}
+
+type iisVisitor struct {
+	tracker *SessionTracker
+	last    time.Time
+}
+type IISServer struct {
+	host     string
+	metrics  *Metrics
+	mu       sync.Mutex
+	visitors map[string]*iisVisitor
+	done     chan struct{}
+	browsers map[string]*hrBrowser
+}
+
+func NewIISServer(host string, m *Metrics) *IISServer {
+	s := &IISServer{host: host, metrics: m, browsers: make(map[string]*hrBrowser), visitors: make(map[string]*iisVisitor), done: make(chan struct{})}
+	go func() {
+		t := time.NewTicker(time.Minute)
+		defer t.Stop()
+		for {
+			select {
+			case now := <-t.C:
+				s.expire(now.Add(-5 * time.Minute))
+			case <-s.done:
+				return
+			}
+		}
+	}()
+	return s
+}
+func (s *IISServer) expire(before time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, b := range s.browsers {
+		if b.last.Before(before.Add(-15 * time.Minute)) {
+			delete(s.browsers, id)
+		}
+	}
+	for ip, v := range s.visitors {
+		if v.last.Before(before) {
+			delete(s.visitors, ip)
+			s.metrics.EndSession(v.tracker)
+		}
+	}
+}
+func (s *IISServer) Close() { close(s.done); s.expire(time.Now().Add(time.Minute)) }
+
+// Only the local reverse proxy is trusted to supply a client address. Never
+// export user-controlled URLs, form fields, cookies or headers to the board.
+func (s *IISServer) track(r *http.Request, action string) {
+	ip := extractClientIP(r.RemoteAddr)
+	if peer, err := netip.ParseAddr(ip); err == nil && peer.IsLoopback() {
+		if real, ok := parseHeaderIP(r.Header.Get("X-Real-IP")); ok {
+			ip = real
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v := s.visitors[ip]
+	if v == nil {
+		if len(s.visitors) >= 1024 {
+			var oldest string
+			for k, c := range s.visitors {
+				if oldest == "" || c.last.Before(s.visitors[oldest].last) {
+					oldest = k
+				}
+			}
+			s.metrics.EndSession(s.visitors[oldest].tracker)
+			delete(s.visitors, oldest)
+		}
+
+		v = &iisVisitor{tracker: s.metrics.StartSessionWithSource("iis", ip, ip, "hr-reports", s.host)}
+		s.visitors[ip] = v
+	}
+	v.last = time.Now()
+	method := r.Method
+	switch method {
+	case "GET", "HEAD", "POST", "OPTIONS", "PUT", "DELETE", "PROPFIND", "TRACE", "PATCH":
+	default:
+		method = "OTHER"
+	}
+	v.tracker.RecordToolAction("iis", method, action)
+
+}
+
+// Browser state is deliberately separate from per-address reporting so people
+// sharing a proxy never share a watch list. Only fixed record IDs can be saved.
+type hrBrowser struct {
+	id, token string
+	last      time.Time
+	saved     map[string]bool
+}
+
+func hrNonce() string {
+	var b [15]byte
+	rand.Read(b[:])
+	return strings.ToLower(base32.NewEncoding("ABCDEFGHIJKLMNOPQRSTUVWXYZ012345").EncodeToString(b[:]))
+}
+func (s *IISServer) browser(w http.ResponseWriter, r *http.Request) hrBrowser {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var b *hrBrowser
+	if c, err := r.Cookie("ASP.NET_SessionId"); err == nil {
+		b = s.browsers[c.Value]
+	}
+	if b == nil {
+		if len(s.browsers) >= 2048 {
+			var oldest string
+			for k, c := range s.browsers {
+				if oldest == "" || c.last.Before(s.browsers[oldest].last) {
+					oldest = k
+				}
+			}
+			delete(s.browsers, oldest)
+		}
+		b = &hrBrowser{id: hrNonce(), token: hrNonce(), saved: make(map[string]bool)}
+		s.browsers[b.id] = b
+		peer, _ := netip.ParseAddr(extractClientIP(r.RemoteAddr))
+		secure := r.TLS != nil || (peer.IsLoopback() && r.Header.Get("X-Forwarded-Proto") == "https")
+		http.SetCookie(w, &http.Cookie{Name: "ASP.NET_SessionId", Value: b.id, Path: "/", HttpOnly: true, Secure: secure, SameSite: http.SameSiteLaxMode})
+	}
+	b.last = time.Now()
+	snapshot := *b
+	snapshot.saved = maps.Clone(b.saved)
+	return snapshot
+}
+
+func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("Server", "Microsoft-IIS/10.0")
+	h.Set("X-Powered-By", "ASP.NET")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cache-Control", "private, no-store")
+	h.Set("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+	path := strings.ToLower(r.URL.Path)
+	action := "unknown"
+	switch path {
+	case "/", "/default.aspx":
+		action = "dashboard"
+	case "/requests.aspx":
+		action = "requests"
+	case "/request.aspx":
+		action = "detail"
+	case "/reports.aspx":
+		action = "reports"
+	case "/export.ashx":
+		action = "export"
+	case "/web.config":
+		action = "configuration"
+	case "/favicon.ico", "/content/mark.svg":
+		action = "icon"
+	default:
+		switch {
+		case strings.Contains(path, "../"):
+			action = "traversal"
+		case strings.Contains(path, ".aspx"):
+			action = "unknown-page"
+		case strings.HasSuffix(path, ".axd") || strings.HasSuffix(path, ".ashx"):
+			action = "handler"
+		case strings.Contains(path, "/app_data/"):
+			action = "application-data"
+		}
+	}
+	s.track(r, action)
+	if r.Method == "OPTIONS" {
+		h.Set("Allow", "OPTIONS, GET, HEAD, POST")
+		w.WriteHeader(200)
+		return
+	}
+	if r.Method != "GET" && r.Method != "HEAD" && r.Method != "POST" {
+		h.Set("Allow", "OPTIONS, GET, HEAD, POST")
+		iisError(w, 405, "Method Not Allowed")
+		return
+	}
+	if action == "icon" {
+		h.Set("Content-Type", "image/svg+xml")
+		w.Write([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36"><rect width="36" height="36" fill="#17304a"/><path fill="#62c9ba" d="M1 1h15v34H1zM20 1h15v15H20z"/><path fill="#fff" d="M20 20h15v15H20z"/></svg>`))
+		return
+	}
+	if strings.HasSuffix(path, ".aspx") || path == "/" || action == "export" {
+		h.Set("X-AspNet-Version", "4.0.30319")
+	}
+	if r.Method == "POST" {
+		r.Body = http.MaxBytesReader(w, r.Body, 16384)
+		if err := r.ParseForm(); err != nil {
+			iisError(w, 400, "Bad Request")
+			return
+		}
+	}
+	data := struct {
+		Page, Query, Status, Period, Today string
+		Received, Processed                string
+		Rows                               []hrEntry
+		Runs                               []hrRun
+		Month, Current                     string
+		Item                               *hrEntry
+		Pending, Waiting, Approved         int
+		State                              string
+		Saved                              map[string]bool
+		Effective                          string
+	}{Page: action}
+	now := time.Now().UTC()
+
+	payday := hrPayday(now.Year(), now.Month())
+	if !now.Before(payday) {
+		payday = hrPayday(now.Year(), now.Month()+1)
+	}
+	data.Period = payday.Format("January 2006")
+	data.Effective = payday.Format("02 Jan 2006")
+	data.Today = now.Format("02 Jan 2006")
+	switch action {
+	case "dashboard", "requests", "reports", "detail", "export":
+	default:
+		iisError(w, 404, "File or directory not found.")
+		return
+	}
+	browser := s.browser(w, r)
+
+	data.Saved = browser.saved
+	if action == "requests" || action == "export" {
+		data.Query = strings.TrimSpace(r.FormValue("q"))
+		if len(data.Query) > 80 {
+			iisError(w, 400, "Bad Request")
+			return
+		}
+		data.Status = r.FormValue("status")
+	}
+	entries, runs := hrRegister(now, payday)
+	data.Runs = runs
+	data.Current = payday.Format("2006-01")
+	data.Month = r.FormValue("month")
+	for _, c := range entries {
+		if action == "requests" || action == "export" {
+			if data.Month != "" && c.Pay.Format("2006-01") != data.Month {
+				continue
+			}
+		} else if action == "reports" && c.Pay != payday {
+			continue
+		}
+		if c.Pay == payday {
+			switch c.Status {
+			case "Approved":
+				data.Approved++
+			case "Pending review":
+				data.Pending++
+			default:
+				data.Waiting++
+			}
+		}
+		if action == "detail" && c.ID == r.FormValue("id") {
+			data.Item = &c
+			data.Effective = c.Pay.Format("02 Jan 2006")
+			data.Period = c.Pay.Format("January 2006")
+			mac := hmac.New(sha256.New, []byte(browser.token))
+			mac.Write([]byte(c.ID))
+			data.State = base64.StdEncoding.EncodeToString(mac.Sum(nil))
+			data.Received = c.Logged.Format("02 Jan 2006")
+			data.Processed = c.Logged.AddDate(0, 0, 1).Format("02 Jan 2006")
+		}
+		if data.Status != "" && data.Status != c.Status {
+			continue
+		}
+		if !strings.Contains(strings.ToLower(strings.Join([]string{"HR-" + c.ID, c.Employee, c.Manager, c.CostCentre, c.Name, c.Team, c.Office, c.Change}, " ")), strings.ToLower(data.Query)) {
+			continue
+		}
+		data.Rows = append(data.Rows, c)
+	}
+	if action == "detail" && data.Item == nil {
+		iisError(w, 404, "File or directory not found.")
+		return
+	}
+	if action == "detail" && r.Method == "POST" {
+		if !hmac.Equal([]byte(r.PostForm.Get("__RequestVerificationToken")), []byte(data.State)) {
+			iisError(w, 400, "Bad Request")
+			return
+		}
+		s.mu.Lock()
+		if b := s.browsers[browser.id]; b != nil {
+			if b.saved[data.Item.ID] {
+				delete(b.saved, data.Item.ID)
+			} else {
+				b.saved[data.Item.ID] = true
+			}
+		}
+		s.mu.Unlock()
+		http.Redirect(w, r, "/Request.aspx?id="+data.Item.ID, http.StatusSeeOther)
+		return
+	}
+	if action == "export" {
+		h.Set("Content-Disposition", `attachment; filename="StaffChanges-`+now.Format("20060102")+`.csv"`)
+		h.Set("Content-Type", "text/csv; charset=utf-8")
+		out := csv.NewWriter(w)
+		out.Write([]string{"Reference", "Employee", "Department", "Office", "Change", "Status", "Received", "Payroll ID", "Manager", "Cost centre", "Instruction", "Pay date"})
+		for _, c := range data.Rows {
+			out.Write([]string{"HR-" + c.ID, c.Name, c.Team, c.Office, c.Change, c.Status, c.Logged.Format("2006-01-02"), c.Employee, c.Manager, c.CostCentre, c.ChangeDetail, c.Pay.Format("02 Jan 2006")})
+		}
+		out.Flush()
+		return
+	}
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	_ = hrPage.Execute(w, data)
+}
+func hrPayday(year int, month time.Month) time.Time {
+	d := time.Date(year, month, 25, 0, 0, 0, 0, time.UTC)
+	if d.Month() == time.December {
+		d = d.AddDate(0, 0, -5)
+	}
+	for d.Weekday() == time.Saturday || d.Weekday() == time.Sunday {
+		d = d.AddDate(0, 0, -1)
+	}
+	return d
+}
+
+func iisError(w http.ResponseWriter, code int, message string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	description := "The resource you are looking for might have been removed, had its name changed, or is temporarily unavailable."
+	if code == 400 {
+		description = "The request could not be understood by the server."
+	}
+	if code == 405 {
+		description = "The page you are looking for cannot be displayed because an invalid method (HTTP verb) is being used."
+	}
+	w.WriteHeader(code)
+	w.Write([]byte(`<!DOCTYPE html><html><head><title>` + strconv.Itoa(code) + " - " + message + `</title><style>body{margin:0;background:#eee;font:12px Verdana}h1{background:#555;color:white;padding:12px 3%;margin:0}div{margin:16px 3%;padding:14px;background:white}h2{color:#c00}</style></head><body><h1>Server Error</h1><div><h2>` + strconv.Itoa(code) + " - " + message + `</h2><p>` + description + `</p></div></body></html>`))
+}

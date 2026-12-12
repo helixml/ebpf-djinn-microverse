@@ -240,3 +240,17 @@ Instead of running `djinn run` with `CAP_BPF` on every server, you can let **[He
 ## License
 
 MIT
+
+## IIS HR decoy
+
+Set `--iis-addr=127.0.0.1:8086` on `run`, `microverse` or `jupyter` to enable the optional HTTP listener. For a standalone instance, use the [systemd unit](deploy/iis/djinn-iis.service) with a static build of `./cmd/djinn` installed as `/usr/local/bin/djinn-iis`. The unit disables the other HTTP decoys and binds diagnostics to loopback. Give each instance a unique node ID.
+
+Point a dedicated hostname at the canary and substitute it for `hr.example.org` in the [Caddy site](deploy/iis/Caddyfile). Caddy terminates TLS and replaces the client IP header. Only a loopback peer may supply that header. Keep the backend private.
+
+The Go application serves fictional payroll records, filtered exports and session-specific watch lists. It has no login, password storage, ASP.NET runtime, filesystem uploads or command execution. It cannot confirm exploitation of a particular IIS vulnerability. Browser state stays in memory. Reporting groups requests by source IP, expires idle sessions after five minutes and sends the usual source IP, session metadata and bounded HTTP method and route categories to the configured leaderboard. It omits raw paths, query strings, cookies and request bodies. Session duration includes idle time. IIS traffic alone never adds a source to the SSH trap map.
+
+For a local check without telemetry:
+
+```bash
+go run ./cmd/djinn jupyter --iis-addr=127.0.0.1:8086 --jupyter-addr= --docker-addr= --metrics-addr= --leaderboard-url=off --portal-url=off
+```

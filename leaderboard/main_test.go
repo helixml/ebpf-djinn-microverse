@@ -806,4 +806,9 @@ func TestParseLeaderboardQueryLimitsAndAgentsLimit(t *testing.T) {
 	}
 }
 
-
+func TestHRPortalClassification(t *testing.T) {
+	label, _, role, _ := classifyPortal("iis")
+	if role != "iis" || label != "IIS HR Portal" {
+		t.Fatalf("unexpected portal %s %s", label, role)
+	}
+}

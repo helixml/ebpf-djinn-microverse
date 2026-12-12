@@ -219,6 +219,9 @@ func classifyHostProfile(hostname string) hostProfile {
 func classifyPortal(source string) (label, subtitle, role, lore string) {
 	s := strings.ToLower(strings.TrimSpace(source))
 	switch {
+	case s == "iis":
+		return "IIS HR Portal", "ASP.NET · People Services", "iis",
+			"HTTP activity on the simulated staff changes and payroll reporting site."
 	case s == "jupyter-terminal":
 		return "Jupyter Terminal", "Terminado WebSocket · Unprotected :8888 / :443", "jupyter",
 			"Attacker entered through the unprotected Jupyter Server 2.14.2 WebSocket shell."
