@@ -153,18 +153,88 @@ func TestIISRecordCounts(t *testing.T) {
 	s := hrTestServer(hrGoldenDay)
 	defer s.Close()
 	for _, tc := range []struct{ query, want string }{
-		{"4924", "1 record"},   // singular hit
-		{"zzzqx", "0 records"}, // no hits
-		{"Leeds", "21 records"},
-		{"Operations", "9 records"},
+		{"4924", "Showing 1&ndash;1 of 1 record"}, // singular hit
+		{"zzzqx", "0 records"},                    // no hits
+		{"Leeds", "Showing 1&ndash;20 of 21 records"},
+		{"Operations", "Showing 1&ndash;9 of 9 records"},
 	} {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest("GET", "/Requests.aspx?q="+tc.query, nil)
 		s.ServeHTTP(w, req)
-		count := regexp.MustCompile(`<p>(\d+) records?</p>`).FindStringSubmatch(w.Body.String())
-		if count == nil || count[0] != "<p>"+tc.want+"</p>" {
-			t.Errorf("q=%s: count line should say %q, got %q", tc.query, tc.want, count)
+		if !strings.Contains(w.Body.String(), "<p>"+tc.want+"</p>") {
+			t.Errorf("q=%s: count line should say %q", tc.query, tc.want)
 		}
+	}
+}
+
+func TestIISPagination(t *testing.T) {
+	s := hrTestServer(hrGoldenDay)
+	defer s.Close()
+	get := func(path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest("GET", path, nil)
+		s.ServeHTTP(w, req)
+		return w
+	}
+	rows := func(body string) int {
+		return strings.Count(body, `<tr><td><a href="/Request.aspx?id=`)
+	}
+	for _, tc := range []struct {
+		path       string
+		want       string
+		rows       int
+		prev, next bool
+	}{
+		{"/Requests.aspx", "Showing 1&ndash;20 of 69 records", 20, false, true},
+		{"/Requests.aspx?page=2", "Showing 21&ndash;40 of 69 records", 20, true, true},
+		{"/Requests.aspx?page=4", "Showing 61&ndash;69 of 69 records", 9, true, false},
+		{"/Requests.aspx?page=99", "Showing 61&ndash;69 of 69 records", 9, true, false},
+		{"/Requests.aspx?page=2&q=Leeds", "Showing 21&ndash;21 of 21 records", 1, true, false},
+		{"/Requests.aspx?month=2026-11", "Showing 1&ndash;11 of 11 records", 11, false, false},
+	} {
+		w := get(tc.path)
+		body := w.Body.String()
+		if w.Code != 200 || !strings.Contains(body, "<p>"+tc.want+"</p>") || rows(body) != tc.rows {
+			t.Errorf("%s: status %d want %q rows %d", tc.path, w.Code, tc.want, rows(body))
+		}
+		if strings.Contains(body, `rel="prev"`) != tc.prev || strings.Contains(body, `rel="next"`) != tc.next {
+			t.Errorf("%s: pager links wrong (prev %v next %v)", tc.path, tc.prev, tc.next)
+		}
+	}
+	for _, bad := range []string{"page=abc", "page=0", "page=-1", "page=1.5"} {
+		if w := get("/Requests.aspx?" + bad); w.Code != 400 {
+			t.Errorf("%s: expected 400, got %d", bad, w.Code)
+		}
+	}
+	// The export always covers the complete filtered set, never a page.
+	w := get("/Export.ashx?q=Leeds&page=3")
+	if w.Code != 200 || strings.Count(w.Body.String(), "\r\n") != 22 { // header + 21 rows
+		t.Errorf("filtered export should hold all 21 rows regardless of page, got %d lines", strings.Count(w.Body.String(), "\r\n"))
+	}
+	// A watched case from beyond page one still appears on the dashboard.
+	first := get("/Request.aspx?id=4416")
+	tok := regexp.MustCompile(`name="__RequestVerificationToken" value="([^"]+)"`).FindStringSubmatch(first.Body.String())
+	if len(tok) != 2 {
+		t.Fatal("missing token")
+	}
+	post := httptest.NewRequest("POST", "/Request.aspx?id=4416", strings.NewReader(url.Values{"__RequestVerificationToken": {html.UnescapeString(tok[1])}}.Encode()))
+	post.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if c := first.Result().Cookies(); len(c) > 0 {
+		post.AddCookie(c[0])
+	} else {
+		t.Fatal("no session cookie")
+	}
+	w2 := httptest.NewRecorder()
+	s.ServeHTTP(w2, post)
+	if w2.Code != 303 {
+		t.Fatalf("watch POST: %d", w2.Code)
+	}
+	homeReq := httptest.NewRequest("GET", "/", nil)
+	homeReq.AddCookie(first.Result().Cookies()[0])
+	home := httptest.NewRecorder()
+	s.ServeHTTP(home, homeReq)
+	if !strings.Contains(home.Body.String(), "My watch list") || !strings.Contains(home.Body.String(), "HR-4416") {
+		t.Error("watched page-3 case missing from dashboard watch list")
 	}
 }
 

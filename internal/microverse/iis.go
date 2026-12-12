@@ -12,6 +12,7 @@ import (
 	"maps"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -227,6 +228,9 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		State                              string
 		Saved                              map[string]bool
 		Effective                          string
+		PageNum, From, To, Total           int
+		PrevURL, NextURL                   string
+		Watched                            []hrEntry
 	}{Page: action}
 	now := s.nowFn().UTC()
 
@@ -296,6 +300,56 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		iisError(w, 404, "File or directory not found.")
 		return
 	}
+	if action == "dashboard" {
+		for _, c := range entries {
+			if browser.saved[c.ID] {
+				data.Watched = append(data.Watched, c)
+			}
+		}
+	}
+	// The list paginates; the CSV export always covers the whole filtered set.
+	if action == "requests" {
+		data.Total = len(data.Rows)
+		page := 1
+		if raw := r.FormValue("page"); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil || n < 1 {
+				iisError(w, 400, "Bad Request")
+				return
+			}
+			page = n
+		}
+		last := (data.Total + hrPageSize - 1) / hrPageSize
+		if last < 1 {
+			last = 1
+		}
+		if page > last {
+			page = last
+		}
+		data.PageNum = page
+		if data.Total > 0 {
+			data.From = (page-1)*hrPageSize + 1
+			data.To = page * hrPageSize
+			if data.To > data.Total {
+				data.To = data.Total
+			}
+		}
+		if page > 1 {
+			data.PrevURL = hrListURL(data.Query, data.Status, data.Month, page-1)
+		}
+		if page < last {
+			data.NextURL = hrListURL(data.Query, data.Status, data.Month, page+1)
+		}
+		if start := (page - 1) * hrPageSize; start < data.Total {
+			end := start + hrPageSize
+			if end > data.Total {
+				end = data.Total
+			}
+			data.Rows = data.Rows[start:end]
+		} else {
+			data.Rows = nil
+		}
+	}
 	if action == "detail" && r.Method == "POST" {
 		if !hmac.Equal([]byte(r.PostForm.Get("__RequestVerificationToken")), []byte(data.State)) {
 			iisError(w, 400, "Bad Request")
@@ -317,6 +371,7 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.Set("Content-Disposition", `attachment; filename="StaffChanges-`+now.Format("20060102")+`.csv"`)
 		h.Set("Content-Type", "text/csv; charset=utf-8")
 		out := csv.NewWriter(w)
+		out.UseCRLF = true
 		out.Write([]string{"Reference", "Employee", "Department", "Office", "Change", "Status", "Received", "Payroll ID", "Manager", "Cost centre", "Instruction", "Pay date"})
 		for _, c := range data.Rows {
 			out.Write([]string{"HR-" + c.ID, c.Name, c.Team, c.Office, c.Change, c.Status, c.Logged.Format("2006-01-02"), c.Employee, c.Manager, c.CostCentre, c.ChangeDetail, c.Pay.Format("02 Jan 2006")})
@@ -336,6 +391,23 @@ func hrPayday(year int, month time.Month) time.Time {
 		d = d.AddDate(0, 0, -1)
 	}
 	return d
+}
+
+const hrPageSize = 20
+
+func hrListURL(query, status, month string, page int) string {
+	v := url.Values{}
+	if query != "" {
+		v.Set("q", query)
+	}
+	if status != "" {
+		v.Set("status", status)
+	}
+	if month != "" {
+		v.Set("month", month)
+	}
+	v.Set("page", strconv.Itoa(page))
+	return "/Requests.aspx?" + v.Encode()
 }
 
 func iisError(w http.ResponseWriter, code int, message string) {
