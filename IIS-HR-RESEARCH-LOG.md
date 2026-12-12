@@ -196,5 +196,12 @@ jar (303 PRG, "My watch list" section, "Watching" tags) — round 1's "no
 aggregate watch-list view" impression was incorrect; the section exists and
 works.
 
+**Verification (post-commit):** rendered pages re-audited over HTTP — skip
+link, focus-visible CSS, vh captions + column scopes, form labels,
+aria-current all present on every page type. Query robustness pinned
+(commits e9fabfd, 225fd75): junk filters return empty 200s, whitespace-only
+query clears the filter, oversized/invalid page and q return plain 400s, no
+500s anywhere.
+
 
 
