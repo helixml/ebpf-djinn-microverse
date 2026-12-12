@@ -231,7 +231,7 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Effective                          string
 		WithdrawnOn                        string
 		Flash                              string
-		PageNum, From, To, Total           int
+		From, To, Total                    int
 		PrevURL, NextURL                   string
 		Watched                            []hrEntry
 	}{Page: action}
@@ -341,7 +341,6 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if page > last {
 			page = last
 		}
-		data.PageNum = page
 		if data.Total > 0 {
 			data.From = (page-1)*hrPageSize + 1
 			data.To = page * hrPageSize
