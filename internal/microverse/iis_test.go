@@ -8,32 +8,52 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
 )
 
-func TestIISPortal(t *testing.T) {
+// Golden reference date for data-dependent tests: the register is a pure
+// function of the payroll calendar, so this snapshot never changes.
+const hrGoldenDay = "2026-12-12"
+
+func hrTestClock(day string) func() time.Time {
+	now, _ := time.Parse("2006-01-02 15:04", day+" 12:00")
+	return func() time.Time { return now }
+}
+
+func hrTestServer(day string) *IISServer {
 	s := NewIISServer("HR-WEB02", NewMetrics())
+	s.nowFn = hrTestClock(day)
+	return s
+}
+
+func TestIISPortal(t *testing.T) {
+	s := hrTestServer(hrGoldenDay)
 	defer s.Close()
 	for _, tc := range []struct {
 		path         string
 		status       int
 		want, absent string
 	}{
-		{"/", 200, "HR-4928", "HR-4891"},
-		{"/REQUESTS.aspx?status=Approved", 200, "HR-4891", "HR-4928"},
-		{"/Requests.aspx?q=Leeds", 200, "Maya Collins", "Oliver Shah"},
+		{"/", 200, "HR-4924", "HR-4876"},
+		{"/REQUESTS.aspx?status=Approved", 200, "HR-4896", "HR-4924"},
+		{"/Requests.aspx?q=Leeds", 200, "Zoe Marsh", "Alice Okafor"},
 		{"/Requests.aspx?q=%3Cscript%3E", 200, "No changes", "<script>"},
-		{"/Request.aspx?id=4928", 200, "Maya Collins", "Oliver Shah"},
+		{"/Requests.aspx?month=2026-11", 200, "HR-4856", "HR-4924"},
+		{"/Request.aspx?id=4916", 200, "Zoe Marsh", "Peter Lang"},
+		{"/Request.aspx?id=4856", 200, "Ivan Petrov", ""},
 		{"/Reports.aspx", 200, "Payroll handover", ""},
-		{"/Export.ashx?status=Approved", 200, "Nina Bell", "Maya Collins"},
+		{"/Export.ashx?status=Approved", 200, "HR-4896", "HR-4924"},
+		{"/Export.ashx?month=2026-11", 200, "Ivan Petrov", "Aidan Walker"},
 		{"/Request.aspx?id=42", 404, "Server Error", ""},
 		{"/web.config", 404, "Server Error", ""},
 	} {
 		w := httptest.NewRecorder()
-		s.ServeHTTP(w, httptest.NewRequest("GET", tc.path, nil))
+		req := httptest.NewRequest("GET", tc.path, nil)
+		s.ServeHTTP(w, req)
 		if w.Code != tc.status || w.Header().Get("Server") != "Microsoft-IIS/10.0" || !strings.Contains(w.Body.String(), tc.want) || tc.absent != "" && strings.Contains(w.Body.String(), tc.absent) {
 			t.Errorf("%s: status %d expected %q without %q", tc.path, w.Code, tc.want, tc.absent)
 		}
@@ -56,7 +76,8 @@ func TestIISLeaderboard(t *testing.T) {
 		r.RemoteAddr = remote
 		r.Header.Set("X-Real-IP", "203.0.113.1")
 		r.Header.Set("Cookie", "secret=private-secret")
-		s.ServeHTTP(httptest.NewRecorder(), r)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
 	}
 	if len(m.Snapshot().ActiveSessions) != 2 {
 		t.Fatal("incorrect session grouping")
@@ -86,9 +107,9 @@ func TestIISLeaderboard(t *testing.T) {
 }
 
 func TestIISWatchList(t *testing.T) {
-	s := NewIISServer("HR-WEB02", NewMetrics())
+	s := hrTestServer(hrGoldenDay)
 	defer s.Close()
-	const page = "/Request.aspx?id=4928"
+	const page = "/Request.aspx?id=4916"
 	visit := func(cookie *http.Cookie, token string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("GET", page, nil)
 		if token != "" {
@@ -119,36 +140,268 @@ func TestIISWatchList(t *testing.T) {
 	if !strings.Contains(visit(cookie, "").Body.String(), "Remove from watch list") || !strings.Contains(visit(other, "").Body.String(), "Add to watch list") {
 		t.Fatal("watch list not isolated")
 	}
+	// A watched record keeps its reference, dates and history across visits.
+	again := visit(cookie, "")
+	for _, want := range []string{"HR-4916", "Zoe Marsh", "09 Dec 2026", "18 Dec 2026"} {
+		if !strings.Contains(again.Body.String(), want) {
+			t.Fatalf("detail page lost %q", want)
+		}
+	}
 }
 
 func TestIISRecordCounts(t *testing.T) {
-	s := NewIISServer("HR-WEB02", NewMetrics())
+	s := hrTestServer(hrGoldenDay)
 	defer s.Close()
 	for _, tc := range []struct{ query, want string }{
-		{"4928", "1 record"},  // singular hit
+		{"4924", "1 record"},   // singular hit
 		{"zzzqx", "0 records"}, // no hits
-		{"Leeds", "records"},  // several hits
+		{"Leeds", "21 records"},
+		{"Operations", "9 records"},
 	} {
 		w := httptest.NewRecorder()
-		s.ServeHTTP(w, httptest.NewRequest("GET", "/Requests.aspx?q="+tc.query, nil))
-		if !strings.Contains(w.Body.String(), tc.want) || strings.Contains(w.Body.String(), "1 records") {
-			t.Errorf("q=%s: count line should contain %q and never \"1 records\"", tc.query, tc.want)
+		req := httptest.NewRequest("GET", "/Requests.aspx?q="+tc.query, nil)
+		s.ServeHTTP(w, req)
+		count := regexp.MustCompile(`<p>(\d+) records?</p>`).FindStringSubmatch(w.Body.String())
+		if count == nil || count[0] != "<p>"+tc.want+"</p>" {
+			t.Errorf("q=%s: count line should say %q, got %q", tc.query, tc.want, count)
 		}
+	}
+}
+
+// hrStatusRank orders the workflow so tests can assert forward-only movement.
+func hrStatusRank(status string) int {
+	switch status {
+	case "Pending review":
+		return 0
+	case "Awaiting manager":
+		return 1
+	default:
+		return 2
 	}
 }
 
 func TestHRArchive(t *testing.T) {
-	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
-	payday := hrPayday(now.Year(), now.Month())
-	entries, runs := hrRegister(now, payday)
-	if len(runs) != 4 || runs[0].Count != 6 || payday.Day() != 18 {
-		t.Fatalf("unexpected payroll calendar: %v %v", runs, payday)
+	now := hrTestClock(hrGoldenDay)()
+	payday := hrCurrentPayday(now)
+	if payday.Format("2006-01-02") != "2026-12-18" {
+		t.Fatalf("December 2026 payday: %s", payday)
 	}
+	entries, runs := hrRegister(now, payday)
+	if len(runs) != 6 {
+		t.Fatalf("expected six closed periods, got %d", len(runs))
+	}
+	want := []hrRun{
+		{"November 2026", "2026-11", 11},
+		{"October 2026", "2026-10", 10},
+		{"September 2026", "2026-09", 11},
+		{"August 2026", "2026-08", 11},
+		{"July 2026", "2026-07", 10},
+		{"June 2026", "2026-06", 8},
+	}
+	if !reflect.DeepEqual(runs, want) {
+		t.Fatalf("golden closed periods changed: %+v", runs)
+	}
+	pending, waiting, approved, crossMonth := 0, 0, 0, 0
 	ids := make(map[string]bool)
-	for _, entry := range entries {
-		if entry.Logged.After(entry.Pay) || ids[entry.ID] || entry.Logged.IsZero() {
-			t.Fatalf("inconsistent request %s", entry.ID)
+	previous := time.Time{}
+	for _, e := range entries {
+		if ids[e.ID] {
+			t.Fatalf("duplicate reference %s", e.ID)
 		}
-		ids[entry.ID] = true
+		ids[e.ID] = true
+		if e.Logged.After(e.Pay) {
+			t.Fatalf("request %s logged after pay date", e.ID)
+		}
+		if !previous.IsZero() && e.Logged.After(previous) {
+			t.Fatalf("register not newest-first at %s", e.ID)
+		}
+		previous = e.Logged
+		if e.Pay.Equal(payday) {
+			switch e.Status {
+			case "Pending review":
+				pending++
+			case "Awaiting manager":
+				waiting++
+			case "Approved":
+				approved++
+			default:
+				t.Fatalf("unknown status %q", e.Status)
+			}
+			if e.Logged.Month() != now.Month() {
+				crossMonth++
+			}
+		} else if e.Status != "Approved" || !e.Pay.Before(payday) || e.Logged.After(now) {
+			t.Fatalf("closed request %s not settled: %s %s %s", e.ID, e.Status, e.Logged, e.Pay)
+		}
+	}
+	if pending != 1 || waiting != 2 || approved != 5 || crossMonth != 3 || len(entries) != 69 {
+		t.Fatalf("golden December mix changed: pending=%d waiting=%d approved=%d crossMonth=%d total=%d", pending, waiting, approved, crossMonth, len(entries))
+	}
+}
+
+// The same pay period must always produce the same register.
+func TestHRDeterminism(t *testing.T) {
+	now := hrTestClock(hrGoldenDay)()
+	payday := hrCurrentPayday(now)
+	a, _ := hrRegister(now, payday)
+	b, _ := hrRegister(now.Add(3*time.Hour), payday)
+	if len(a) != len(b) {
+		t.Fatalf("register length drift: %d vs %d", len(a), len(b))
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			t.Fatalf("entry %d differs between identical clocks: %+v vs %+v", i, a[i], b[i])
+		}
+	}
+}
+
+// A case keeps its reference, dates and pay period across days; only its
+// status may move forward. New cases only ever appear at the front.
+func TestHRMultiDayContinuity(t *testing.T) {
+	type snapshot map[string]hrEntry
+	take := func(day string) snapshot {
+		now := hrTestClock(day)()
+		entries, _ := hrRegister(now, hrCurrentPayday(now))
+		snap := make(snapshot, len(entries))
+		for _, e := range entries {
+			snap[e.ID] = e
+		}
+		return snap
+	}
+	days := []string{"2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13", "2026-12-16"}
+	for i := 1; i < len(days); i++ {
+		older, newer := take(days[i-1]), take(days[i])
+		for id, e := range older {
+			n, ok := newer[id]
+			if !ok {
+				t.Fatalf("%s: request %s disappeared on %s", days[i], id, days[i])
+			}
+			if n.Logged != e.Logged || n.Pay != e.Pay || n.Name != e.Name {
+				t.Fatalf("%s: request %s mutated: logged %v->%v pay %v->%v", days[i], id, e.Logged, n.Logged, e.Pay, n.Pay)
+			}
+			if hrStatusRank(n.Status) < hrStatusRank(e.Status) {
+				t.Fatalf("%s: request %s moved backwards: %s -> %s", days[i], id, e.Status, n.Status)
+			}
+		}
+		for id := range newer {
+			if _, ok := older[id]; !ok {
+				// A case first seen today must have been logged since the
+				// previous visit, never before it.
+				if e := newer[id]; !e.Logged.After(hrTestClock(days[i-1])()) {
+					t.Fatalf("%s: request %s appeared with an old received date %s", days[i], id, e.Logged)
+				}
+			}
+		}
+	}
+}
+
+// At pay-period rollover the closing period settles unchanged and the new
+// period opens; the archive always shows the six periods before the current
+// one, whatever the calendar says.
+func TestHRRollover(t *testing.T) {
+	settled := func(day string) map[string]hrEntry {
+		now := hrTestClock(day)()
+		entries, _ := hrRegister(now, hrCurrentPayday(now))
+		out := make(map[string]hrEntry, len(entries))
+		for _, e := range entries {
+			out[e.ID] = e
+		}
+		return out
+	}
+	before, after := settled("2026-12-18"), settled("2026-12-19")
+	closed := 0
+	for id, e := range after {
+		b, ok := before[id]
+		if !ok {
+			// New-period requests appear only after the rollover payday.
+			if !e.Logged.After(time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)) {
+				t.Fatalf("request %s appeared at rollover with received date %s", id, e.Logged)
+			}
+			continue
+		}
+		if b.Logged != e.Logged || b.Pay != e.Pay {
+			t.Fatalf("request %s mutated at rollover", id)
+		}
+	}
+	for id, e := range before {
+		n, ok := after[id]
+		if !ok {
+			// Only the period that slid out of the six-period retention
+			// window may disappear.
+			if e.Pay.Format("2006-01") != "2026-06" {
+				t.Fatalf("request %s vanished at rollover", id)
+			}
+			continue
+		}
+		if e.Pay.Month() == time.December && e.Pay.Year() == 2026 {
+			closed++
+			if n.Status != "Approved" {
+				t.Fatalf("December request %s not settled at rollover: %s", id, n.Status)
+			}
+		}
+	}
+	if closed != 8 {
+		t.Fatalf("December 2026 settled %d requests, expected 8", closed)
+	}
+	now := hrTestClock("2026-12-19")()
+	_, runs := hrRegister(now, hrCurrentPayday(now))
+	if runs[0].Date != "2026-12" || runs[0].Count != 8 || len(runs) != 6 {
+		t.Fatalf("closed periods after rollover: %+v", runs)
+	}
+	for _, day := range []string{"2027-01-26", "2027-04-25", "2027-06-10", "2027-10-31", "2027-12-20", "2028-02-29", "2029-07-04"} {
+		now := hrTestClock(day)()
+		payday := hrCurrentPayday(now)
+		entries, runs := hrRegister(now, payday)
+		if len(runs) != 6 {
+			t.Fatalf("%s: %d closed periods", day, len(runs))
+		}
+		if want := hrPayday(payday.Year(), payday.Month()-1).Format("2006-01"); runs[0].Date != want {
+			t.Fatalf("%s: newest closed period %s, want %s", day, runs[0].Date, want)
+		}
+		seen := map[string]bool{}
+		for _, e := range entries {
+			if seen[e.ID] {
+				t.Fatalf("%s: duplicate reference %s", day, e.ID)
+			}
+			seen[e.ID] = true
+			if e.Logged.After(now) {
+				t.Fatalf("%s: request %s logged in the future", day, e.ID)
+			}
+			if !e.Pay.Equal(payday) && e.Status != "Approved" {
+				t.Fatalf("%s: unsettled request %s in a closed period", day, e.ID)
+			}
+		}
+	}
+}
+
+// The same change for the same person never repeats inside three consecutive
+// pay periods, so the register reads like independent cases, not a template.
+func TestHRChangeCooldown(t *testing.T) {
+	for _, day := range []string{hrGoldenDay, "2027-03-14", "2027-11-02"} {
+		now := hrTestClock(day)()
+		payday := hrCurrentPayday(now)
+		entries, _ := hrRegister(now, payday)
+		periods := map[string]int{}
+		order := []string{}
+		for _, e := range entries {
+			key := e.Pay.Format("2006-01")
+			if _, ok := periods[key]; !ok {
+				periods[key] = len(order)
+				order = append(order, key)
+			}
+		}
+		lastSeen := map[string]int{}
+		for _, key := range order {
+			for _, e := range entries {
+				if e.Pay.Format("2006-01") != key {
+					continue
+				}
+				id := e.Name + "/" + e.Change + "/" + e.ChangeDetail
+				if prev, ok := lastSeen[id]; ok && periods[key]-prev < 3 {
+					t.Fatalf("%s: %s repeats %d periods apart", day, id, periods[key]-prev)
+				}
+				lastSeen[id] = periods[key]
+			}
+		}
 	}
 }

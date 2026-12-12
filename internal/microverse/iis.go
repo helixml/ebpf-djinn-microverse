@@ -24,19 +24,7 @@ var hrPage = template.Must(template.New("hr").Parse(hrHTML))
 
 type hrCase struct {
 	ID, Name, Team, Office, Change, Status      string
-	Days                                        int
 	Employee, Manager, ChangeDetail, CostCentre string
-}
-
-var hrCases = []hrCase{
-	{"4928", "Maya Collins", "Operations", "Leeds", "Contract extension", "Pending review", 1, "10634", "J. Harding", "Extend fixed term by six months, 37.5 hours per week", "OPS-210"},
-	{"4926", "Oliver Shah", "Finance", "London", "Cost centre transfer", "Awaiting manager", 2, "08419", "Priya Patel", "Move from FIN-140 to FIN-118", "FIN-118"},
-	{"4921", "Nina Bell", "Engineering", "Bristol", "Parental leave", "Approved", 3, "09603", "Gavin Woods", "Shared parental leave, 6 weeks at statutory rate", "ENG-418"},
-	{"4917", "Marcus Reed", "Sales", "London", "Allowance adjustment", "Pending review", 4, "07184", "Louise Webb", "Car allowance GBP 280 to GBP 325 per month", "SAL-202"},
-	{"4910", "Sara Khan", "Operations", "Leeds", "Return to work", "Approved", 6, "09276", "J. Harding", "Resume 30 hours per week following phased return", "OPS-210"},
-	{"4903", "Peter Lang", "Finance", "Bristol", "Hours amendment", "Awaiting manager", 8, "11307", "Priya Patel", "Increase weekly hours from 30 to 35", "FIN-140"},
-	{"4896", "Anna Holt", "Sales", "London", "Contract extension", "Approved", 9, "10225", "Louise Webb", "Extend maternity cover by three months", "SAL-202"},
-	{"4891", "Leo Parker", "Engineering", "Bristol", "Cost centre transfer", "Approved", 11, "07632", "Gavin Woods", "Move from ENG-410 to ENG-418", "ENG-418"},
 }
 
 type iisVisitor struct {
@@ -50,10 +38,11 @@ type IISServer struct {
 	visitors map[string]*iisVisitor
 	done     chan struct{}
 	browsers map[string]*hrBrowser
+	nowFn    func() time.Time
 }
 
 func NewIISServer(host string, m *Metrics) *IISServer {
-	s := &IISServer{host: host, metrics: m, browsers: make(map[string]*hrBrowser), visitors: make(map[string]*iisVisitor), done: make(chan struct{})}
+	s := &IISServer{host: host, metrics: m, browsers: make(map[string]*hrBrowser), visitors: make(map[string]*iisVisitor), done: make(chan struct{}), nowFn: func() time.Time { return time.Now().UTC() }}
 	go func() {
 		t := time.NewTicker(time.Minute)
 		defer t.Stop()
@@ -229,7 +218,7 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	data := struct {
 		Page, Query, Status, Period, Today string
-		Received, Processed                string
+		Received, Sent, Processed          string
 		Rows                               []hrEntry
 		Runs                               []hrRun
 		Month, Current                     string
@@ -239,12 +228,9 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Saved                              map[string]bool
 		Effective                          string
 	}{Page: action}
-	now := time.Now().UTC()
+	now := s.nowFn().UTC()
 
-	payday := hrPayday(now.Year(), now.Month())
-	if !now.Before(payday) {
-		payday = hrPayday(now.Year(), now.Month()+1)
-	}
+	payday := hrCurrentPayday(now)
 	data.Period = payday.Format("January 2006")
 	data.Effective = payday.Format("02 Jan 2006")
 	data.Today = now.Format("02 Jan 2006")
@@ -295,7 +281,8 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			mac.Write([]byte(c.ID))
 			data.State = base64.StdEncoding.EncodeToString(mac.Sum(nil))
 			data.Received = c.Logged.Format("02 Jan 2006")
-			data.Processed = c.Logged.AddDate(0, 0, 1).Format("02 Jan 2006")
+			data.Sent = c.Logged.AddDate(0, 0, c.PendingDays).Format("02 Jan 2006")
+			data.Processed = c.Logged.AddDate(0, 0, c.ApproveDays).Format("02 Jan 2006")
 		}
 		if data.Status != "" && data.Status != c.Status {
 			continue

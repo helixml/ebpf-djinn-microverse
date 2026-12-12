@@ -13,7 +13,7 @@
 <section><h2>Request details</h2><dl><dt>Reference</dt><dd>HR-{{.Item.ID}}</dd><dt>Employee</dt><dd>{{.Item.Name}}</dd><dt>Payroll ID</dt><dd>{{.Item.Employee}}</dd><dt>Line manager</dt><dd>{{.Item.Manager}}</dd><dt>Cost centre</dt><dd>{{.Item.CostCentre}}</dd><dt>Department</dt><dd>{{.Item.Team}}</dd><dt>Location</dt><dd>{{.Item.Office}}</dd><dt>Received</dt><dd>{{.Received}}</dd><dt>Status</dt><dd>{{.Item.Status}}</dd><dt>Pay period</dt><dd>{{.Period}}</dd><dt>Pay date</dt><dd>{{.Effective}}</dd><dt>Instruction</dt><dd>{{.Item.ChangeDetail}}</dd></dl><form method="post" action="/Request.aspx?id={{.Item.ID}}"><input type="hidden" name="__RequestVerificationToken" value="{{.State}}"><button type="submit">{{if index .Saved .Item.ID}}Remove from watch list{{else}}Add to watch list{{end}}</button></form><a href="/Export.ashx?q={{.Item.ID}}">Download record (.csv)</a></section>
 <section><h2>Request history</h2><table><thead><tr><th>Date</th><th>Action</th><th>Owner</th></tr></thead><tbody>
 <tr><td>{{.Received}}</td><td>Change logged</td><td>{{.Item.Team}} administration</td></tr>
-{{if ne .Item.Status "Pending review"}}<tr><td>{{.Received}}</td><td>Sent for authorisation</td><td>{{.Item.Manager}}</td></tr>{{end}}
+{{if ne .Item.Status "Pending review"}}<tr><td>{{.Sent}}</td><td>Sent for authorisation</td><td>{{.Item.Manager}}</td></tr>{{end}}
 {{if eq .Item.Status "Approved"}}<tr><td>{{.Processed}}</td><td>Approved for payroll</td><td>{{.Item.Manager}}</td></tr>{{end}}
 </tbody></table></section>
 {{else if eq .Page "reports"}}
@@ -22,7 +22,7 @@
 <tr><td>Staff change register</td><td>{{len .Rows}}</td><td><a href="/Export.ashx?month={{.Current}}">Download CSV</a></td></tr>
 <tr><td>Payroll handover</td><td>{{.Approved}}</td><td><a href="/Export.ashx?month={{.Current}}&amp;status=Approved">Download CSV</a></td></tr>
 <tr><td>Outstanding manager approvals</td><td>{{.Waiting}}</td><td><a href="/Export.ashx?month={{.Current}}&amp;status=Awaiting+manager">Download CSV</a></td></tr></tbody></table></section>
-<section><h2>Closed pay periods</h2><table><thead><tr><th>Period</th><th>Approved changes</th><th>Register</th></tr></thead><tbody>{{range .Runs}}<tr><td><a href="/Requests.aspx?month={{.Date}}">{{.Period}}</a></td><td>{{.Count}}</td><td><a href="/Export.ashx?month={{.Date}}">Download CSV</a></td></tr>{{end}}</tbody></table></section>
+<section><h2>Closed pay periods</h2><p class="muted">Registers are retained for six closed periods.</p><table><thead><tr><th>Period</th><th>Approved changes</th><th>Register</th></tr></thead><tbody>{{range .Runs}}<tr><td><a href="/Requests.aspx?month={{.Date}}">{{.Period}}</a></td><td>{{.Count}}</td><td><a href="/Export.ashx?month={{.Date}}">Download CSV</a></td></tr>{{end}}</tbody></table></section>
 {{else}}
 {{if eq .Page "dashboard"}}
 <div class="row"><h1>HR operations</h1><p class="muted">Monthly payroll &nbsp; / &nbsp; {{.Period}}</p></div>
