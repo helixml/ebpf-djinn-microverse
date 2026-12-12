@@ -255,6 +255,46 @@ func hrStatusRank(status string) int {
 	}
 }
 
+// The same server, visited on different days: cases keep their identity,
+// statuses only move forward, and the register rolls over at payday.
+func TestIISTimeTravelHTTP(t *testing.T) {
+	clock := hrTestClock("2026-12-12")
+	s := NewIISServer("HR-WEB02", NewMetrics())
+	s.nowFn = clock
+	defer s.Close()
+	get := func(path string) string {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest("GET", path, nil)
+		s.ServeHTTP(w, req)
+		return w.Body.String()
+	}
+	day1 := get("/Request.aspx?id=9587")
+	for _, want := range []string{"HR-9587", "Pending review", "10 Dec 2026"} {
+		if !strings.Contains(day1, want) {
+			t.Fatalf("Dec 12 detail lost %q", want)
+		}
+	}
+	s.nowFn = hrTestClock("2026-12-16")
+	day2 := get("/Request.aspx?id=9587")
+	for _, want := range []string{"HR-9587", "10 Dec 2026", "18 Dec 2026"} {
+		if !strings.Contains(day2, want) {
+			t.Fatalf("Dec 16 detail lost %q", want)
+		}
+	}
+	if strings.Contains(day2, "Pending review") {
+		t.Fatal("status did not advance between visits")
+	}
+	s.nowFn = hrTestClock("2026-12-19")
+	after := get("/Request.aspx?id=9587")
+	if !strings.Contains(after, "Paid in December 2026 payroll") {
+		t.Fatalf("case not paid after rollover:\n%s", after[:400])
+	}
+	reports := get("/Reports.aspx")
+	if !strings.Contains(reports, "Changes paid") || !strings.Contains(reports, "January 2027") {
+		t.Fatal("reports did not roll over to January 2027")
+	}
+}
+
 func TestHRArchive(t *testing.T) {
 	now := hrTestClock(hrGoldenDay)()
 	payday := hrCurrentPayday(now)

@@ -113,13 +113,52 @@ Cosmetic/impression: ISO vs long date mix in one CSV row; "Office" vs
 "Location" label mismatch; ref density (~4/day since an implied Jan go-live);
 closed items stay "Approved" forever (no Paid state); archive 100% approval.
 
-**Hypotheses → iteration 2 plan:** business-day calendar for all activity
-dates (D5); 3-business-day payroll cut-off so late cases roll to the next
-period (D1+D2); approval lag capped to fit inside the period (D1); roster
-split into one-off (never repeat in window) vs recurring (repeat with varied
-amounts) templates with season constraints (D3+D4); slower ref growth with a
-higher base (long-running system); "Paid" status + "Paid in <period>
-payroll" history row for closed cases; CSV ISO dates; "Office" label
-everywhere.
+## 2026-12-12 20:48 — Iteration 2: cut-off, business days, paid lifecycle (round-1 fixes)
+
+**Change (commit ec44b1b):** verified each round-1 finding against a dump
+before acting, then:
+
+- Business-day calendar (`hrAddBusinessDays`/`hrBusinessDays`): received,
+  sent, approved and paid dates never land on weekends (D5).
+- Three-business-day payroll cut-off (`hrCutOffDays`): cases received too
+  close to payday are paid the following period — no same-run ingestion
+  (D2), and approvals are capped to complete by the pay date they feed (D1).
+- Roster v2 (66→90 templates): one-off instructions (rest nine periods,
+  longer than the six-period retention, so no view ever sees a repeat) vs
+  recurring payments (cooldown two periods, volumes varied, never the same
+  volume twice) — no verbatim archive repeats (D3). Seasonal constraints
+  enforced on the received month: snow gritting Nov–Feb, summer shutdown
+  Jun–Jul, year-end stocktake Mar–Apr, Black Friday cover Oct–Nov (D4).
+- Paid lifecycle: closed cases become "Paid" with a "Paid in <period>
+  payroll" history row; reports page counts changes paid; status filter
+  gains Paid.
+- **Continuity bug found by my own rollover test:** period pick sets
+  changed when the retention window slid (exclusion state depended on the
+  window start). Fixed by anchoring generation to the epoch — every period
+  is generated from Jan 2026 onward, only the last seven are materialized,
+  so a period's cases are a pure function of the period.
+- References grow two per day from base 8900 (long-running system, ~2:1
+  gap ratio); CSV pay dates ISO like received dates; detail page label
+  "Office" everywhere.
+
+**Evidence:** all HR tests re-pinned to the new golden snapshot (Dec 12
+2026: 68 entries — 7 open 2/2/3, 61 paid, 2 cross-month; closed counts
+8/10/11/11/10/11). New `TestHRCalendarInvariants` (weekend/cut-off/approval/
+paid-split across 2026–2029), `TestHRSeasons`. Race-clean, full suite +
+leaderboard module (separate go.mod) vet/test clean.
+
+## 2026-12-12 20:48 — Iteration 3: accessibility + performance evidence
+
+**Change (commit 35be2e0):** skip-to-content link, `:focus-visible`
+outlines, visually-hidden table captions + `scope="col"`, real form labels
+for search/filters, `aria-current` on the active nav link, darker muted
+text for contrast. Benchmarks: register 214µs, list page 533µs, detail
+324µs per request — no optimization needed for a decoy.
+
+Manual check: watch-list add/remove flow verified over HTTP with a cookie
+jar (303 PRG, "My watch list" section, "Watching" tags) — round 1's "no
+aggregate watch-list view" impression was incorrect; the section exists and
+works.
+
 
 
