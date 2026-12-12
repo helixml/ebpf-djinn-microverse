@@ -372,3 +372,35 @@ query clears the filter, oversized/invalid page and q return plain 400s, no
 
 
 
+
+## 2026-12-12 21:43 — Rounds 6 + 6b, Iteration 8: adversarial pass
+
+**Evidence — GLM 5.3 Flash round 6 (QA lens, commit d84357c build, 35/35
+requests):** "Yes — within everything a browser user can reach, this
+behaves like a real production system... I found no numerical or calendar
+contradiction anywhere." Remaining impressions: thin two-column handover
+CSV ("strongest tell"), uniform one-withdrawal-per-period, no live drift
+during the review, no watch-list nav entry, mixed filename scheme, too-
+clean timestamp hygiene.
+
+**Evidence — GLM 5.3 Flash round 6b (skeptical-auditor lens, 35/35
+requests):** "I could not prove it is a simulation... on the ordinary-use
+surface this portal is indistinguishable from a well-run small production
+system. The claim survives my audit." Findings: no authentication
+(deployment framing, accepted) and statistically implausible cleanliness
+(inherent, accepted).
+
+**Triage:** the "two-column handover CSV" was NOT reproducible — the
+endpoint returns the full 13-column schema with employee/instruction
+detail (reviewer parsing error; their strongest tell dissolves). The
+uniform withdrawal pattern was real: withdrawal odds now vary per period
+(1-in-6 to 1-in-12) with a two-per-period cap (commit 92b4eb8; first
+attempt drew five withdrawals in June and was corrected before commit).
+Accepted: no live drift within a review window (statuses advance by
+business days by design), watch-list nav entry (the Overview section is
+the landing), month- vs date-stamped filenames (period export vs ad-hoc
+snapshot semantics).
+
+Golden re-pinned (Dec 12: 65 entries — 10 open 1/4/4/1 incl. one withdrawn,
+50 paid + 5 withdrawn closed; withdrawals spread 1/1/1/2/0/0 by period;
+December closes 8 paid + 2 withdrawn).
