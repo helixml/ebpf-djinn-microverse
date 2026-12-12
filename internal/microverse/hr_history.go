@@ -368,6 +368,16 @@ func hrRefFor(received time.Time, tie int) string {
 	return strconv.Itoa(hrRefBase + int(received.Sub(hrEpoch).Hours()/24)*2 + tie)
 }
 
+// hrEventTime renders a stable time-of-day for a history event, the way a
+// real audit trail stamps every action during office hours.
+func hrEventTime(id string, stage int) string {
+	h := fnv.New32a()
+	h.Write([]byte(id))
+	h.Write([]byte{byte(stage)})
+	minutes := 8*60 + 30 + int(h.Sum32()%540) // 08:30 .. 17:30
+	return fmt.Sprintf("%02d:%02d", minutes/60, minutes%60)
+}
+
 func hrRegister(now, payday time.Time) ([]hrEntry, []hrRun) {
 	// The payroll sequence is generated from the epoch, not from the visible
 	// window, so a period's cases never change when older periods slide out
@@ -473,7 +483,12 @@ func hrRegister(now, payday time.Time) ([]hrEntry, []hrRun) {
 			}
 		}
 	}
-	sort.Slice(entries, func(a, b int) bool { return entries[a].Logged.After(entries[b].Logged) })
+	sort.Slice(entries, func(a, b int) bool {
+		if entries[a].Logged.Equal(entries[b].Logged) {
+			return entries[a].ID > entries[b].ID // same day: newest reference first
+		}
+		return entries[a].Logged.After(entries[b].Logged)
+	})
 	runs := make([]hrRun, 0, hrClosedPeriods)
 	for i := len(periods) - 2; i >= firstVisible; i-- {
 		p := periods[i]

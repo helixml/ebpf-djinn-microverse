@@ -577,10 +577,11 @@ func TestIISExportDetails(t *testing.T) {
 	s := hrTestServer(hrGoldenDay)
 	defer s.Close()
 	for _, tc := range []struct{ path, disposition string }{
-		{"/Export.ashx", `attachment; filename="StaffChanges-20261212.csv"`},
+		{"/Export.ashx", `attachment; filename="StaffChanges-2026-12-12.csv"`},
 		{"/Export.ashx?month=2026-12", `attachment; filename="StaffChanges-2026-12.csv"`},
 		{"/Export.ashx?month=2026-12&status=Approved", `attachment; filename="StaffChanges-2026-12-Approved.csv"`},
 		{"/Export.ashx?month=2026-11&status=Awaiting+manager", `attachment; filename="StaffChanges-2026-11-Awaiting-manager.csv"`},
+		{"/Export.ashx?status=Withdrawn", `attachment; filename="StaffChanges-2026-12-12-Withdrawn.csv"`},
 	} {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest("GET", tc.path, nil)
