@@ -440,3 +440,31 @@ season-constrained to after the event; reference consumption is lumpy
 deduplicate across everyone on the scheme, not per person. Accepted:
 zero weekend receives (payroll-office model), perfect reconciliation
 (inherent determinism).
+
+## 2026-12-12 22:08 — Round 8 + Iteration 10: bank holidays, avalanche, bursts, deputies
+
+**Evidence — GLM 5.3 Flash round 8 (fingerprint-forensics lens, commit
+7e780fc build, 35/35 requests):** arrears fix confirmed ("no instruction
+references an impossible time"); macro layer again fully reconciled. Four
+new fine-structure tells, all verified in code:
+
+- F1 history timestamps still echoed time-of-day across stages (7/23 pairs
+  within ±25 min; single-round xorshift-multiply was not enough avalanche).
+- F2 HR-9425 received on Mon 31 Aug 2026 — the summer bank holiday: the
+  calendar knew weekends but not bank holidays.
+- F3 references advanced ~3/business-day in a narrow band for seven months
+  — metronomic, no bursts.
+- F4/F6 two unrelated records shared a "Correct Qn ... proration" text
+  mould; every department had exactly one approver for all 65 records.
+
+**Change (commits 26d102d + follow-ups):** England-and-Wales bank-holiday
+calendar (computus Easter with per-year cache, early-May/spring/summer bank
+holidays, New Year, Christmas; pay dates roll back past them — May 2026
+payday becomes Fri 22 May); two-round avalanche mixing for event times
+(echo rate now at chance); reference consumption bursts 2–8/day; deputy
+managers sign about one approval in six; the "Correct Q1 accelerator"
+mould reworded. Bank-holiday table test added (Good Friday 2026/2027/2028
+etc.). Golden re-pinned (Dec 12: 64 entries — 9 open 3/4/1/1, 50 paid + 5
+withdrawn closed; October holds two same-day withdrawals; newest ref
+HR-10019 — the counter crossed 10 000 like a long-running system).
+Benchmarks: requests page 813µs after numeric holiday checks.
