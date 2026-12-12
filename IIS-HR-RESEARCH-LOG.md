@@ -496,3 +496,27 @@ employee (full names throughout); approval latencies from same-day
 fast-tracks to multi-week chases; weekend-rota volume span widened. Golden
 re-pinned (Dec 12: 63 entries — 8 open 2/4/2/0, 49 paid + 6 withdrawn
 closed; two multi-week chases visible in the open period).
+
+## 2026-12-12 22:35 — Round 10 + Iteration 12: reference economy, deputies, inversions
+
+**Evidence — GLM 5.3 Flash round 10 (final forensics verdict, commit 1292a50
+build, 35/35 requests):** "This behaves like a real production system to an
+unusually high standard." Round-9 fixes verified: references no longer
+linear ("smooth summer-lull dip and autumn catch-up", burst/stall
+signature, a detected intake stall 28 Aug–9 Sep); plural per-employee-
+stable managers; non-uniform latencies; chance-level timestamp collisions.
+Remaining impressions: (1) 720 numbers burned for 63 visible records
+(~11.4×, "strongest tell"); (2) three of ten sampled approvals by one-off
+approvers never explained as deputies; (3) perfect reference monotonicity;
+(4) smooth seasonal ref curve; (5) tidy clock.
+
+**Change (commit 6ebc9e4):** reference counter issues 1–3 numbers per
+business day (ratio now ~6×, defensible for a shared case series); deputy
+approvals annotated "(deputy)" on the history row; sole requests are
+occasionally registered 2–3 business days after receipt so reference order
+inverts against received order. Two real bugs found and fixed by the new
+TestHRRefOrder while implementing: lagged registrations could collide with
+same-day pairs (tie assignment now groups by reference date), and a
+1-business-day lag almost never produces a visible inversion (lags are
+now 2–3 days). Golden re-pinned (Dec 12: 63 entries — 8 open 3/4/1/0,
+50 paid + 5 withdrawn closed; one inversion visible in the window).
