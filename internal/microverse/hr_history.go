@@ -206,24 +206,25 @@ func hrEaster(year int) time.Time {
 
 // hrIsBankHoliday reports England and Wales bank holidays.
 func hrIsBankHoliday(t time.Time) bool {
-	switch t.Format("01-02") {
-	case "01-01", "12-25", "12-26":
+	m, day := t.Month(), t.Day()
+	if (m == time.January && day == 1) || (m == time.December && (day == 25 || day == 26)) {
 		return true
 	}
-	easter := hrEaster(t.Year())
-	if t.Format("2006-01-02") == easter.AddDate(0, 0, -2).Format("2006-01-02") { // Good Friday
+	year, yday := t.Year(), t.YearDay()
+	easter := hrEaster(year)
+	switch yday {
+	case easter.YearDay() - 2: // Good Friday
+		return true
+	case easter.YearDay() + 1: // Easter Monday
 		return true
 	}
-	if t.Format("2006-01-02") == easter.AddDate(0, 0, 1).Format("2006-01-02") { // Easter Monday
-		return true
-	}
-	switch t.Month() {
+	switch m {
 	case time.May:
-		if t.Weekday() == time.Monday && (t.Day() <= 7 || t.Day() >= 25) {
+		if t.Weekday() == time.Monday && (day <= 7 || day >= 25) {
 			return true // early May and spring bank holidays
 		}
 	case time.August:
-		if t.Weekday() == time.Monday && t.Day() >= 25 {
+		if t.Weekday() == time.Monday && day >= 25 {
 			return true // summer bank holiday
 		}
 	}
