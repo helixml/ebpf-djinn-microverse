@@ -192,6 +192,15 @@ func hrBusinessDays(from, to time.Time) int {
 	return days
 }
 
+// hrLastBusinessDay is the most recent day the office was open.
+func hrLastBusinessDay(t time.Time) time.Time {
+	t = t.UTC()
+	for !hrIsBusinessDay(t) {
+		t = t.AddDate(0, 0, -1)
+	}
+	return t
+}
+
 // hrCurrentPayday is the pay period a request logged now belongs to: the
 // first payday whose whole working day is still ahead.
 func hrCurrentPayday(now time.Time) time.Time {
@@ -311,7 +320,7 @@ func hrPeriodPicks(payday time.Time, exclude map[int]bool) []hrPick {
 		}
 		days[slot]++
 		used[t.name] = true
-		pick := hrPick{tmpl: i, received: hrAddBusinessDays(prev, slot), pending: 1 + int(r.next()%2)}
+		pick := hrPick{tmpl: i, received: hrAddBusinessDays(prev, slot), pending: 1 + int(r.next()%3)}
 		pick.approve = pick.pending + 1 + int(r.next()%5)
 		if gap := hrBusinessDays(pick.received, payday); pick.approve > gap-1 {
 			pick.approve = gap - 1 // approvals complete before the pay run, not on it

@@ -230,6 +230,7 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Saved                              map[string]bool
 		Effective                          string
 		WithdrawnOn                        string
+		Flash                              string
 		PageNum, From, To, Total           int
 		PrevURL, NextURL                   string
 		Watched                            []hrEntry
@@ -239,7 +240,7 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	payday := hrCurrentPayday(now)
 	data.Period = payday.Format("January 2006")
 	data.Effective = payday.Format("02 Jan 2006")
-	data.Today = now.Format("02 Jan 2006")
+	data.Today = hrLastBusinessDay(now).Format("02 Jan 2006")
 	switch action {
 	case "dashboard", "requests", "reports", "detail", "export":
 	default:
@@ -294,6 +295,12 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			data.Paid = c.Pay.Format("02 Jan 2006")
 			if c.WithdrawDays > 0 {
 				data.WithdrawnOn = hrAddBusinessDays(c.Logged, c.WithdrawDays).Format("02 Jan 2006")
+			}
+			switch r.FormValue("watch") {
+			case "added":
+				data.Flash = "HR-" + c.ID + " added to your watch list."
+			case "removed":
+				data.Flash = "HR-" + c.ID + " removed from your watch list."
 			}
 		}
 		if data.Status != "" && data.Status != c.Status {
@@ -364,15 +371,21 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.mu.Lock()
+		removed := false
 		if b := s.browsers[browser.id]; b != nil {
 			if b.saved[data.Item.ID] {
 				delete(b.saved, data.Item.ID)
+				removed = true
 			} else {
 				b.saved[data.Item.ID] = true
 			}
 		}
 		s.mu.Unlock()
-		http.Redirect(w, r, "/Request.aspx?id="+data.Item.ID, http.StatusSeeOther)
+		action := "added"
+		if removed {
+			action = "removed"
+		}
+		http.Redirect(w, r, "/Request.aspx?id="+data.Item.ID+"&watch="+action, http.StatusSeeOther)
 		return
 	}
 	if action == "export" {
