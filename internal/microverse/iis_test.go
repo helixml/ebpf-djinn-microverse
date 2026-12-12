@@ -426,6 +426,30 @@ func TestIISWatchlistPage(t *testing.T) {
 	}
 }
 
+// A person's line manager never changes between their own requests, and
+// every department has more than one manager across its people.
+func TestHRManagerConsistency(t *testing.T) {
+	now := hrTestClock(hrGoldenDay)()
+	entries, _ := hrRegister(now, hrCurrentPayday(now))
+	managers := map[string]string{}
+	teamManagers := map[string]map[string]bool{}
+	for _, e := range entries {
+		if m, ok := managers[e.Name]; ok && m != e.Manager {
+			t.Fatalf("%s's line manager changed: %s -> %s", e.Name, m, e.Manager)
+		}
+		managers[e.Name] = e.Manager
+		if teamManagers[e.Team] == nil {
+			teamManagers[e.Team] = map[string]bool{}
+		}
+		teamManagers[e.Team][e.Manager] = true
+	}
+	for team, ms := range teamManagers {
+		if len(ms) < 2 {
+			t.Errorf("%s has a single manager across all its people", team)
+		}
+	}
+}
+
 func TestHRArchive(t *testing.T) {
 	now := hrTestClock(hrGoldenDay)()
 	payday := hrCurrentPayday(now)
@@ -673,6 +697,9 @@ func TestIISExportDetails(t *testing.T) {
 		{"/Export.ashx?month=2026-12&status=Approved", `attachment; filename="StaffChanges-2026-12-Approved.csv"`},
 		{"/Export.ashx?month=2026-11&status=Awaiting+manager", `attachment; filename="StaffChanges-2026-11-Awaiting-manager.csv"`},
 		{"/Export.ashx?status=Withdrawn", `attachment; filename="StaffChanges-2026-12-12-Withdrawn.csv"`},
+		{"/Export.ashx?q=9544", `attachment; filename="StaffChanges-2026-12-12-9544.csv"`},
+		{"/Export.ashx?q=%3Cscript%3Ex", `attachment; filename="StaffChanges-2026-12-12-script-x.csv"`},
+		{"/Export.ashx?q=Leeds%20Operations", `attachment; filename="StaffChanges-2026-12-12-Leeds-Operations.csv"`},
 	} {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest("GET", tc.path, nil)

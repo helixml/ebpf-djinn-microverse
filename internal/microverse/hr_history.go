@@ -530,6 +530,17 @@ var hrDeputies = map[string]string{
 	"Facilities":       "Gordon Preece",
 }
 
+// A person's line manager never changes between their own requests.
+var hrEmployeeManager = func() map[string]string {
+	m := make(map[string]string, len(hrRoster))
+	for _, t := range hrRoster {
+		if _, ok := m[t.name]; !ok {
+			m[t.name] = t.manager
+		}
+	}
+	return m
+}()
+
 func hrRegister(now, payday time.Time) ([]hrEntry, []hrRun) {
 	// The payroll sequence is generated from the epoch, not from the visible
 	// window, so a period's cases never change when older periods slide out
@@ -638,7 +649,11 @@ func hrRegister(now, payday time.Time) ([]hrEntry, []hrRun) {
 			if pick.deputy {
 				approver = hrDeputies[t.team]
 			}
-			entries = append(entries, hrEntry{hrCase{hrRefFor(hrAddBusinessDays(pick.received, pick.refLag), tie), t.name, t.team, t.office, t.change, status, t.emp, t.manager, detail, t.centre}, pick.received, p, approver, pick.deputy, pick.pending, pick.approve, pick.withdraw})
+			manager := t.manager
+			if m, ok := hrEmployeeManager[t.name]; ok {
+				manager = m
+			}
+			entries = append(entries, hrEntry{hrCase{hrRefFor(hrAddBusinessDays(pick.received, pick.refLag), tie), t.name, t.team, t.office, t.change, status, t.emp, manager, detail, t.centre}, pick.received, p, approver, pick.deputy, pick.pending, pick.approve, pick.withdraw})
 			if !open {
 				if pick.withdraw > 0 {
 					withdrawn[p.Format("2006-01")]++

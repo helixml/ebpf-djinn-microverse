@@ -400,6 +400,30 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if data.Status != "" {
 			name += "-" + strings.ReplaceAll(data.Status, " ", "-")
 		}
+		if data.Query != "" {
+			// Name a scoped export after its search, tightly sanitised: the
+			// filename lands in a response header.
+			var b strings.Builder
+			for _, c := range data.Query {
+				switch {
+				case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+					b.WriteRune(c)
+				case b.Len() > 0:
+					b.WriteByte('-')
+				}
+				if b.Len() >= 24 {
+					break
+				}
+			}
+			scope := b.String()
+			for strings.HasSuffix(scope, "-") {
+				scope = scope[:len(scope)-1]
+			}
+			if scope == "" {
+				scope = "search"
+			}
+			name += "-" + scope
+		}
 		h.Set("Content-Disposition", `attachment; filename="`+name+`.csv"`)
 		h.Set("Content-Type", "text/csv; charset=utf-8")
 		out := csv.NewWriter(w)
