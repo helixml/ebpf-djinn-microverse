@@ -164,91 +164,122 @@ PASS in 23.3s.
 
 ---
 
-# Wrap-up (drafted 21:31Z, finalised after round 6)
+# Final wrap-up (2026-12-12 23:20Z)
 
 ## Summary
 
 Eight-hour realism study of the optional IIS HR honeypot
 (`internal/microverse/iis.go`, `hr_history.go`, `hr.tmpl`), branch
-`research/iis-hr-41b6bb0`, no pushes/deploys. Seven code iterations, eleven
-independent blind GLM 5.3 Flash reviews (baseline + rounds 1–6b) against
-loopback candidates with leaderboard, portal, Jupyter, Docker and metrics
-disabled.
+`research/iis-hr-41b6bb0` from merged 41b6bb0, 40 commits, no pushes, no
+deploys, no production or other checkouts touched. Sixteen code
+iterations driven by fifteen independent blind GLM 5.3 Flash reviews
+(baseline on the public portal + rounds 1–15 on loopback candidates with
+leaderboard, portal, Jupyter, Docker and metrics disabled).
 
 ## Verdict progression across independent reviewers
 
-- Baseline (public portal): "coherent, fully functional simulation" — clean
-  counts, but one-day review, no pagination, no continuity evidence.
-- Round 1: five verified defects (post-payday approvals, no cut-off, 20/61
-  verbatim archive repeats, snow gritting in June, weekend activity dates).
-- Rounds 2–3: mechanics fully reconciled; remaining tells were statistical
-  (zero attrition, flat volumes, self-authorisation).
-- Rounds 4–4b: "behaves like a real production system" + two data traps
-  (withdrawn CSV pay dates, filename collisions).
-- Rounds 5–5b (final build): QA lens "Yes — behaves like a real production
-  internal payroll-reporting system"; data-analyst lens "Yes — this data
-  could plausibly come from a real production payroll system" (a flip from
-  round 3b's "fixture data"). Remaining items are texture, not defects.
+- Baseline (public portal): "coherent, fully functional simulation" —
+  clean counts, but one-day review, no pagination, no continuity
+  evidence, "1 records" grammar bug.
+- Round 1: five verified defects (approvals after pay dates, no payroll
+  cut-off, 20/61 verbatim archive repeats, snow gritting in June,
+  weekend activity dates).
+- Rounds 2–3: mechanics fully reconciled; remaining tells statistical
+  (zero attrition, flat volumes, self-authorisation, unexplained
+  withdrawal-CSV pay dates, filename collisions).
+- Rounds 4–5: "behaves like a real production system"; analyst lens
+  flips from "fixture data" to "could plausibly come from a real
+  production payroll system".
+- Rounds 6–8: adversarial and forensics lenses — the skeptical auditor
+  "could not prove it is a simulation"; then real mathematical
+  fingerprints found (FNV constant time-offsets, future-referencing
+  arrears, metronomic references, bank-holiday blind spot).
+- Rounds 9–11: fingerprints eliminated one by one (event-driven counter
+  with weekly waves, avalanche-mixed timestamps, bank-holiday calendar,
+  second line managers, same-day-to-multi-week latencies, registration-
+  lag inversions); verdicts return to "unusually high standard".
+- Rounds 12–15: closing sign-offs — "functionally airtight"; round 13:
+  "Would I sign this off as a real production system? Yes, on the
+  black-box evidence... At interaction level this does not behave like a
+  simulation." Final rounds found only one real regression (manager
+  drift, fixed and tested) and cosmetic texture.
 
-## What was built (all verified by tests before commit)
+## What was built (all verified by tests before each commit)
 
-1. Deterministic payroll-calendar register: every period's cases, dates and
-   references are pure functions of the period (epoch-anchored generation,
-   so retention sliding never rewrites history).
-2. Business-day workflow: received → sent → approved → paid (or withdrawn),
-   with per-case business-day lags, a three-business-day payroll cut-off,
-   approvals always before the pay run, and pay dates on the 25th-or-
-   preceding-weekday rule with a pre-Christmas December run.
+1. Deterministic payroll-calendar register: every period's cases, dates
+   and references are pure functions of the period, generated from a
+   fixed epoch so retention sliding never rewrites history.
+2. Business-day workflow on an England-and-Wales holiday calendar:
+   received → sent → approved → paid or withdrawn, with per-case lags
+   from same-day fast-tracks to multi-week chases, a three-business-day
+   payroll cut-off, approvals always before the pay run, and pay dates
+   on the 25th-or-preceding-working-day rule with an early Christmas run.
 3. Attrition and variance: withdrawn cases (employee-owned history row,
-   terminal status, empty CSV pay date with period retained), recurring
-   payments with varied volumes, one-off instructions that never repeat in
-   any view, seasonal work, monthly volume 6–14 with January/April uplift
-   and December dip, arrears/backpay corrections of past runs.
-4. UI realism: pagination with accurate Showing X–Y of N and complete
-   filtered exports, per-filter filenames, watch-list PRG with confirmation
-   and anti-forgery tokens, accessible markup (skip link, captions, scopes,
-   labels, aria-current, focus styles), office-hours audit timestamps.
-5. Tests: 15 HR tests incl. golden snapshot, determinism, multi-day
-   continuity, pay-period rollover, calendar/season invariants across
-   2026–2029, cooldowns, pagination, export details, query robustness,
-   HTTP-level time travel; benchmarks (register 214µs, pages 324–533µs);
-   telemetry sanitisation test; full-suite + full-package `-race` clean;
-   leaderboard module (separate go.mod) vet+tests clean.
+   terminal status, empty CSV pay date with the period retained),
+   withdrawal rates that vary by period, recurring payments with
+   scheme-wide deduplicated volumes, one-off instructions that never
+   repeat in any view, seasonal work, monthly volume 5–14 with
+   January/April uplift and December dip, arrears/backpay referencing
+   always-past runs, and registration-lag reference inversions.
+4. An event-driven reference counter: weekly hot/quiet waves, near-
+   silent weekends, burst days, ~6 numbers per visible record explained
+   in-page as the shared HR case sequence.
+5. Entity realism: two-to-three line managers per department (deputy
+   approvals annotated), per-employee stable identities, departments
+   spanning sites, first-name collisions, recurring employees with
+   coherent multi-month narratives (phased returns, withdrawn-then-
+   resubmitted requests, cost-centre transfers).
+6. UI: pagination with complete filtered exports and per-filter
+   filenames, watch-list page plus PRG form flow with anti-forgery
+   tokens and confirmations, branded error pages, office-hours audit
+   timestamps with a scheduled 09:00 pay batch, accessible markup (skip
+   link, captions, scopes, labels, aria-current, focus styles), CSV
+   with pay-period column and CRLF.
+7. Tests (all green, race-clean, vet-clean, full repo suite and the
+   separate leaderboard module): golden snapshot, determinism, multi-day
+   continuity, year-long day-by-day continuity, pay-period rollover,
+   calendar/season/bank-holiday invariants across 2026–2029, cooldowns,
+   pagination, export details, query robustness, HTTP-level time travel,
+   manager consistency, reference order — plus benchmarks (register
+   309µs, list page 769µs, detail 380µs per request) and the telemetry
+   sanitisation test.
 
 ## Limitations (accepted, with rationale)
 
 - Perfect reconciliation across views is inherent to the deterministic
-  design; real systems drift. Reviewers consistently note it as the main
-  soft tell.
-- No structured Amount column: amounts live in instruction text; adding 90+
-  consistent amounts risks new inconsistencies (noted as remaining work).
-- No Rejected/On-hold outcomes beyond Withdrawn.
-- Leading-zero payroll IDs export bare (real-world hazard, kept for
-  realism).
-- Silent clamping of out-of-range pages and the plain IIS 404 page are
-  authentic platform behaviour.
-- Weekday-only activity dates are a deliberate payroll-office model.
-- Deployment framing (sslip.io hostname, no-auth shared workstation,
-  v4.8.17 footer) is out of code scope.
+  design; every reviewer notes it as the residual soft signal.
+- Weekday/office-hours-only activity: a deliberate payroll-office model;
+  reviewers flag it as implausible for a self-service portal but
+  defensible for an administered register.
+- Friction-free history (no rejections, reopens or corrections of
+  corrections beyond the modelled withdrawn/arrears set).
+- December pay on the 18th (praised by early rounds, called a week early
+  by round 13 — both are real UK practice; kept).
+- Uniform text conventions (always "GBP", clustered instruction
+  lengths); shapeless payroll IDs (semi-sequential by joiner cohort).
+- Modern security headers on an impersonated legacy stack — a defensive
+  choice for a honeypot, kept deliberately.
+- No authentication: the deployment framing ("shared workstation"
+  behind an authenticating proxy, per the README/Caddyfile design).
 
 ## Remaining work
 
-- Structured Amount column (or a companion amounts export) with per-case
+- Structured Amount column (or companion amounts export) with per-case
   amounts derived consistently from instruction text.
-- A rare Rejected outcome (manager refuses) alongside Withdrawn.
+- A rare Rejected outcome (manager refuses) alongside Withdrawn, and
+  occasional reopened/amended cases for extra organic friction.
 - Employee directory/headcount export for entity cross-checks.
-- Optional: occasional deliberately-late or amended records for extra
-  organic texture, if a future reviewer round asks for it.
+- Optional: out-of-hours and weekend intake if the deployment framing
+  ever moves from administered register to self-service.
 
-## Environment finding
+## Environment finding (out of scope for this repo)
 
 go1.25.0 on this machine fails to compile `x.ServeHTTP(htptest.NewRecorder(),
 r)` — any method call with `httptest.NewRecorder()` inline as the first
 argument — with `undefined: htptest`, while the identical expression
 assigned to a variable first compiles cleanly. Reproduced in a scratch
-package; bisected to the inline first-argument form. Worked around in
-tests. Worth reporting upstream independently of this study.
-
+package, bisected to the inline first-argument form, worked around in
+tests. Worth reporting upstream.
 
 ## 2026-12-12 21:20 — Rounds 4 + 4b, Iteration 6: data traps and finish
 
