@@ -38,21 +38,21 @@ func TestIISPortal(t *testing.T) {
 		status       int
 		want, absent string
 	}{
-		{"/", 200, "HR-9588", "HR-9572"},
-		{"/REQUESTS.aspx?status=Approved", 200, "HR-9572", "HR-9588"},
-		{"/Requests.aspx?q=Leeds", 200, "Rowan Kemp", "William Grant"},
+		{"/", 200, "HR-9650", "HR-9634"},
+		{"/REQUESTS.aspx?status=Approved", 200, "HR-9634", "HR-9650"},
+		{"/Requests.aspx?q=Leeds", 200, "Leila Atkins", "Aisha Rahman"},
 		{"/Requests.aspx?q=%3Cscript%3E", 200, "No changes", "<script>"},
-		{"/Requests.aspx?month=2026-11", 200, "HR-9547", "HR-9588"},
-		{"/Requests.aspx?status=Paid&month=2026-11", 200, "Rory Quinn", "Rowan Kemp"},
-		{"/Request.aspx?id=9586", 200, "Aisha Rahman", "Rowan Kemp"},
-		{"/Request.aspx?id=9546", 200, "Paid in November 2026 payroll", ""},
-		{"/Request.aspx?id=9582", 200, "Change withdrawn", ""},
-		{"/Request.aspx?id=9496", 200, "Reimburse ACCA membership, GBP 164", ""},
+		{"/Requests.aspx?month=2026-11", 200, "HR-9608", "HR-9650"},
+		{"/Requests.aspx?status=Paid&month=2026-11", 200, "Rory Quinn", "Leo Parker"},
+		{"/Request.aspx?id=9648", 200, "Aisha Rahman", "Leo Parker"},
+		{"/Request.aspx?id=9608", 200, "Paid in November 2026 payroll", ""},
+		{"/Request.aspx?id=9644", 200, "Change withdrawn", ""},
+		{"/Request.aspx?id=9553", 200, "Reimburse ACCA membership, GBP 164", ""},
 		{"/Reports.aspx", 200, "Payroll handover", ""},
 		{"/Reports.aspx", 200, "Changes paid", ""},
 		{"/Reports.aspx", 200, "Withdrawn this period", ""},
-		{"/Export.ashx?status=Approved", 200, "HR-9572", "HR-9588"},
-		{"/Export.ashx?month=2026-11", 200, "Rory Quinn", "Rowan Kemp"},
+		{"/Export.ashx?status=Approved", 200, "HR-9634", "HR-9650"},
+		{"/Export.ashx?month=2026-11", 200, "Rory Quinn", "Leo Parker"},
 		{"/Request.aspx?id=42", 404, "Server Error", ""},
 		{"/web.config", 404, "Server Error", ""},
 	} {
@@ -114,7 +114,7 @@ func TestIISLeaderboard(t *testing.T) {
 func TestIISWatchList(t *testing.T) {
 	s := hrTestServer(hrGoldenDay)
 	defer s.Close()
-	const page = "/Request.aspx?id=9586"
+	const page = "/Request.aspx?id=9648"
 	visit := func(cookie *http.Cookie, token string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("GET", page, nil)
 		if token != "" {
@@ -147,7 +147,7 @@ func TestIISWatchList(t *testing.T) {
 	}
 	// A watched record keeps its reference, dates and history across visits.
 	again := visit(cookie, "")
-	for _, want := range []string{"HR-9586", "Aisha Rahman", "10 Dec 2026", "18 Dec 2026"} {
+	for _, want := range []string{"HR-9648", "Aisha Rahman", "10 Dec 2026", "18 Dec 2026"} {
 		if !strings.Contains(again.Body.String(), want) {
 			t.Fatalf("detail page lost %q", want)
 		}
@@ -158,10 +158,10 @@ func TestIISRecordCounts(t *testing.T) {
 	s := hrTestServer(hrGoldenDay)
 	defer s.Close()
 	for _, tc := range []struct{ query, want string }{
-		{"9588", "Showing 1&ndash;1 of 1 record"}, // singular hit
+		{"9650", "Showing 1&ndash;1 of 1 record"}, // singular hit
 		{"zzzqx", "0 records"},                    // no hits
-		{"Leeds", "Showing 1&ndash;20 of 21 records"},
-		{"Operations", "Showing 1&ndash;13 of 13 records"},
+		{"Leeds", "Showing 1&ndash;20 of 20 records"},
+		{"Operations", "Showing 1&ndash;12 of 12 records"},
 	} {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest("GET", "/Requests.aspx?q="+tc.query, nil)
@@ -194,7 +194,7 @@ func TestIISPagination(t *testing.T) {
 		{"/Requests.aspx?page=2", "Showing 21&ndash;40 of 65 records", 20, true, true},
 		{"/Requests.aspx?page=4", "Showing 61&ndash;65 of 65 records", 5, true, false},
 		{"/Requests.aspx?page=99", "Showing 61&ndash;65 of 65 records", 5, true, false},
-		{"/Requests.aspx?page=2&q=Leeds", "Showing 21&ndash;21 of 21 records", 1, true, false},
+		{"/Requests.aspx?page=2&q=Leeds", "Showing 1&ndash;20 of 20 records", 20, false, false},
 		{"/Requests.aspx?month=2026-11", "Showing 1&ndash;7 of 7 records", 7, false, false},
 	} {
 		w := get(tc.path)
@@ -213,16 +213,16 @@ func TestIISPagination(t *testing.T) {
 	}
 	// The export always covers the complete filtered set, never a page.
 	w := get("/Export.ashx?q=Leeds&page=3")
-	if w.Code != 200 || strings.Count(w.Body.String(), "\r\n") != 22 { // header + 21 rows
-		t.Errorf("filtered export should hold all 21 rows regardless of page, got %d lines", strings.Count(w.Body.String(), "\r\n"))
+	if w.Code != 200 || strings.Count(w.Body.String(), "\r\n") != 21 { // header + 20 rows
+		t.Errorf("filtered export should hold all 20 rows regardless of page, got %d lines", strings.Count(w.Body.String(), "\r\n"))
 	}
 	// A watched case from beyond page one still appears on the dashboard.
-	first := get("/Request.aspx?id=9192")
+	first := get("/Request.aspx?id=9214")
 	tok := regexp.MustCompile(`name="__RequestVerificationToken" value="([^"]+)"`).FindStringSubmatch(first.Body.String())
 	if len(tok) != 2 {
 		t.Fatal("missing token")
 	}
-	post := httptest.NewRequest("POST", "/Request.aspx?id=9192", strings.NewReader(url.Values{"__RequestVerificationToken": {html.UnescapeString(tok[1])}}.Encode()))
+	post := httptest.NewRequest("POST", "/Request.aspx?id=9214", strings.NewReader(url.Values{"__RequestVerificationToken": {html.UnescapeString(tok[1])}}.Encode()))
 	post.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	if c := first.Result().Cookies(); len(c) > 0 {
 		post.AddCookie(c[0])
@@ -238,7 +238,7 @@ func TestIISPagination(t *testing.T) {
 	homeReq.AddCookie(first.Result().Cookies()[0])
 	home := httptest.NewRecorder()
 	s.ServeHTTP(home, homeReq)
-	if !strings.Contains(home.Body.String(), "My watch list") || !strings.Contains(home.Body.String(), "HR-9192") {
+	if !strings.Contains(home.Body.String(), "My watch list") || !strings.Contains(home.Body.String(), "HR-9214") {
 		t.Error("watched page-3 case missing from dashboard watch list")
 	}
 }
@@ -272,15 +272,15 @@ func TestIISTimeTravelHTTP(t *testing.T) {
 		s.ServeHTTP(w, req)
 		return w.Body.String()
 	}
-	day1 := get("/Request.aspx?id=9585")
-	for _, want := range []string{"HR-9585", "Charlotte Vane", "Awaiting manager", "09 Dec 2026"} {
+	day1 := get("/Request.aspx?id=9647")
+	for _, want := range []string{"HR-9647", "Charlotte Vane", "Awaiting manager", "09 Dec 2026"} {
 		if !strings.Contains(day1, want) {
 			t.Fatalf("Dec 12 detail lost %q", want)
 		}
 	}
 	s.nowFn = hrTestClock("2026-12-16")
-	day2 := get("/Request.aspx?id=9585")
-	for _, want := range []string{"HR-9585", "09 Dec 2026", "18 Dec 2026"} {
+	day2 := get("/Request.aspx?id=9647")
+	for _, want := range []string{"HR-9647", "09 Dec 2026", "18 Dec 2026"} {
 		if !strings.Contains(day2, want) {
 			t.Fatalf("Dec 16 detail lost %q", want)
 		}
@@ -289,7 +289,7 @@ func TestIISTimeTravelHTTP(t *testing.T) {
 		t.Fatal("status did not advance between visits")
 	}
 	s.nowFn = hrTestClock("2026-12-19")
-	after := get("/Request.aspx?id=9585")
+	after := get("/Request.aspx?id=9647")
 	if !strings.Contains(after, "Paid in December 2026 payroll") {
 		t.Fatalf("case not paid after rollover:\n%s", after[:400])
 	}

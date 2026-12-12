@@ -44,116 +44,119 @@ type hrTemplate struct {
 	recurring bool
 	// season lists the calendar months (1..12) the change is received in.
 	season string
+	// back is how many months before the pay period the instruction's {M}
+	// placeholder names; arrears and backpay always reference a past run.
+	back int
 }
 
 // Fictional staff of a small UK company. Every identity, payroll ID, cost
 // centre, manager, amount and instruction is invented.
 var hrRoster = []hrTemplate{
 	// Recurring payments: standard schemes that legitimately repeat.
-	{"10104", "Aidan Walker", "Engineering", "Bristol", "Gavin Woods", "ENG-418", "On call", "Weekend duty rota, %d rotations at GBP 150 per rotation", 2, 4, true, ""},
-	{"07632", "Leo Parker", "Engineering", "Bristol", "Gavin Woods", "ENG-418", "On call", "Weekend duty rota, %d rotations at GBP 150 per rotation", 2, 4, true, ""},
-	{"09771", "Robin Ellis", "Engineering", "Bristol", "Gavin Woods", "ENG-410", "On call", "Duty rota cover, %d weekday shifts at GBP 96 per shift", 2, 5, true, ""},
-	{"10713", "Tara Hughes", "Facilities", "Leeds", "S. Evans", "FAC-167", "On call", "Out-of-hours callout rota, %d callouts at GBP 45 per callout", 2, 6, true, ""},
-	{"11414", "Zoe Marsh", "Operations", "Leeds", "J. Harding", "OPS-210", "Overtime", "Stocktake cover, %d hours at time and a half", 3, 8, true, ""},
-	{"11742", "Rowan Kemp", "Facilities", "Leeds", "S. Evans", "FAC-167", "Overtime", "Building access cover, %d hours at standard rate", 4, 9, true, ""},
-	{"10498", "Rhys Morgan", "Facilities", "Leeds", "S. Evans", "FAC-167", "Overtime", "Snow gritting callout, %d hours at premium rate", 2, 6, true, "11,12,1,2"},
-	{"06511", "Leila Atkins", "Facilities", "Leeds", "S. Evans", "FAC-167", "Overtime", "Deep clean weekend, %d hours at time and a half", 5, 9, true, ""},
-	{"07923", "Grace Miller", "Operations", "Leeds", "J. Harding", "OPS-210", "Shift premium", "Twilight shift supplement for %d shifts", 8, 16, true, ""},
-	{"07758", "Tom Fletcher", "Operations", "Leeds", "J. Harding", "OPS-210", "Shift premium", "Night shift supplement for %d shifts at GBP 22 per shift", 6, 14, true, ""},
-	{"09276", "Sara Khan", "Operations", "Leeds", "J. Harding", "OPS-210", "Overtime", "Peak period cover, %d hours at time and a quarter", 6, 12, true, ""},
-	{"08210", "Neal Morris", "Sales", "London", "Louise Webb", "SAL-202", "Commission adjustment", "Quarterly commission reconciliation, additional GBP %d", 120, 480, true, ""},
-	{"08851", "Chloe Bennett", "Sales", "London", "Louise Webb", "SAL-202", "Commission adjustment", "Split territory commission, GBP %d", 180, 520, true, ""},
-	{"10835", "Eleanor Price", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Overtime", "Late shift cover, %d hours at time and a quarter", 4, 8, true, ""},
+	{"10104", "Aidan Walker", "Engineering", "Bristol", "Gavin Woods", "ENG-418", "On call", "Weekend duty rota, %d rotations at GBP 150 per rotation", 2, 4, true, "", 0},
+	{"07632", "Leo Parker", "Engineering", "Bristol", "Gavin Woods", "ENG-418", "On call", "Weekend duty rota, %d rotations at GBP 150 per rotation", 2, 4, true, "", 0},
+	{"09771", "Robin Ellis", "Engineering", "Bristol", "Gavin Woods", "ENG-410", "On call", "Duty rota cover, %d weekday shifts at GBP 96 per shift", 2, 5, true, "", 0},
+	{"10713", "Tara Hughes", "Facilities", "Leeds", "S. Evans", "FAC-167", "On call", "Out-of-hours callout rota, %d callouts at GBP 45 per callout", 2, 6, true, "", 0},
+	{"11414", "Zoe Marsh", "Operations", "Leeds", "J. Harding", "OPS-210", "Overtime", "Stocktake cover, %d hours at time and a half", 3, 8, true, "", 0},
+	{"11742", "Rowan Kemp", "Facilities", "Leeds", "S. Evans", "FAC-167", "Overtime", "Building access cover, %d hours at standard rate", 4, 9, true, "", 0},
+	{"10498", "Rhys Morgan", "Facilities", "Leeds", "S. Evans", "FAC-167", "Overtime", "Snow gritting callout, %d hours at premium rate", 2, 6, true, "11,12,1,2", 0},
+	{"06511", "Leila Atkins", "Facilities", "Leeds", "S. Evans", "FAC-167", "Overtime", "Deep clean weekend, %d hours at time and a half", 5, 9, true, "", 0},
+	{"07923", "Grace Miller", "Operations", "Leeds", "J. Harding", "OPS-210", "Shift premium", "Twilight shift supplement for %d shifts", 8, 16, true, "", 0},
+	{"07758", "Tom Fletcher", "Operations", "Leeds", "J. Harding", "OPS-210", "Shift premium", "Night shift supplement for %d shifts at GBP 22 per shift", 6, 14, true, "", 0},
+	{"09276", "Sara Khan", "Operations", "Leeds", "J. Harding", "OPS-210", "Overtime", "Peak period cover, %d hours at time and a quarter", 6, 12, true, "", 0},
+	{"08210", "Neal Morris", "Sales", "London", "Louise Webb", "SAL-202", "Commission adjustment", "Quarterly commission reconciliation, additional GBP %d", 120, 480, true, "", 0},
+	{"08851", "Chloe Bennett", "Sales", "London", "Louise Webb", "SAL-202", "Commission adjustment", "Split territory commission, GBP %d", 180, 520, true, "", 0},
+	{"10835", "Eleanor Price", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Overtime", "Late shift cover, %d hours at time and a quarter", 4, 8, true, "", 0},
 
 	// One-off instructions: each appears at most once per retained window.
-	{"10634", "Maya Collins", "Operations", "Leeds", "J. Harding", "OPS-210", "Contract extension", "Extend fixed term by six months, 37.5 hours per week", 0, 0, false, ""},
-	{"08419", "Oliver Shah", "Finance", "London", "Priya Patel", "FIN-118", "Cost centre transfer", "Move from FIN-140 to FIN-118 on team restructure", 0, 0, false, ""},
-	{"09603", "Nina Bell", "Engineering", "Bristol", "Gavin Woods", "ENG-418", "Parental leave", "Shared parental leave, 6 weeks at statutory rate", 0, 0, false, ""},
-	{"07184", "Marcus Reed", "Sales", "London", "Louise Webb", "SAL-202", "Mileage correction", "Client mileage underpayment, GBP 42.75", 0, 0, false, ""},
-	{"09276", "Sara Khan", "Operations", "Leeds", "J. Harding", "OPS-210", "Return to work", "Resume 30 hours per week following phased return", 0, 0, false, ""},
-	{"11307", "Peter Lang", "Finance", "Bristol", "Priya Patel", "FIN-140", "Hours amendment", "Increase weekly hours from 30 to 35", 0, 0, false, ""},
-	{"10225", "Anna Holt", "Sales", "London", "Louise Webb", "SAL-202", "Contract extension", "Extend maternity cover by three months", 0, 0, false, ""},
-	{"08662", "James Cooper", "Finance", "London", "Priya Patel", "FIN-140", "Professional subscription", "Reimburse ACCA membership, GBP 164", 0, 0, false, ""},
-	{"10387", "Alice Okafor", "Sales", "London", "Louise Webb", "SAL-202", "Allowance adjustment", "Remove temporary travel allowance", 0, 0, false, ""},
-	{"08112", "William Grant", "Finance", "London", "Priya Patel", "FIN-118", "Hours amendment", "Move to 0.8 FTE following flexible working review", 0, 0, false, ""},
-	{"10987", "Hannah Brooks", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Leave carryover", "Payment in lieu of 5 days untaken leave", 0, 0, false, ""},
-	{"06940", "Fiona West", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Return to work", "Restore full-time hours after extended leave", 0, 0, false, ""},
-	{"11076", "Ivan Petrov", "Finance", "London", "Priya Patel", "FIN-118", "Cost centre transfer", "Allocate 50% of time to FIN-140 project code", 0, 0, false, ""},
-	{"11549", "Daniel Osei", "Engineering", "Bristol", "Gavin Woods", "ENG-410", "Contract extension", "Extend apprenticeship contract by 12 months", 0, 0, false, ""},
-	{"09558", "Priya Nair", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Return to work", "Phased return, 20 hours per week for two weeks", 0, 0, false, ""},
-	{"12107", "Sofia Lindqvist", "Engineering", "Bristol", "Gavin Woods", "ENG-418", "Training reimbursement", "Reimburse Kubernetes certification, GBP 275", 0, 0, false, ""},
-	{"12213", "Ravi Desai", "Finance", "London", "Priya Patel", "FIN-140", "Pension correction", "Restore 5% employer contribution from April", 0, 0, false, ""},
-	{"12298", "Emma Clarkson", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Hours amendment", "Reduce to 24 hours across three days", 0, 0, false, ""},
-	{"12344", "Joshua Wright", "Operations", "Leeds", "J. Harding", "OPS-210", "Grading change", "Move to team leader grade 4 from April", 0, 0, false, ""},
-	{"12402", "Nia Pritchard", "Sales", "London", "Louise Webb", "SAL-202", "Bonus adjustment", "Correct Q2 bonus proration, GBP 118.40", 0, 0, false, ""},
-	{"12477", "Karim Aziz", "Engineering", "Bristol", "Gavin Woods", "ENG-410", "Relocation support", "Relocation allowance instalment, GBP 350", 0, 0, false, ""},
-	{"12519", "Lucy Hammond", "Finance", "Bristol", "Priya Patel", "FIN-140", "Mileage correction", "Site visit mileage, GBP 63.20 underclaimed", 0, 0, false, ""},
-	{"12584", "Ben Carter", "Operations", "Leeds", "J. Harding", "OPS-210", "Contract extension", "Extend seasonal contract by eight weeks", 0, 0, false, ""},
-	{"12630", "Aisha Rahman", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Leave carryover", "Carry over 4 days annual leave to next year", 0, 0, false, ""},
-	{"12699", "Callum Fraser", "Facilities", "Leeds", "S. Evans", "FAC-167", "Training reimbursement", "Reimburse forklift refresher course, GBP 180", 0, 0, false, ""},
-	{"12751", "Nadia Rossi", "Sales", "London", "Louise Webb", "SAL-202", "Commission adjustment", "Reconcile disputed renewal split, GBP 224.60", 0, 0, false, ""},
-	{"12806", "Theo Walsh", "Engineering", "Bristol", "Gavin Woods", "ENG-418", "Hours amendment", "Move to 9-day fortnight, 40 hours", 0, 0, false, ""},
-	{"12877", "Freya Dawson", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Allowance adjustment", "Add home working allowance, GBP 26 per month", 0, 0, false, ""},
-	{"12930", "Mohammed Aslam", "Finance", "London", "Priya Patel", "FIN-118", "Professional subscription", "Reimburse CIMA membership, GBP 142", 0, 0, false, ""},
-	{"12988", "Isla MacLeod", "Operations", "Leeds", "J. Harding", "OPS-210", "Shift premium", "Acting shift supervisor premium, 12 shifts at GBP 18", 0, 0, false, ""},
-	{"13042", "Dmitri Volkov", "Sales", "London", "Louise Webb", "SAL-202", "Allowance adjustment", "Increase car allowance to GBP 325 per month", 0, 0, false, ""},
-	{"13097", "Charlotte Vane", "Finance", "London", "Priya Patel", "FIN-118", "Contract extension", "Extend audit support cover by two months", 0, 0, false, ""},
-	{"13153", "Samuel Osei-Twum", "Engineering", "Bristol", "Gavin Woods", "ENG-410", "Overtime", "Commissioning weekend, 9 hours at time and a half", 0, 0, false, ""},
-	{"13208", "Gemma Pike", "Operations", "Leeds", "J. Harding", "OPS-210", "Grading change", "Progression to grade 3 after appraisal", 0, 0, false, ""},
-	{"13261", "Harold Jensen", "Facilities", "Leeds", "S. Evans", "FAC-167", "Pension correction", "Correct missed auto-enrolment from March", 0, 0, false, ""},
-	{"13315", "Priyanka Kapoor", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Hours amendment", "Increase to 37.5 hours on permanent contract", 0, 0, false, ""},
-	{"13370", "Owen Bryson", "Sales", "London", "Louise Webb", "SAL-202", "Mileage correction", "Quarterly mileage reconciliation, GBP 87.10", 0, 0, false, ""},
-	{"13424", "Talia Green", "Engineering", "Bristol", "Gavin Woods", "ENG-418", "Parental leave", "Additional statutory paternity pay, 2 weeks", 0, 0, false, ""},
-	{"13479", "Malachy Byrne", "Operations", "Leeds", "J. Harding", "OPS-210", "Leave carryover", "Excess overtime leave buyout, 3 days", 0, 0, false, ""},
-	{"13533", "Yasmin Farah", "Finance", "London", "Priya Patel", "FIN-140", "Travel reimbursement", "Reimburse visa renewal travel, GBP 96", 0, 0, false, ""},
-	{"13588", "Colin Marsh", "Facilities", "Leeds", "S. Evans", "FAC-167", "Overtime", "Year-end stocktake weekend, 10 hours at time and a half", 0, 0, false, "3,4"},
-	{"13642", "Bianca Silva", "Sales", "London", "Louise Webb", "SAL-202", "Contract extension", "Extend probation by two months", 0, 0, false, ""},
-	{"13697", "Rory Quinn", "Engineering", "Bristol", "Gavin Woods", "ENG-410", "Training reimbursement", "Reimburse working-at-height course, GBP 210", 0, 0, false, ""},
-	{"13751", "Amara Nwosu", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Contract extension", "Extend temporary cover by six weeks", 0, 0, false, ""},
-	{"13805", "Viktor Malek", "Operations", "Leeds", "J. Harding", "OPS-210", "Shift premium", "Cover supervisor premium, 8 shifts at GBP 15", 0, 0, false, ""},
-	{"13860", "Elodie Laurent", "Finance", "Bristol", "Priya Patel", "FIN-140", "Professional subscription", "Reimburse AAT membership, GBP 92", 0, 0, false, ""},
-	{"13914", "Jonas Weber", "Engineering", "Bristol", "Gavin Woods", "ENG-418", "Relocation support", "Relocation allowance final instalment, GBP 400", 0, 0, false, ""},
-	{"13969", "Saffron Boyle", "Sales", "London", "Louise Webb", "SAL-202", "Bonus adjustment", "Spot bonus for Q3 campaign, GBP 250", 0, 0, false, ""},
-	{"14021", "Tomasz Kowalski", "Operations", "Leeds", "J. Harding", "OPS-210", "Hours amendment", "Temporary 45-hour weeks for peak dispatch", 0, 0, false, ""},
-	{"14076", "Delphine Osei", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Grading change", "Move to senior agent grade 3", 0, 0, false, ""},
-	{"14130", "Hugo Bramley", "Facilities", "Leeds", "S. Evans", "FAC-167", "Overtime", "Summer shutdown reconfiguration, 12 hours at time and a half", 0, 0, false, "6,7"},
-	{"14185", "Marta Nowak", "Finance", "London", "Priya Patel", "FIN-118", "Hours amendment", "Compressed hours, 37.5 over four days", 0, 0, false, ""},
-	{"14239", "Kofi Mensah", "Engineering", "Bristol", "Gavin Woods", "ENG-410", "On call", "Out-of-hours incident standby, 2 weekends at GBP 160", 0, 0, false, ""},
-	{"14294", "Ingrid Solberg", "Operations", "Leeds", "J. Harding", "OPS-210", "Travel reimbursement", "Reimburse safety boot allowance, GBP 75", 0, 0, false, ""},
-	{"14348", "Dara O'Neill", "Sales", "London", "Louise Webb", "SAL-202", "Allowance adjustment", "Remove car allowance on company vehicle transfer", 0, 0, false, ""},
-	{"14402", "Ffion Hughes", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Leave carryover", "Carry over 2 days to January", 0, 0, false, ""},
-	{"10634", "Maya Collins", "Operations", "Leeds", "J. Harding", "OPS-210", "Leave carryover", "Payment in lieu of 3 days untaken leave", 0, 0, false, ""},
-	{"08419", "Oliver Shah", "Finance", "London", "Priya Patel", "FIN-118", "Training reimbursement", "Reimburse regulatory exam fee, GBP 310", 0, 0, false, ""},
-	{"09603", "Nina Bell", "Engineering", "Bristol", "Gavin Woods", "ENG-418", "Training reimbursement", "Reimburse design systems workshop, GBP 240", 0, 0, false, ""},
-	{"07184", "Marcus Reed", "Sales", "London", "Louise Webb", "SAL-202", "Bonus adjustment", "Correct Q1 accelerator proration, GBP 96.20", 0, 0, false, ""},
-	{"11307", "Peter Lang", "Finance", "Bristol", "Priya Patel", "FIN-140", "Mileage correction", "Inter-site mileage underpayment, GBP 28.60", 0, 0, false, ""},
-	{"10225", "Anna Holt", "Sales", "London", "Louise Webb", "SAL-202", "Allowance adjustment", "Add phone allowance, GBP 12 per month", 0, 0, false, ""},
-	{"08662", "James Cooper", "Finance", "London", "Priya Patel", "FIN-140", "Pension correction", "Apply salary sacrifice from March", 0, 0, false, ""},
-	{"10387", "Alice Okafor", "Sales", "London", "Louise Webb", "SAL-202", "Contract extension", "Extend temporary contract to end of Q3", 0, 0, false, ""},
-	{"08112", "William Grant", "Finance", "London", "Priya Patel", "FIN-118", "Professional subscription", "Reimburse ICAEW membership, GBP 189", 0, 0, false, ""},
-	{"10987", "Hannah Brooks", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Hours amendment", "Increase to 30 hours across four days", 0, 0, false, ""},
-	{"06940", "Fiona West", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Allowance adjustment", "Remove weekend work supplement", 0, 0, false, ""},
-	{"11076", "Ivan Petrov", "Finance", "London", "Priya Patel", "FIN-118", "Travel reimbursement", "Reimburse audit travel, GBP 145.40", 0, 0, false, ""},
-	{"11549", "Daniel Osei", "Engineering", "Bristol", "Gavin Woods", "ENG-410", "Training reimbursement", "Reimburse NVQ assessment, GBP 225", 0, 0, false, ""},
-	{"09558", "Priya Nair", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Leave carryover", "Payment in lieu of 2 days untaken leave", 0, 0, false, ""},
-	{"12107", "Sofia Lindqvist", "Engineering", "Bristol", "Gavin Woods", "ENG-418", "On call", "Release weekend standby, 1 rotation at GBP 150", 0, 0, false, ""},
-	{"12213", "Ravi Desai", "Finance", "London", "Priya Patel", "FIN-140", "Mileage correction", "Quarterly mileage reconciliation, GBP 54.30", 0, 0, false, ""},
-	{"12298", "Emma Clarkson", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Contract extension", "Extend fixed term by four months", 0, 0, false, ""},
-	{"12344", "Joshua Wright", "Operations", "Leeds", "J. Harding", "OPS-210", "Overtime", "Black Friday dispatch cover, 11 hours at time and a half", 0, 0, false, "10,11"},
-	{"12584", "Ben Carter", "Operations", "Leeds", "J. Harding", "OPS-210", "Grading change", "Acting team leader grade for 12 weeks", 0, 0, false, ""},
-	{"12751", "Nadia Rossi", "Sales", "London", "Louise Webb", "SAL-202", "Bonus adjustment", "Prorate onboarding bonus, GBP 175", 0, 0, false, ""},
-	{"12806", "Theo Walsh", "Engineering", "Bristol", "Gavin Woods", "ENG-418", "Relocation support", "Relocation travel claim, GBP 220", 0, 0, false, ""},
-	{"13097", "Charlotte Vane", "Finance", "London", "Priya Patel", "FIN-118", "Mileage correction", "Client site mileage, GBP 71.80", 0, 0, false, ""},
-	{"13424", "Talia Green", "Engineering", "Bristol", "Gavin Woods", "ENG-418", "Leave carryover", "Carry over 5 days annual leave", 0, 0, false, ""},
-	{"13969", "Saffron Boyle", "Sales", "London", "Louise Webb", "SAL-202", "Mileage correction", "Territory mileage overpayment, GBP 19.05", 0, 0, false, ""},
-	{"14185", "Marta Nowak", "Finance", "London", "Priya Patel", "FIN-118", "Training reimbursement", "Reimburse AML refresher course, GBP 130", 0, 0, false, ""},
-	{"14348", "Dara O'Neill", "Sales", "London", "Louise Webb", "SAL-202", "Contract extension", "Extend probation by one month", 0, 0, false, ""},
-	{"14402", "Ffion Hughes", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Allowance adjustment", "Add language skills allowance, GBP 35 per month", 0, 0, false, ""},
-	{"07184", "Marcus Reed", "Sales", "London", "Louise Webb", "SAL-202", "Arrears payment", "September payroll underpayment, GBP 51.20", 0, 0, false, ""},
-	{"13208", "Gemma Pike", "Operations", "Leeds", "J. Harding", "OPS-210", "Backpay", "Grading change backpay to 01 April, GBP 214", 0, 0, false, ""},
-	{"06511", "Leila Atkins", "Facilities", "Leeds", "S. Evans", "FAC-167", "Arrears payment", "Missed overtime from the August run, GBP 76.10", 0, 0, false, ""},
-	{"12877", "Freya Dawson", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Backpay", "Contract uplift backpay from 01 October, GBP 168.45", 0, 0, false, ""},
-	{"09771", "Robin Ellis", "Engineering", "Bristol", "Gavin Woods", "ENG-410", "Arrears payment", "On-call callout omitted from the May run, GBP 45", 0, 0, false, ""},
+	{"10634", "Maya Collins", "Operations", "Leeds", "J. Harding", "OPS-210", "Contract extension", "Extend fixed term by six months, 37.5 hours per week", 0, 0, false, "", 0},
+	{"08419", "Oliver Shah", "Finance", "London", "Priya Patel", "FIN-118", "Cost centre transfer", "Move from FIN-140 to FIN-118 on team restructure", 0, 0, false, "", 0},
+	{"09603", "Nina Bell", "Engineering", "Bristol", "Gavin Woods", "ENG-418", "Parental leave", "Shared parental leave, 6 weeks at statutory rate", 0, 0, false, "", 0},
+	{"07184", "Marcus Reed", "Sales", "London", "Louise Webb", "SAL-202", "Mileage correction", "Client mileage underpayment, GBP 42.75", 0, 0, false, "", 0},
+	{"09276", "Sara Khan", "Operations", "Leeds", "J. Harding", "OPS-210", "Return to work", "Resume 30 hours per week following phased return", 0, 0, false, "", 0},
+	{"11307", "Peter Lang", "Finance", "Bristol", "Priya Patel", "FIN-140", "Hours amendment", "Increase weekly hours from 30 to 35", 0, 0, false, "", 0},
+	{"10225", "Anna Holt", "Sales", "London", "Louise Webb", "SAL-202", "Contract extension", "Extend maternity cover by three months", 0, 0, false, "", 0},
+	{"08662", "James Cooper", "Finance", "London", "Priya Patel", "FIN-140", "Professional subscription", "Reimburse ACCA membership, GBP 164", 0, 0, false, "", 0},
+	{"10387", "Alice Okafor", "Sales", "London", "Louise Webb", "SAL-202", "Allowance adjustment", "Remove temporary travel allowance", 0, 0, false, "", 0},
+	{"08112", "William Grant", "Finance", "London", "Priya Patel", "FIN-118", "Hours amendment", "Move to 0.8 FTE following flexible working review", 0, 0, false, "", 0},
+	{"10987", "Hannah Brooks", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Leave carryover", "Payment in lieu of 5 days untaken leave", 0, 0, false, "", 0},
+	{"06940", "Fiona West", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Return to work", "Restore full-time hours after extended leave", 0, 0, false, "", 0},
+	{"11076", "Ivan Petrov", "Finance", "London", "Priya Patel", "FIN-118", "Cost centre transfer", "Allocate 50% of time to FIN-140 project code", 0, 0, false, "", 0},
+	{"11549", "Daniel Osei", "Engineering", "Bristol", "Gavin Woods", "ENG-410", "Contract extension", "Extend apprenticeship contract by 12 months", 0, 0, false, "", 0},
+	{"09558", "Priya Nair", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Return to work", "Phased return, 20 hours per week for two weeks", 0, 0, false, "", 0},
+	{"12107", "Sofia Lindqvist", "Engineering", "Bristol", "Gavin Woods", "ENG-418", "Training reimbursement", "Reimburse Kubernetes certification, GBP 275", 0, 0, false, "", 0},
+	{"12213", "Ravi Desai", "Finance", "London", "Priya Patel", "FIN-140", "Pension correction", "Restore 5% employer contribution from 01 {M}", 0, 0, false, "", 3},
+	{"12298", "Emma Clarkson", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Hours amendment", "Reduce to 24 hours across three days", 0, 0, false, "", 0},
+	{"12344", "Joshua Wright", "Operations", "Leeds", "J. Harding", "OPS-210", "Grading change", "Move to team leader grade 4 from April", 0, 0, false, "", 0},
+	{"12402", "Nia Pritchard", "Sales", "London", "Louise Webb", "SAL-202", "Bonus adjustment", "Correct Q2 bonus proration, GBP 118.40", 0, 0, false, "7,8,9,10,11,12", 0},
+	{"12477", "Karim Aziz", "Engineering", "Bristol", "Gavin Woods", "ENG-410", "Relocation support", "Relocation allowance instalment, GBP 350", 0, 0, false, "", 0},
+	{"12519", "Lucy Hammond", "Finance", "Bristol", "Priya Patel", "FIN-140", "Mileage correction", "Site visit mileage, GBP 63.20 underclaimed", 0, 0, false, "", 0},
+	{"12584", "Ben Carter", "Operations", "Leeds", "J. Harding", "OPS-210", "Contract extension", "Extend seasonal contract by eight weeks", 0, 0, false, "", 0},
+	{"12630", "Aisha Rahman", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Leave carryover", "Carry over 4 days annual leave to next year", 0, 0, false, "", 0},
+	{"12699", "Callum Fraser", "Facilities", "Leeds", "S. Evans", "FAC-167", "Training reimbursement", "Reimburse forklift refresher course, GBP 180", 0, 0, false, "", 0},
+	{"12751", "Nadia Rossi", "Sales", "London", "Louise Webb", "SAL-202", "Commission adjustment", "Reconcile disputed renewal split, GBP 224.60", 0, 0, false, "", 0},
+	{"12806", "Theo Walsh", "Engineering", "Bristol", "Gavin Woods", "ENG-418", "Hours amendment", "Move to 9-day fortnight, 40 hours", 0, 0, false, "", 0},
+	{"12877", "Freya Dawson", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Allowance adjustment", "Add home working allowance, GBP 26 per month", 0, 0, false, "", 0},
+	{"12930", "Mohammed Aslam", "Finance", "London", "Priya Patel", "FIN-118", "Professional subscription", "Reimburse CIMA membership, GBP 142", 0, 0, false, "", 0},
+	{"12988", "Isla MacLeod", "Operations", "Leeds", "J. Harding", "OPS-210", "Shift premium", "Acting shift supervisor premium, 12 shifts at GBP 18", 0, 0, false, "", 0},
+	{"13042", "Dmitri Volkov", "Sales", "London", "Louise Webb", "SAL-202", "Allowance adjustment", "Increase car allowance to GBP 325 per month", 0, 0, false, "", 0},
+	{"13097", "Charlotte Vane", "Finance", "London", "Priya Patel", "FIN-118", "Contract extension", "Extend audit support cover by two months", 0, 0, false, "", 0},
+	{"13153", "Samuel Osei-Twum", "Engineering", "Bristol", "Gavin Woods", "ENG-410", "Overtime", "Commissioning weekend, 9 hours at time and a half", 0, 0, false, "", 0},
+	{"13208", "Gemma Pike", "Operations", "Leeds", "J. Harding", "OPS-210", "Grading change", "Progression to grade 3 after appraisal", 0, 0, false, "", 0},
+	{"13261", "Harold Jensen", "Facilities", "Leeds", "S. Evans", "FAC-167", "Pension correction", "Correct missed auto-enrolment from 01 {M}", 0, 0, false, "", 3},
+	{"13315", "Priyanka Kapoor", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Hours amendment", "Increase to 37.5 hours on permanent contract", 0, 0, false, "", 0},
+	{"13370", "Owen Bryson", "Sales", "London", "Louise Webb", "SAL-202", "Mileage correction", "Quarterly mileage reconciliation, GBP 87.10", 0, 0, false, "", 0},
+	{"13424", "Talia Green", "Engineering", "Bristol", "Gavin Woods", "ENG-418", "Parental leave", "Additional statutory paternity pay, 2 weeks", 0, 0, false, "", 0},
+	{"13479", "Malachy Byrne", "Operations", "Leeds", "J. Harding", "OPS-210", "Leave carryover", "Excess overtime leave buyout, 3 days", 0, 0, false, "", 0},
+	{"13533", "Yasmin Farah", "Finance", "London", "Priya Patel", "FIN-140", "Travel reimbursement", "Reimburse visa renewal travel, GBP 96", 0, 0, false, "", 0},
+	{"13588", "Colin Marsh", "Facilities", "Leeds", "S. Evans", "FAC-167", "Overtime", "Year-end stocktake weekend, 10 hours at time and a half", 0, 0, false, "3,4", 0},
+	{"13642", "Bianca Silva", "Sales", "London", "Louise Webb", "SAL-202", "Contract extension", "Extend probation by two months", 0, 0, false, "", 0},
+	{"13697", "Rory Quinn", "Engineering", "Bristol", "Gavin Woods", "ENG-410", "Training reimbursement", "Reimburse working-at-height course, GBP 210", 0, 0, false, "", 0},
+	{"13751", "Amara Nwosu", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Contract extension", "Extend temporary cover by six weeks", 0, 0, false, "", 0},
+	{"13805", "Viktor Malek", "Operations", "Leeds", "J. Harding", "OPS-210", "Shift premium", "Cover supervisor premium, 8 shifts at GBP 15", 0, 0, false, "", 0},
+	{"13860", "Elodie Laurent", "Finance", "Bristol", "Priya Patel", "FIN-140", "Professional subscription", "Reimburse AAT membership, GBP 92", 0, 0, false, "", 0},
+	{"13914", "Jonas Weber", "Engineering", "Bristol", "Gavin Woods", "ENG-418", "Relocation support", "Relocation allowance final instalment, GBP 400", 0, 0, false, "", 0},
+	{"13969", "Saffron Boyle", "Sales", "London", "Louise Webb", "SAL-202", "Bonus adjustment", "Spot bonus for Q3 campaign, GBP 250", 0, 0, false, "10,11,12,1,2", 0},
+	{"14021", "Tomasz Kowalski", "Operations", "Leeds", "J. Harding", "OPS-210", "Hours amendment", "Temporary 45-hour weeks for peak dispatch", 0, 0, false, "", 0},
+	{"14076", "Delphine Osei", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Grading change", "Move to senior agent grade 3", 0, 0, false, "", 0},
+	{"14130", "Hugo Bramley", "Facilities", "Leeds", "S. Evans", "FAC-167", "Overtime", "Summer shutdown reconfiguration, 12 hours at time and a half", 0, 0, false, "6,7", 0},
+	{"14185", "Marta Nowak", "Finance", "London", "Priya Patel", "FIN-118", "Hours amendment", "Compressed hours, 37.5 over four days", 0, 0, false, "", 0},
+	{"14239", "Kofi Mensah", "Engineering", "Bristol", "Gavin Woods", "ENG-410", "On call", "Out-of-hours incident standby, 2 weekends at GBP 160", 0, 0, false, "", 0},
+	{"14294", "Ingrid Solberg", "Operations", "Leeds", "J. Harding", "OPS-210", "Travel reimbursement", "Reimburse safety boot allowance, GBP 75", 0, 0, false, "", 0},
+	{"14348", "Dara O'Neill", "Sales", "London", "Louise Webb", "SAL-202", "Allowance adjustment", "Remove car allowance on company vehicle transfer", 0, 0, false, "", 0},
+	{"14402", "Ffion Hughes", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Leave carryover", "Carry over 2 days to January", 0, 0, false, "", 0},
+	{"10634", "Maya Collins", "Operations", "Leeds", "J. Harding", "OPS-210", "Leave carryover", "Payment in lieu of 3 days untaken leave", 0, 0, false, "", 0},
+	{"08419", "Oliver Shah", "Finance", "London", "Priya Patel", "FIN-118", "Training reimbursement", "Reimburse regulatory exam fee, GBP 310", 0, 0, false, "", 0},
+	{"09603", "Nina Bell", "Engineering", "Bristol", "Gavin Woods", "ENG-418", "Training reimbursement", "Reimburse design systems workshop, GBP 240", 0, 0, false, "", 0},
+	{"07184", "Marcus Reed", "Sales", "London", "Louise Webb", "SAL-202", "Bonus adjustment", "Correct Q1 accelerator proration, GBP 96.20", 0, 0, false, "", 0},
+	{"11307", "Peter Lang", "Finance", "Bristol", "Priya Patel", "FIN-140", "Mileage correction", "Inter-site mileage underpayment, GBP 28.60", 0, 0, false, "", 0},
+	{"10225", "Anna Holt", "Sales", "London", "Louise Webb", "SAL-202", "Allowance adjustment", "Add phone allowance, GBP 12 per month", 0, 0, false, "", 0},
+	{"08662", "James Cooper", "Finance", "London", "Priya Patel", "FIN-140", "Pension correction", "Apply salary sacrifice from 01 {M}", 0, 0, false, "", 3},
+	{"10387", "Alice Okafor", "Sales", "London", "Louise Webb", "SAL-202", "Contract extension", "Extend temporary contract to end of Q3", 0, 0, false, "", 0},
+	{"08112", "William Grant", "Finance", "London", "Priya Patel", "FIN-118", "Professional subscription", "Reimburse ICAEW membership, GBP 189", 0, 0, false, "", 0},
+	{"10987", "Hannah Brooks", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Hours amendment", "Increase to 30 hours across four days", 0, 0, false, "", 0},
+	{"06940", "Fiona West", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Allowance adjustment", "Remove weekend work supplement", 0, 0, false, "", 0},
+	{"11076", "Ivan Petrov", "Finance", "London", "Priya Patel", "FIN-118", "Travel reimbursement", "Reimburse audit travel, GBP 145.40", 0, 0, false, "", 0},
+	{"11549", "Daniel Osei", "Engineering", "Bristol", "Gavin Woods", "ENG-410", "Training reimbursement", "Reimburse NVQ assessment, GBP 225", 0, 0, false, "", 0},
+	{"09558", "Priya Nair", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Leave carryover", "Payment in lieu of 2 days untaken leave", 0, 0, false, "", 0},
+	{"12107", "Sofia Lindqvist", "Engineering", "Bristol", "Gavin Woods", "ENG-418", "On call", "Release weekend standby, 1 rotation at GBP 150", 0, 0, false, "", 0},
+	{"12213", "Ravi Desai", "Finance", "London", "Priya Patel", "FIN-140", "Mileage correction", "Quarterly mileage reconciliation, GBP 54.30", 0, 0, false, "", 0},
+	{"12298", "Emma Clarkson", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Contract extension", "Extend fixed term by four months", 0, 0, false, "", 0},
+	{"12344", "Joshua Wright", "Operations", "Leeds", "J. Harding", "OPS-210", "Overtime", "Black Friday dispatch cover, 11 hours at time and a half", 0, 0, false, "11,12", 0},
+	{"12584", "Ben Carter", "Operations", "Leeds", "J. Harding", "OPS-210", "Grading change", "Acting team leader grade for 12 weeks", 0, 0, false, "", 0},
+	{"12751", "Nadia Rossi", "Sales", "London", "Louise Webb", "SAL-202", "Bonus adjustment", "Prorate onboarding bonus, GBP 175", 0, 0, false, "", 0},
+	{"12806", "Theo Walsh", "Engineering", "Bristol", "Gavin Woods", "ENG-418", "Relocation support", "Relocation travel claim, GBP 220", 0, 0, false, "", 0},
+	{"13097", "Charlotte Vane", "Finance", "London", "Priya Patel", "FIN-118", "Mileage correction", "Client site mileage, GBP 71.80", 0, 0, false, "", 0},
+	{"13424", "Talia Green", "Engineering", "Bristol", "Gavin Woods", "ENG-418", "Leave carryover", "Carry over 5 days annual leave", 0, 0, false, "", 0},
+	{"13969", "Saffron Boyle", "Sales", "London", "Louise Webb", "SAL-202", "Mileage correction", "Territory mileage overpayment, GBP 19.05", 0, 0, false, "", 0},
+	{"14185", "Marta Nowak", "Finance", "London", "Priya Patel", "FIN-118", "Training reimbursement", "Reimburse AML refresher course, GBP 130", 0, 0, false, "", 0},
+	{"14348", "Dara O'Neill", "Sales", "London", "Louise Webb", "SAL-202", "Contract extension", "Extend probation by one month", 0, 0, false, "", 0},
+	{"14402", "Ffion Hughes", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Allowance adjustment", "Add language skills allowance, GBP 35 per month", 0, 0, false, "", 0},
+	{"07184", "Marcus Reed", "Sales", "London", "Louise Webb", "SAL-202", "Arrears payment", "{M} payroll underpayment, GBP 51.20", 0, 0, false, "", 2},
+	{"13208", "Gemma Pike", "Operations", "Leeds", "J. Harding", "OPS-210", "Backpay", "Grading change backpay to 01 {M}, GBP 214", 0, 0, false, "", 2},
+	{"06511", "Leila Atkins", "Facilities", "Leeds", "S. Evans", "FAC-167", "Arrears payment", "Missed overtime from the {M} run, GBP 76.10", 0, 0, false, "", 2},
+	{"12877", "Freya Dawson", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Backpay", "Contract uplift backpay from 01 {M}, GBP 168.45", 0, 0, false, "", 1},
+	{"09771", "Robin Ellis", "Engineering", "Bristol", "Gavin Woods", "ENG-410", "Arrears payment", "On-call callout omitted from the {M} run, GBP 45", 0, 0, false, "", 2},
 }
 
 const (
@@ -368,19 +371,36 @@ func hrPeriodPicks(payday time.Time, exclude map[int]bool) []hrPick {
 	return picks
 }
 
-// References are a pure function of the received date, so they are stable per
-// case, increase with time and leave believable gaps for other request types.
+// References are a pure function of the received date, so they are stable
+// per case, increase with time and leave believable gaps for other request
+// types. Daily consumption is lumpy: busier days burn extra numbers.
 func hrRefFor(received time.Time, tie int) string {
-	return strconv.Itoa(hrRefBase + int(received.Sub(hrEpoch).Hours()/24)*2 + tie)
+	days := int(received.Sub(hrEpoch).Hours() / 24)
+	n := hrRefBase + days*2 + tie
+	for d := 0; d < days; d++ {
+		h := fnv.New32a()
+		h.Write([]byte{byte(d), byte(d >> 8), byte(d >> 16)})
+		switch h.Sum32() % 23 {
+		case 0:
+			n += 2
+		case 1, 2, 3:
+			n++
+		}
+	}
+	return strconv.Itoa(n)
 }
 
 // hrEventTime renders a stable time-of-day for a history event, the way a
-// real audit trail stamps every action during office hours.
+// real audit trail stamps every action during office hours. The stage is
+// mixed in non-linearly so unrelated cases never share fixed time offsets.
 func hrEventTime(id string, stage int) string {
 	h := fnv.New32a()
 	h.Write([]byte(id))
-	h.Write([]byte{byte(stage)})
-	minutes := 8*60 + 30 + int(h.Sum32()%540) // 08:30 .. 17:30
+	x := h.Sum32() ^ (uint32(stage)+1)*0x9e3779b9
+	x ^= x >> 16
+	x *= 0x21f0aaad
+	x ^= x >> 15
+	minutes := 8*60 + 30 + int(x%540) // 08:30 .. 17:30
 	return fmt.Sprintf("%02d:%02d", minutes/60, minutes%60)
 }
 
@@ -404,8 +424,12 @@ func hrRegister(now, payday time.Time) ([]hrEntry, []hrRun) {
 	withdrawn := make(map[string]int)
 	older, newer := map[int]bool{}, map[int]bool{}
 	oneOffLast := map[int]int{}
-	volumes := map[int]map[int]bool{}
-	var volumeLog []struct{ tmpl, n, at int }
+	volumes := map[string]map[int]bool{}
+	var volumeLog []struct {
+		key string
+		n   int
+		at  int
+	}
 	for idx, p := range periods {
 		open := idx == len(periods)-1
 		visible := idx >= firstVisible
@@ -423,7 +447,7 @@ func hrRegister(now, payday time.Time) ([]hrEntry, []hrRun) {
 		}
 		for i := len(volumeLog) - 1; i >= 0; i-- {
 			if v := volumeLog[i]; idx-v.at > 9 {
-				if m := volumes[v.tmpl]; m != nil {
+				if m := volumes[v.key]; m != nil {
 					delete(m, v.n)
 				}
 				volumeLog = append(volumeLog[:i], volumeLog[i+1:]...)
@@ -447,17 +471,24 @@ func hrRegister(now, payday time.Time) ([]hrEntry, []hrRun) {
 			detail := t.detail
 			if t.nhi > t.nlo {
 				// A recurring payment may return, but not with a volume any
-				// recent period also used.
+				// recent period also used — across everyone on the scheme.
 				span := t.nhi - t.nlo + 1
-				if volumes[pick.tmpl] == nil {
-					volumes[pick.tmpl] = make(map[int]bool)
+				if volumes[detail] == nil {
+					volumes[detail] = make(map[int]bool)
 				}
-				for k := 0; k < span && volumes[pick.tmpl][pick.n]; k++ {
+				for k := 0; k < span && volumes[detail][pick.n]; k++ {
 					pick.n = t.nlo + (pick.n-t.nlo+1)%span
 				}
-				volumes[pick.tmpl][pick.n] = true
-				volumeLog = append(volumeLog, struct{ tmpl, n, at int }{pick.tmpl, pick.n, idx})
+				volumes[detail][pick.n] = true
+				volumeLog = append(volumeLog, struct {
+					key string
+					n   int
+					at  int
+				}{detail, pick.n, idx})
 				detail = fmt.Sprintf(detail, pick.n)
+			}
+			if t.back > 0 {
+				detail = strings.ReplaceAll(detail, "{M}", p.AddDate(0, -t.back, 0).Format("January"))
 			}
 			if !visible || open && pick.received.After(now) {
 				continue // outside retention, or not logged yet
