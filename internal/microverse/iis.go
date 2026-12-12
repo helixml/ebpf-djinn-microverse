@@ -225,9 +225,11 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Month, Current                     string
 		Item                               *hrEntry
 		Pending, Waiting, Approved         int
+		Withdrawn                          int
 		State                              string
 		Saved                              map[string]bool
 		Effective                          string
+		WithdrawnOn                        string
 		PageNum, From, To, Total           int
 		PrevURL, NextURL                   string
 		Watched                            []hrEntry
@@ -273,6 +275,8 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				data.Approved++
 			case "Pending review":
 				data.Pending++
+			case "Withdrawn":
+				data.Withdrawn++
 			default:
 				data.Waiting++
 			}
@@ -288,6 +292,9 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			data.Sent = hrAddBusinessDays(c.Logged, c.PendingDays).Format("02 Jan 2006")
 			data.Processed = hrAddBusinessDays(c.Logged, c.ApproveDays).Format("02 Jan 2006")
 			data.Paid = c.Pay.Format("02 Jan 2006")
+			if c.WithdrawDays > 0 {
+				data.WithdrawnOn = hrAddBusinessDays(c.Logged, c.WithdrawDays).Format("02 Jan 2006")
+			}
 		}
 		if data.Status != "" && data.Status != c.Status {
 			continue

@@ -20,11 +20,31 @@ func TestHRCalendarInvariants(t *testing.T) {
 			if hrBusinessDays(e.Logged, e.Pay) < hrCutOffDays {
 				t.Errorf("%s: HR-%s received inside the cut-off (pay %s)", day, e.ID, e.Pay)
 			}
-			if a := hrAddBusinessDays(e.Logged, e.ApproveDays); a.After(e.Pay) {
-				t.Errorf("%s: HR-%s approved %s after pay %s", day, e.ID, a, e.Pay)
+			approved := hrAddBusinessDays(e.Logged, e.ApproveDays)
+			if hrBusinessDays(approved, e.Pay) < 1 {
+				t.Errorf("%s: HR-%s approved %s not before pay run %s", day, e.ID, approved, e.Pay)
+			}
+			if e.WithdrawDays > 0 {
+				if e.PendingDays >= e.WithdrawDays || e.WithdrawDays >= e.ApproveDays {
+					t.Errorf("%s: HR-%s withdraw %d not between pending %d and approve %d", day, e.ID, e.WithdrawDays, e.PendingDays, e.ApproveDays)
+				}
+				switch {
+				case e.Status == "Withdrawn":
+					if hrBusinessDays(e.Logged, now) < e.WithdrawDays {
+						t.Errorf("%s: HR-%s withdrawn before its withdrawal date", day, e.ID)
+					}
+				case e.Pay.Before(payday):
+					t.Errorf("%s: closed HR-%s with withdrawal fate is %s, not Withdrawn", day, e.ID, e.Status)
+				case e.Status != "Pending review" && e.Status != "Awaiting manager":
+					t.Errorf("%s: open HR-%s pre-withdrawal is %s", day, e.ID, e.Status)
+				}
+				continue
 			}
 			if e.Status == "Paid" != e.Pay.Before(payday) {
 				t.Errorf("%s: HR-%s status %s does not match pay %s vs current %s", day, e.ID, e.Status, e.Pay, payday)
+			}
+			if e.Pay.Equal(payday) && e.Status == "Paid" {
+				t.Errorf("%s: open HR-%s already paid", day, e.ID)
 			}
 			if !e.Pay.Equal(payday) && e.Logged.After(now) {
 				t.Errorf("%s: closed HR-%s logged after now", day, e.ID)

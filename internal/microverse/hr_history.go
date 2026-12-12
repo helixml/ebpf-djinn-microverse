@@ -18,15 +18,17 @@ import (
 // inside the payroll cut-off are paid the following period, and approvals
 // always complete before the pay date they feed.
 type hrRun struct {
-	Period string
-	Date   string
-	Count  int
+	Period    string
+	Date      string
+	Count     int
+	Withdrawn int
 }
 type hrEntry struct {
 	hrCase
 	Logged, Pay time.Time
-	// PendingDays and ApproveDays are business-day offsets from Logged.
-	PendingDays, ApproveDays int
+	// PendingDays, ApproveDays and WithdrawDays are business-day offsets
+	// from Logged; WithdrawDays is zero when the case runs to approval.
+	PendingDays, ApproveDays, WithdrawDays int
 }
 
 type hrTemplate struct {
@@ -241,8 +243,8 @@ type hrPick struct {
 	tmpl     int
 	n        int
 	received time.Time
-	// pending and approve are business-day offsets from received.
-	pending, approve int
+	// pending, approve and withdraw are business-day offsets from received.
+	pending, approve, withdraw int
 }
 
 func hrInSeason(t hrTemplate, months map[time.Month]bool) bool {
@@ -257,6 +259,18 @@ func hrInSeason(t hrTemplate, months map[time.Month]bool) bool {
 	return false
 }
 
+// Monthly intake has a shape: new-year starters and the April pay review
+// bring extra changes, the December holiday period fewer.
+func hrMonthVolume(m time.Month) int {
+	switch m {
+	case time.January, time.April:
+		return 2
+	case time.December:
+		return -1
+	}
+	return 0
+}
+
 // A period's cases depend only on the period itself, never on when it is
 // viewed, so a period keeps its cases after it closes. Changes already used
 // in the two previous periods rest, and one-off instructions never repeat
@@ -269,7 +283,7 @@ func hrPeriodPicks(payday time.Time, exclude map[int]bool) []hrPick {
 		window = 8
 	}
 	months := map[time.Month]bool{prev.Month(): true, payday.Month(): true}
-	n := 8 + int(r.next()%5)
+	n := 6 + int(r.next()%9) + hrMonthVolume(payday.Month())
 	order := r.perm(len(hrRoster))
 	picks := make([]hrPick, 0, n)
 	used := make(map[string]bool)
@@ -299,8 +313,23 @@ func hrPeriodPicks(payday time.Time, exclude map[int]bool) []hrPick {
 		used[t.name] = true
 		pick := hrPick{tmpl: i, received: hrAddBusinessDays(prev, slot), pending: 1 + int(r.next()%2)}
 		pick.approve = pick.pending + 1 + int(r.next()%5)
-		if gap := hrBusinessDays(pick.received, payday); pick.approve > gap {
-			pick.approve = gap // approvals always complete by the pay date
+		if gap := hrBusinessDays(pick.received, payday); pick.approve > gap-1 {
+			pick.approve = gap - 1 // approvals complete before the pay run, not on it
+		}
+		if pick.approve <= pick.pending {
+			pick.pending = pick.approve - 1
+			if pick.pending < 1 {
+				pick.pending = 1
+				pick.approve = 2
+			}
+		}
+		// A few requests are withdrawn by the employee before authorisation
+		// completes; real registers are not one long success story.
+		if pick.approve > pick.pending+1 && r.next()%8 == 0 {
+			pick.withdraw = pick.pending + 1
+			if pick.approve > pick.pending+2 && r.next()%2 == 0 {
+				pick.withdraw = pick.pending + 2
+			}
 		}
 		if t.nhi > t.nlo {
 			pick.n = t.nlo + int(r.next()%uint64(t.nhi-t.nlo+1))
@@ -339,6 +368,7 @@ func hrRegister(now, payday time.Time) ([]hrEntry, []hrRun) {
 
 	var entries []hrEntry
 	counts := make(map[string]int)
+	withdrawn := make(map[string]int)
 	older, newer := map[int]bool{}, map[int]bool{}
 	oneOffLast := map[int]int{}
 	volumes := map[int]map[int]bool{}
@@ -400,6 +430,9 @@ func hrRegister(now, payday time.Time) ([]hrEntry, []hrRun) {
 				continue // outside retention, or not logged yet
 			}
 			status := "Paid" // closed periods have already been through payroll
+			if pick.withdraw > 0 {
+				status = "Withdrawn"
+			}
 			if open {
 				age := hrBusinessDays(pick.received, now)
 				status = "Approved"
@@ -409,10 +442,17 @@ func hrRegister(now, payday time.Time) ([]hrEntry, []hrRun) {
 				if age < pick.pending {
 					status = "Pending review"
 				}
+				if pick.withdraw > 0 && age >= pick.withdraw {
+					status = "Withdrawn"
+				}
 			}
-			entries = append(entries, hrEntry{hrCase{hrRefFor(pick.received, tie), t.name, t.team, t.office, t.change, status, t.emp, t.manager, detail, t.centre}, pick.received, p, pick.pending, pick.approve})
+			entries = append(entries, hrEntry{hrCase{hrRefFor(pick.received, tie), t.name, t.team, t.office, t.change, status, t.emp, t.manager, detail, t.centre}, pick.received, p, pick.pending, pick.approve, pick.withdraw})
 			if !open {
-				counts[p.Format("2006-01")]++
+				if pick.withdraw > 0 {
+					withdrawn[p.Format("2006-01")]++
+				} else {
+					counts[p.Format("2006-01")]++
+				}
 			}
 		}
 	}
@@ -420,7 +460,7 @@ func hrRegister(now, payday time.Time) ([]hrEntry, []hrRun) {
 	runs := make([]hrRun, 0, hrClosedPeriods)
 	for i := len(periods) - 2; i >= firstVisible; i-- {
 		p := periods[i]
-		runs = append(runs, hrRun{p.Format("January 2006"), p.Format("2006-01"), counts[p.Format("2006-01")]})
+		runs = append(runs, hrRun{p.Format("January 2006"), p.Format("2006-01"), counts[p.Format("2006-01")], withdrawn[p.Format("2006-01")]})
 	}
 	return entries, runs
 }
