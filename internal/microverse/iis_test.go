@@ -121,6 +121,22 @@ func TestIISWatchList(t *testing.T) {
 	}
 }
 
+func TestIISRecordCounts(t *testing.T) {
+	s := NewIISServer("HR-WEB02", NewMetrics())
+	defer s.Close()
+	for _, tc := range []struct{ query, want string }{
+		{"4928", "1 record"},  // singular hit
+		{"zzzqx", "0 records"}, // no hits
+		{"Leeds", "records"},  // several hits
+	} {
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, httptest.NewRequest("GET", "/Requests.aspx?q="+tc.query, nil))
+		if !strings.Contains(w.Body.String(), tc.want) || strings.Contains(w.Body.String(), "1 records") {
+			t.Errorf("q=%s: count line should contain %q and never \"1 records\"", tc.query, tc.want)
+		}
+	}
+}
+
 func TestHRArchive(t *testing.T) {
 	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
 	payday := hrPayday(now.Year(), now.Month())
