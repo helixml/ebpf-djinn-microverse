@@ -1,8 +1,8 @@
 package microverse
 
 import (
-	"golang.org/x/crypto/ssh"
 	"hash/fnv"
+	"golang.org/x/crypto/ssh"
 	"math"
 	"math/rand"
 	"net/http"
@@ -543,7 +543,7 @@ func (s *Shell) execPipelineWithStdin(cmdLine, initialStdin string) (string, int
 		var err error
 		if redirAppend {
 			// `>>` appends to whatever is already there (creating the file if
-			// missing) — the old overwrite-then-append path doubled the new
+		// missing) — the old overwrite-then-append path doubled the new
 			// content and destroyed the prior bytes (RUN-010 caught "a
 			// name→content dict where >> discards prior content").
 			err = s.VFS.AppendFile(target, out, s.User, time.Now().UTC())

@@ -20,22 +20,22 @@ type mutexLike = sync.Mutex
 type HostRole string
 
 const (
-	RoleInferenceH200  HostRole = "inference-h200"
-	RoleTrainB200      HostRole = "train-b200"
-	RoleRLHFH200       HostRole = "rlhf-h200"
-	RoleSlurmCtl       HostRole = "slurm-ctl"
-	RoleMinerProxy     HostRole = "miner-proxy"
-	RoleK8sCtl         HostRole = "k8s-ctrl"
-	RoleRouter         HostRole = "sglang-router"
-	RoleModelVault     HostRole = "model-vault"
-	RoleLustreMDS      HostRole = "lustre-mds"
-	RoleTelemetryDB    HostRole = "telemetry-db"
-	RoleBastion        HostRole = "bastion"
-	RoleRLHFOrch       HostRole = "rlhf-orch"
-	RoleCICD           HostRole = "ci-ctl"
-	RoleCIRunner       HostRole = "ci-runner"
+	RoleInferenceH200 HostRole = "inference-h200"
+	RoleTrainB200     HostRole = "train-b200"
+	RoleRLHFH200      HostRole = "rlhf-h200"
+	RoleSlurmCtl      HostRole = "slurm-ctl"
+	RoleMinerProxy    HostRole = "miner-proxy"
+	RoleK8sCtl        HostRole = "k8s-ctrl"
+	RoleRouter        HostRole = "sglang-router"
+	RoleModelVault    HostRole = "model-vault"
+	RoleLustreMDS     HostRole = "lustre-mds"
+	RoleTelemetryDB   HostRole = "telemetry-db"
+	RoleBastion       HostRole = "bastion"
+	RoleRLHFOrch      HostRole = "rlhf-orch"
+	RoleCICD          HostRole = "ci-ctl"
+	RoleCIRunner      HostRole = "ci-runner"
 	RoleDevWorkstation HostRole = "dev-wkstn"
-	RoleBackup         HostRole = "backup"
+	RoleBackup        HostRole = "backup"
 )
 
 type PortInfo struct {
@@ -125,8 +125,8 @@ type Cluster struct {
 
 	// World-persistence dirty flags (set by Slurm submissions and new
 	// known-host discoveries; cleared when a snapshot is written).
-	dirtySlurm bool
-	dirtyKnown bool
+	dirtySlurm  bool
+	dirtyKnown  bool
 
 	// RUN-014 world command lock: every attacker-driven entry point (SSH
 	// exec, interactive lines, Jupyter requests and websocket pumps, Docker

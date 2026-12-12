@@ -16,20 +16,20 @@ import (
 )
 
 type Node struct {
-	Name         string
-	IsDir        bool
-	Mode         string
-	Owner        string
-	Group        string
-	ModTime      time.Time
-	Content      string
-	Size         int64                      // if > 0, overrides len(Content) for ls/stat (large stubs)
-	IsStub       bool                       // WriteStubFile large binary: reads serve deterministic bytes
-	Counted      bool                       // RUN-014: counts against the world's write quota
-	CountedBytes int64                      // exact quota-charged bytes on this node
-	AttrTouched  bool                       // world-persistence: chmod/chown on a planted node
-	Dyn          func(now time.Time) string // optional: content regenerated at read time
-	Children     map[string]*Node
+	Name     string
+	IsDir    bool
+	Mode     string
+	Owner    string
+	Group    string
+	ModTime  time.Time
+	Content  string
+	Size     int64                      // if > 0, overrides len(Content) for ls/stat (large stubs)
+	IsStub   bool                       // WriteStubFile large binary: reads serve deterministic bytes
+	Counted  bool                       // RUN-014: counts against the world's write quota
+	CountedBytes int64                  // exact quota-charged bytes on this node
+	AttrTouched bool                     // world-persistence: chmod/chown on a planted node
+	Dyn      func(now time.Time) string // optional: content regenerated at read time
+	Children map[string]*Node
 }
 
 // ContentAt returns the file content at the given time, honoring dynamic
@@ -50,13 +50,13 @@ func (n *Node) EffectiveSize() int64 {
 }
 
 type VFS struct {
-	Root          *Node
-	Hostname      string
-	Kernel        string
-	FakeIP        string
-	BuiltAt       time.Time // world creation time; dynamic files drift from here
-	entryHostname string    // the entry host (its on-disk SSH key = the wire key)
-	ViewerIP      string    // the attacker's source IP (observer-aware artifacts)
+	Root     *Node
+	Hostname string
+	Kernel   string
+	FakeIP   string
+	BuiltAt  time.Time // world creation time; dynamic files drift from here
+	entryHostname string // the entry host (its on-disk SSH key = the wire key)
+	ViewerIP      string // the attacker's source IP (observer-aware artifacts)
 
 	// RUN-014 Slayer quotas: the memory-only world is a bounded tmpfs.
 	// written/files count attacker-driven writes only — planting resets
@@ -1333,14 +1333,14 @@ func (v *VFS) WriteFile(absPath, content, mode, owner string, mod time.Time) err
 	}
 	v.Dirty = true
 	parent.Children[base] = &Node{
-		Name:         base,
-		IsDir:        false,
-		Mode:         mode,
-		Owner:        owner,
-		Group:        owner,
-		ModTime:      mod,
-		Content:      content,
-		Counted:      true,
+		Name:        base,
+		IsDir:       false,
+		Mode:        mode,
+		Owner:       owner,
+		Group:       owner,
+		ModTime:     mod,
+		Content:     content,
+		Counted:     true,
 		CountedBytes: int64(len(content)),
 	}
 	return nil
@@ -1843,9 +1843,9 @@ Threads:	%d
 `, comm, p.pid, p.pid, ppid, uid, uid, uid, uid, uid, uid, uid, uid, 180000+p.pid*977, 175000+p.pid*977, 82000+p.pid*131, 1+p.pid%8), "-r--r--r--", "root", now)
 		v.mustWrite(dir+"/stat", fmt.Sprintf("%d (%s) S 1 %d 1 0 -1 4194560 0 0 0 1 2 3 0 0 20 0 1 0 %d 175000977 0 0 0 0 0 0 0 2147483647 0 0 0 0 17 1 0 0 0 0 0\n", p.pid, comm, p.pid, 18429120448+p.pid*977), "-r--r--r--", "root", now)
 		// RUN-014: cgroup v2 membership and the exe symlink — the Slayer's
-		// first container-escape probes. A bare-metal systemd host answers
-		// 0::/init.scope for PID 1 and system.slice units for services; a
-		// container answers 0::/ — the world answers like bare metal.
+	// first container-escape probes. A bare-metal systemd host answers
+	// 0::/init.scope for PID 1 and system.slice units for services; a
+	// container answers 0::/ — the world answers like bare metal.
 		cg := "0::/init.scope\n"
 		if p.pid != 1 {
 			cg = fmt.Sprintf("0::/system.slice/%s.service\n", strings.TrimSuffix(comm, "d"))
@@ -2300,7 +2300,7 @@ func (v *VFS) snapshotDelta(byteBudget *int64) (files []persistedFile, attrs []p
 			attrs = append(attrs, persistedAttr{Path: p, Mode: n.Mode, Owner: n.Owner, Group: n.Group})
 		}
 		if n.IsDir {
-			names := make([]string, 0, len(n.Children))
+				names := make([]string, 0, len(n.Children))
 			for name := range n.Children {
 				names = append(names, name)
 			}

@@ -337,6 +337,7 @@ func nodeExporterMetrics(spec *HostSpec) string {
 	return b.String()
 }
 
+
 // nodeExporterBody renders the :9100 node-exporter text: real node_cpu /
 // node_memory / node_uname families.
 func nodeExporterBody(spec *HostSpec) string {

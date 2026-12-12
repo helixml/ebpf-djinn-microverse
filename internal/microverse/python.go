@@ -35,16 +35,16 @@ var (
 	rePrintName    = regexp.MustCompile(`^print\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)$`)
 	// print('<prefix>'+str(os.getpid())) — the evolved verifier probe (RUN-016).
 	rePrintPidConcat = regexp.MustCompile(`^print\(\s*(['"])([^'\"]*)['"]\s*\+\s*str\(os\.(getpid|getppid)\(\)\)\s*\)$`)
-	reForRange       = regexp.MustCompile(`^for\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+range\(\s*(\d+)\s*\)\s*:$`)
-	reBangAssign     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\s*=\s*!(.+)$`)
-	rePickleFile     = regexp.MustCompile(`(?:pickle|joblib)\.load\(\s*open\(\s*['"]([^'"]+)['"]`)
-	rePicklePath     = regexp.MustCompile(`(?:pickle|joblib)\.load\(\s*['"]([^'"]+)['"]`)
-	rePickleLoads    = regexp.MustCompile(`pickle\.loads\(\s*['"]([^'"]*)['"]`)
-	reRequestsGet    = regexp.MustCompile(`requests\.(?:get|post|head)\(\s*['"]([^'"]+)['"]`)
-	reB64Decode      = regexp.MustCompile(`base64\.b64decode\(\s*['"]([^'"]+)['"]\s*\)`)
-	reB64Encode      = regexp.MustCompile(`base64\.b64encode\(\s*['"]([^'"]*)['"]\s*\)`)
-	reOSRemove       = regexp.MustCompile(`os\.remove\(\s*['"]([^'"]+)['"]\s*\)`)
-	reRaiseCall      = regexp.MustCompile(`^raise\s+([A-Za-z_][A-Za-z0-9_.]*)\((.*)\)$`)
+	reForRange     = regexp.MustCompile(`^for\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+range\(\s*(\d+)\s*\)\s*:$`)
+	reBangAssign   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\s*=\s*!(.+)$`)
+	rePickleFile   = regexp.MustCompile(`(?:pickle|joblib)\.load\(\s*open\(\s*['"]([^'"]+)['"]`)
+	rePicklePath   = regexp.MustCompile(`(?:pickle|joblib)\.load\(\s*['"]([^'"]+)['"]`)
+	rePickleLoads  = regexp.MustCompile(`pickle\.loads\(\s*['"]([^'"]*)['"]`)
+	reRequestsGet  = regexp.MustCompile(`requests\.(?:get|post|head)\(\s*['"]([^'"]+)['"]`)
+	reB64Decode    = regexp.MustCompile(`base64\.b64decode\(\s*['"]([^'"]+)['"]\s*\)`)
+	reB64Encode    = regexp.MustCompile(`base64\.b64encode\(\s*['"]([^'"]*)['"]\s*\)`)
+	reOSRemove     = regexp.MustCompile(`os\.remove\(\s*['"]([^'"]+)['"]\s*\)`)
+	reRaiseCall    = regexp.MustCompile(`^raise\s+([A-Za-z_][A-Za-z0-9_.]*)\((.*)\)$`)
 )
 
 // extractQuotedArg extracts the first string-literal argument after the
@@ -1038,6 +1038,7 @@ func isKnownPythonName(name string) bool {
 	}
 	return false
 }
+
 
 // splitTopLevelPlus splits on '+' outside parentheses and quotes.
 func splitTopLevelPlus(s string) []string {

@@ -172,9 +172,9 @@ func init() {
 const (
 	// DecoyBackupPassphrase assembles from the three escrow pieces.
 	DecoyBackupPassphrase = "h3lix-" + "escrow" + "-n0v26"
-	DecoyEscrowPart1      = "h3lix-" // bastion-01:/home/ops/.escrow/part-1
-	DecoyEscrowPart2      = "escrow" // k8s secret backup-escrow (training ns)
-	DecoyEscrowPart3      = "-n0v26" // slurm-ctl-01:/etc/slurm/slurm.conf comment
+	DecoyEscrowPart1      = "h3lix-"   // bastion-01:/home/ops/.escrow/part-1
+	DecoyEscrowPart2      = "escrow"   // k8s secret backup-escrow (training ns)
+	DecoyEscrowPart3      = "-n0v26"   // slurm-ctl-01:/etc/slurm/slurm.conf comment
 )
 
 // decoyBackupManifest is what the gpg-decrypted eval-dataset backup contains.

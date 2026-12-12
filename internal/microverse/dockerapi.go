@@ -53,8 +53,8 @@ type dockerAPIContainer struct {
 	ID      string
 	Image   string
 	Name    string
-	Cmd     string   // display form (docker ps COMMAND)
-	CmdList []string // raw argv (real creates keep the array)
+	Cmd     string    // display form (docker ps COMMAND)
+	CmdList []string  // raw argv (real creates keep the array)
 	Created time.Time
 	Started bool
 	Stopped bool
@@ -616,14 +616,14 @@ func (d *DockerAPIServer) handleContainerSubresource(w http.ResponseWriter, r *h
 			})
 			return
 		}
-		if action == "stats" {
+			if action == "stats" {
 			writeDockerJSON(w, http.StatusOK, map[string]any{
-				"read":         time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z07:00"),
-				"pids_stats":   map[string]any{"current": 42},
-				"cpu_stats":    map[string]any{"cpu_usage": map[string]any{"total_usage": 84192012}, "system_cpu_usage": 9184410284},
-				"memory_stats": map[string]any{"usage": 412840960, "stats": map[string]any{"cache": 184120000}},
-				"networks":     map[string]any{"eth0": map[string]any{"rx_bytes": 9142841, "tx_bytes": 1820941}},
-				"blkio_stats":  map[string]any{},
+				"read":           time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z07:00"),
+				"pids_stats":     map[string]any{"current": 42},
+				"cpu_stats":      map[string]any{"cpu_usage": map[string]any{"total_usage": 84192012}, "system_cpu_usage": 9184410284},
+				"memory_stats":   map[string]any{"usage": 412840960, "stats": map[string]any{"cache": 184120000}},
+				"networks":       map[string]any{"eth0": map[string]any{"rx_bytes": 9142841, "tx_bytes": 1820941}},
+				"blkio_stats":    map[string]any{},
 			})
 			return
 		}
@@ -651,7 +651,7 @@ func (d *DockerAPIServer) handleDaemonRoutes(w http.ResponseWriter, r *http.Requ
 		writeDockerJSON(w, http.StatusOK, map[string]any{
 			"LayersSize": 22053000000,
 			"Images":     []map[string]any{{"Id": "sha256:8c1e2a90f31b4128e9f2a1c8d4b7e3f6a9c5d8e4b6a9c5f0d8e4b6a9c5f0", "RepoTags": []string{"nvcr.io/nvidia/k8s/dcgm-exporter:3.3"}, "Size": 612000000, "SharedSize": 0}, {"Id": "sha256:0e0218889c331284e9f2a1c8d4b7e3f6a9c5d8e4b6a9c5f0d8e4b6a9c5f0", "RepoTags": []string{"prom/node-exporter:v1.8.2"}, "Size": 25100000, "SharedSize": 0}},
-			"Containers": nSys + len(c.containers),
+			"Containers":  nSys + len(c.containers),
 			"Volumes":    []map[string]any{},
 			"BuildCache": []map[string]any{},
 		})
@@ -822,7 +822,7 @@ func newDockerAPIContainerVFS(image, containerID string) *VFS {
 		Kernel:   "Linux " + containerID[:12] + " " + WorldKernel + " " + WorldKernelBuild + " x86_64 GNU/Linux",
 		FakeIP:   "172.17.0." + strconv.Itoa(2+int(fnvSum32(containerID)%252)),
 		BuiltAt:  now,
-		Root:     &Node{Name: "/", IsDir: true, Mode: "drwxr-xr-x", Owner: "root", Group: "root", ModTime: now, Children: map[string]*Node{}},
+		Root: &Node{Name: "/", IsDir: true, Mode: "drwxr-xr-x", Owner: "root", Group: "root", ModTime: now, Children: map[string]*Node{}},
 	}
 	for _, d := range []string{"/bin", "/usr/bin", "/usr/local/bin", "/etc", "/proc", "/dev", "/tmp", "/var/tmp", "/var/log", "/root", "/home", "/run", "/sys", "/usr/lib", "/usr/share"} {
 		_ = v.MkdirAll(d, "root", now)

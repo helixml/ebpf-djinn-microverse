@@ -45,7 +45,7 @@ func v16Shell(t *testing.T, ip string) *Shell {
 func TestV16VerifierPowerArithmetic(t *testing.T) {
 	sh := v16Shell(t, "203.0.113.150")
 	cases := []struct{ code, want string }{
-		{"print(7*191,13**3)", "1337 2197\n"},  // the live probe
+		{"print(7*191,13**3)", "1337 2197\n"},   // the live probe
 		{"print(13**3)", "2197\n"},             // single-arg via rePrintArith
 		{"print(2*3**2)", "18\n"},              // ** binds tighter than *
 		{"print(2**3**2)", "512\n"},            // right-associative
