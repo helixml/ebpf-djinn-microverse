@@ -300,11 +300,15 @@ func hrPeriodPicks(payday time.Time, exclude map[int]bool) []hrPick {
 		window = 8
 	}
 	months := map[time.Month]bool{prev.Month(): true, payday.Month(): true}
+	// Withdrawal frequency itself varies from period to period, like real
+	// attrition: some months several requests are pulled, some none.
+	withdrawRate := 6 + int(r.next()%7)
 	n := 6 + int(r.next()%9) + hrMonthVolume(payday.Month())
 	order := r.perm(len(hrRoster))
 	picks := make([]hrPick, 0, n)
 	used := make(map[string]bool)
 	days := make(map[int]int)
+	withdrawnSoFar := 0
 	for _, i := range order {
 		if len(picks) == n {
 			break
@@ -341,8 +345,10 @@ func hrPeriodPicks(payday time.Time, exclude map[int]bool) []hrPick {
 			}
 		}
 		// A few requests are withdrawn by the employee before authorisation
-		// completes; real registers are not one long success story.
-		if pick.approve > pick.pending+1 && r.next()%8 == 0 {
+		// completes; real registers are not one long success story, but
+		// attrition never dominates a whole period either.
+		if withdrawnSoFar < 2 && pick.approve > pick.pending+1 && r.next()%uint64(withdrawRate) == 0 {
+			withdrawnSoFar++
 			pick.withdraw = pick.pending + 1
 			if pick.approve > pick.pending+2 && r.next()%2 == 0 {
 				pick.withdraw = pick.pending + 2

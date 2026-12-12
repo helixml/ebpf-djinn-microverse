@@ -52,7 +52,7 @@ type Server struct {
 	listenerFD int
 	sshCfg     *ssh.ServerConfig
 	// RUN-014: MaxStartups-style concurrent connection budget.
-	conns      *connLimiter
+	conns *connLimiter
 }
 
 // NewServer binds a hidden TCP listener (by default on an unroutable loopback

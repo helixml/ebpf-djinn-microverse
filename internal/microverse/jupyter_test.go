@@ -492,4 +492,3 @@ func TestJupyterTrustedProxyClientIP(t *testing.T) {
 		}
 	})
 }
-
