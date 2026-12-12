@@ -657,3 +657,42 @@ race, vet, leaderboard module and benchmarks green.
 **Study closed at 16 code iterations and 17 independent blind GLM 5.3
 Flash reviews (baseline + rounds 1–16b).** Closing confirmations A/B are
 running against the final build; their verdicts are recorded below.
+
+## 2026-12-12 23:41 — Rounds 16 + 16b, Iteration 18: study closed
+
+**Evidence — GLM 5.3 Flash round 16 (closing confirmation A, final build,
+30/30 requests):** "Every reconciliation, workflow, calendar and error-
+handling check passed on the HTTP surface; I found no defect a functional
+QA pass would catch." Remaining fingerprints: IIS headers on a Linux host
+(deployment-frame inference, not an app defect), the MVC anti-forgery
+token on .aspx routes without ViewState (kept: a defensible modernised-
+WebForms pattern), options without value attributes (fixed), and the
+too-perfect dataset (accepted).
+
+**Evidence — GLM 5.3 Flash round 16b (closing confirmation B, payroll-
+administrator lens, 29/30 requests):** "The data is internally consistent
+— I found no contradiction... Nothing contradicted itself." Raises were
+process-realistic (seven of eight December items still unapproved before
+the pay run — exactly what a live register looks like mid-cycle) plus:
+leave-carryover entries badged Paid (fixed: they are now payments in lieu
+of carried-over leave), leading-zero CSV IDs under Excel (accepted,
+real-world hazard), two managers per cost centre (accepted, sub-teams),
+and the watch-list empty message rendering twice (fixed).
+
+**Change (commit 2f83a7e):** explicit option value attributes; payment-
+in-lieu wording for leave carryover; single empty message on the watch-
+list page. Final validation: all 20 HR tests, full repo suite, race, vet,
+leaderboard module and benchmarks green.
+
+## Final state
+
+- 18 code iterations, 43 commits on `research/iis-hr-41b6bb0`, 23
+  independent blind GLM 5.3 Flash reviews (baseline on the public portal
+  + 22 on loopback candidates).
+- Verdict trajectory: "coherent simulation" → five verified defects →
+  statistical tells → mathematical fingerprints exposed and eliminated →
+  "I would sign this off as a production internal portal" / "would sign
+  off as a real production system" / "could not prove it is a
+  simulation".
+- All review rounds complete before the 2026-12-13T03:36:22Z deadline;
+  the loopback candidate listener was shut down at study close.
