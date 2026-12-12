@@ -312,6 +312,8 @@ func TestIISQueryRobustness(t *testing.T) {
 	}{
 		{"/Requests.aspx?month=2026-13", 200, true, ""},
 		{"/Requests.aspx?month=9999-99", 200, true, ""},
+		{"/Requests.aspx?month=banana", 400, false, ""},
+		{"/Requests.aspx?month=2026-1", 400, false, ""},
 		{"/Requests.aspx?status=Bogus", 200, true, ""},
 		{"/Requests.aspx?q=%20%20", 200, false, "63 records"},                       // whitespace-only query is no filter
 		{"/Requests.aspx?page=2147483647", 200, false, "61&ndash;63 of 63 records"}, // clamps to last page

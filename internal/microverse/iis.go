@@ -259,11 +259,19 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		data.Status = r.FormValue("status")
+		if m := r.FormValue("month"); m != "" {
+			// Well-formed but unknown periods filter to nothing; malformed
+			// ones are rejected like any other bad request.
+			if len(m) != 7 || m[4] != '-' || !hrAllDigits(m[:4]) || !hrAllDigits(m[5:]) {
+				iisError(w, 400, "Bad Request")
+				return
+			}
+			data.Month = m
+		}
 	}
 	entries, runs := hrRegister(now, payday)
 	data.Runs = runs
 	data.Current = payday.Format("2006-01")
-	data.Month = r.FormValue("month")
 	for _, c := range entries {
 		if action == "requests" || action == "export" {
 			if data.Month != "" && c.Pay.Format("2006-01") != data.Month {
@@ -454,6 +462,15 @@ func hrPayday(year int, month time.Month) time.Time {
 }
 
 const hrPageSize = 20
+
+func hrAllDigits(s string) bool {
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return len(s) > 0
+}
 
 func hrListURL(query, status, month string, page int) string {
 	v := url.Values{}
