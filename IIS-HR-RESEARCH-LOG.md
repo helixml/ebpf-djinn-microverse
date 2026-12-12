@@ -147,6 +147,36 @@ before acting, then:
 paid-split across 2026–2029), `TestHRSeasons`. Race-clean, full suite +
 leaderboard module (separate go.mod) vet/test clean.
 
+## 2026-12-12 21:20 — Rounds 4 + 4b, Iteration 6: data traps and finish
+
+**Evidence — GLM 5.3 Flash round 4 (QA lens, commit 9f8a683 build, 35/35
+requests):** verdict "Yes — this behaves like a real production system";
+every reconciliation passed (73 = 59 paid + 5 withdrawn + 9 live; every
+month's CSV matches the reports table); pay-date rule, cut-off, watch-list,
+withdrawal lifecycle all confirmed. Soft tells: withdrawn CSV rows carrying
+a nominal pay date; unexplained sort tiebreak; Paid badge reusing approved
+styling; archive "too clean" (no corrections of past runs).
+
+**Evidence — GLM 5.3 Flash round 4b (new-administrator lens, 30/30
+requests):** "behaves like a real production system in structure... I would
+not yet certify it" — two real traps: (1) withdrawn items' CSV pay date
+contradicts the detail page's "Not applicable" ("reads as money due");
+(2) register and handover exports share one today-dated filename and
+overwrite each other. Also: no date column in the list (sort opacity),
+detail h1 is just the change type, "Paid" visually identical to "Approved",
+December pay date unlabelled, handover excludes non-approved items (stated
+on the page — correct semantics).
+
+**Change (commit 959ba7d):** withdrawn rows export with an empty pay date;
+export filenames reflect the filter (StaffChanges-2026-12-Approved.csv);
+distinct Paid badge; detail heading carries the reference; Received column
+in the register table; pay date stated on reports; arrears/backpay
+instructions added to the roster so the archive contains corrections of
+past runs. Golden re-pinned (Dec 12: 72 entries — 8 open 2/2/4/0, 60 paid +
+4 withdrawn closed; December closes 10 paid).
+
+
+
 ## 2026-12-12 21:10 — Rounds 3 + 3b, Iteration 5: pending visibility & UX
 
 **Evidence — GLM 5.3 Flash round 3 (QA lens, commit 5c6dcdb build, 34/35
