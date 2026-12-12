@@ -389,13 +389,24 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if action == "export" {
-		h.Set("Content-Disposition", `attachment; filename="StaffChanges-`+now.Format("20060102")+`.csv"`)
+		name := "StaffChanges-" + now.Format("20060102")
+		if data.Month != "" {
+			name = "StaffChanges-" + data.Month
+		}
+		if data.Status != "" {
+			name += "-" + strings.ReplaceAll(data.Status, " ", "-")
+		}
+		h.Set("Content-Disposition", `attachment; filename="`+name+`.csv"`)
 		h.Set("Content-Type", "text/csv; charset=utf-8")
 		out := csv.NewWriter(w)
 		out.UseCRLF = true
 		out.Write([]string{"Reference", "Employee", "Department", "Office", "Change", "Status", "Received", "Payroll ID", "Manager", "Cost centre", "Instruction", "Pay date"})
 		for _, c := range data.Rows {
-			out.Write([]string{"HR-" + c.ID, c.Name, c.Team, c.Office, c.Change, c.Status, c.Logged.Format("2006-01-02"), c.Employee, c.Manager, c.CostCentre, c.ChangeDetail, c.Pay.Format("2006-01-02")})
+			pay := c.Pay.Format("2006-01-02")
+			if c.Status == "Withdrawn" {
+				pay = "" // withdrawn requests never reach a pay run
+			}
+			out.Write([]string{"HR-" + c.ID, c.Name, c.Team, c.Office, c.Change, c.Status, c.Logged.Format("2006-01-02"), c.Employee, c.Manager, c.CostCentre, c.ChangeDetail, pay})
 		}
 		out.Flush()
 		return

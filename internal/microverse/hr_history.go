@@ -31,6 +31,9 @@ type hrEntry struct {
 	PendingDays, ApproveDays, WithdrawDays int
 }
 
+// Received renders the received date for templates.
+func (e hrEntry) Received() string { return e.Logged.Format("02 Jan 2006") }
+
 type hrTemplate struct {
 	emp, name, team, office, manager, centre, change string
 	// detail may hold one %d verb; nlo..nhi is the range it is drawn from.
@@ -146,6 +149,11 @@ var hrRoster = []hrTemplate{
 	{"14185", "Marta Nowak", "Finance", "London", "Priya Patel", "FIN-118", "Training reimbursement", "Reimburse AML refresher course, GBP 130", 0, 0, false, ""},
 	{"14348", "Dara O'Neill", "Sales", "London", "Louise Webb", "SAL-202", "Contract extension", "Extend probation by one month", 0, 0, false, ""},
 	{"14402", "Ffion Hughes", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Allowance adjustment", "Add language skills allowance, GBP 35 per month", 0, 0, false, ""},
+	{"07184", "Marcus Reed", "Sales", "London", "Louise Webb", "SAL-202", "Arrears payment", "September payroll underpayment, GBP 51.20", 0, 0, false, ""},
+	{"13208", "Gemma Pike", "Operations", "Leeds", "J. Harding", "OPS-210", "Backpay", "Grading change backpay to 01 April, GBP 214", 0, 0, false, ""},
+	{"06511", "Leila Atkins", "Facilities", "Leeds", "S. Evans", "FAC-167", "Arrears payment", "Missed overtime from the August run, GBP 76.10", 0, 0, false, ""},
+	{"12877", "Freya Dawson", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Backpay", "Contract uplift backpay from 01 October, GBP 168.45", 0, 0, false, ""},
+	{"09771", "Robin Ellis", "Engineering", "Bristol", "Gavin Woods", "ENG-410", "Arrears payment", "On-call callout omitted from the May run, GBP 45", 0, 0, false, ""},
 }
 
 const (
