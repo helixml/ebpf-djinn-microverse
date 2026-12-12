@@ -180,8 +180,13 @@ func hrIsBusinessDay(t time.Time) bool {
 	return !hrIsBankHoliday(t)
 }
 
-// hrEaster is the anonymous Gregorian computus.
+// hrEaster is the anonymous Gregorian computus, cached per year.
+var hrEasterCache = map[int]time.Time{}
+
 func hrEaster(year int) time.Time {
+	if e, ok := hrEasterCache[year]; ok {
+		return e
+	}
 	a := year % 19
 	b := year / 100
 	c := year % 100
@@ -194,7 +199,9 @@ func hrEaster(year int) time.Time {
 	k := c % 4
 	l := (32 + 2*e + 2*i - h - k) % 7
 	m := (a + 11*h + 22*l) / 451
-	return time.Date(year, time.Month((h+l-7*m+114)/31), ((h+l-7*m+114)%31)+1, 0, 0, 0, 0, time.UTC)
+	easter := time.Date(year, time.Month((h+l-7*m+114)/31), ((h+l-7*m+114)%31)+1, 0, 0, 0, 0, time.UTC)
+	hrEasterCache[year] = easter
+	return easter
 }
 
 // hrIsBankHoliday reports England and Wales bank holidays.
