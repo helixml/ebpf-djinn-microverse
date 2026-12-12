@@ -520,3 +520,27 @@ same-day pairs (tie assignment now groups by reference date), and a
 1-business-day lag almost never produces a visible inversion (lags are
 now 2–3 days). Golden re-pinned (Dec 12: 63 entries — 8 open 3/4/1/0,
 50 paid + 5 withdrawn closed; one inversion visible in the window).
+
+## 2026-12-12 22:46 — Round 11 + Iteration 13: watch-list page, batch time, shared-sequence note
+
+**Evidence — GLM 5.3 Flash round 11 (final forensics verdict, commit 6ebc9e4
+build, 34/35 requests):** "In breadth, yes — one of the more coherent
+simulations I have reviewed... a casual auditor would pass it." All
+count/calendar/lifecycle surfaces reconciled; timestamps clean; local ref
+rates varied 1.6–2.3/day with one detected inversion. Remaining findings:
+reference series still reads affine overall (~1.9/day, 5.97 numbers per
+visible record, "primary fingerprint"); zero weekend/out-of-hours activity;
+9/9 sampled approvals by the line manager (deputies exist but were not
+sampled); pay-run timestamps scattered rather than batch-like; watch list
+a dead end (/Watchlist.aspx 404, flagged for the third time); CSP too
+modern for the impersonated stack.
+
+**Change (commit c130267):** /Watchlist.aspx with a navigation entry,
+record table and empty state (plus a link from the Overview section); the
+closed-periods note states that references come from the shared HR case
+sequence so the gap ratio is policy rather than mystery; every pay event
+is stamped 09:00 like a scheduled morning batch. Accepted and logged:
+weekend-free activity (payroll-office model), residual ref affineness
+(the series is a function of date by design; the note explains the gap
+ratio), cross-employee standard-scheme texts, modern security headers on
+an old stack (defensive decoy choice).
