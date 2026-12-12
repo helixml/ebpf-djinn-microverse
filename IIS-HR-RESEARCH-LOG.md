@@ -147,6 +147,42 @@ before acting, then:
 paid-split across 2026–2029), `TestHRSeasons`. Race-clean, full suite +
 leaderboard module (separate go.mod) vet/test clean.
 
+## 2026-12-12 20:58 — Round 2 results + Iteration 4: attrition & variance
+
+**Evidence — GLM 5.3 Flash round 2 (blind, loopback candidate @8086, commit
+ec44b1b build, 35/35 requests, finished ~20:55Z):** everything mechanical
+reconciled — tiles/reports/CSV/archive/pagination all cross-check, pay-date
+calendar praised ("coherent 25th-or-preceding-Friday rule"), business days
+and bank holidays dodged, entity consistency (payroll IDs, managers, cost
+centres) confirmed, retention boundary matches the stated policy, form
+flows and state echo correct. Round-1 defects D1–D5 all gone.
+
+**Concrete findings:**
+
+- F1 "Sent for authorisation" and "Approved for payroll" both owned by the
+  line manager (self-authorisation, 4/4 sampled).
+- F2 HR-9546 approved and paid the same day.
+- F3 Cookie-less watch POST "returns 303 with no effect".
+- F4 Out-of-range page silently clamps.
+- F5 Zero rejections/withdrawals/cancellations in seven months — no attrition.
+- F6 Flat 8–11 records/month, no seasonal shape.
+
+**Verification before acting:** F3 NOT reproducible — my curl shows a
+cookie-less POST correctly returns 400 (token is HMAC-bound to the session;
+their 303 was a jar artifact on their side). F4 is a deliberate grid-style
+clamp (accepted, logged). F1, F2, F5, F6 confirmed in code and fixed.
+
+**Change (commit 5c6dcdb):** "Sent for authorisation" now owned by team
+administration (manager only approves); approvals complete at least one
+business day before the pay run; withdrawn lifecycle — a deterministic
+minority of cases are withdrawn by the employee between sent and approval
+("Change withdrawn" history row owned by the employee, Withdrawn
+status/filter/badge/tile, per-period withdrawn counts on reports so every
+view still reconciles, closed withdrawn cases stay withdrawn at rollover);
+monthly intake 6–14 with January/April uplift and December dip. Golden
+re-pinned (Dec 12: 74 entries — 10 open 0/3/6/1, 59 paid + 5 withdrawn
+closed, Sep 3 withdrawals, Jul 14 vs Aug 6 intake).
+
 ## 2026-12-12 20:48 — Iteration 3: accessibility + performance evidence
 
 **Change (commit 35be2e0):** skip-to-content link, `:focus-visible`

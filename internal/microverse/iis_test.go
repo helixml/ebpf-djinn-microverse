@@ -299,6 +299,38 @@ func TestIISTimeTravelHTTP(t *testing.T) {
 	}
 }
 
+// Odd but harmless query values never turn into server errors; malformed
+// ones get a plain 400, the way a real ASP.NET app responds.
+func TestIISQueryRobustness(t *testing.T) {
+	s := hrTestServer(hrGoldenDay)
+	defer s.Close()
+	for _, tc := range []struct {
+		path  string
+		code  int
+		empty bool
+	}{
+		{"/Requests.aspx?month=2026-13", 200, true},
+		{"/Requests.aspx?month=9999-99", 200, true},
+		{"/Requests.aspx?status=Bogus", 200, true},
+		{"/Requests.aspx?q=%20%20", 200, true},
+		{"/Requests.aspx?page=2147483647", 200, true},
+		{"/Requests.aspx?page=99999999999999999999", 400, false},
+		{"/Requests.aspx?month=2026-11&page=abc", 400, false},
+		{"/Requests.aspx?q=" + strings.Repeat("a", 81), 400, false},
+		{"/Export.ashx?q=" + strings.Repeat("a", 81), 400, false},
+	} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest("GET", tc.path, nil)
+		s.ServeHTTP(w, req)
+		if w.Code != tc.code {
+			t.Errorf("%s: expected %d, got %d", tc.path, tc.code, w.Code)
+		}
+		if tc.empty && w.Code == 200 && !strings.Contains(w.Body.String(), "0 records") {
+			t.Errorf("%s: expected empty result set", tc.path)
+		}
+	}
+}
+
 func TestHRArchive(t *testing.T) {
 	now := hrTestClock(hrGoldenDay)()
 	payday := hrCurrentPayday(now)
