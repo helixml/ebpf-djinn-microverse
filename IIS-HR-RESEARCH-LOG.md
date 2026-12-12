@@ -147,6 +147,40 @@ before acting, then:
 paid-split across 2026–2029), `TestHRSeasons`. Race-clean, full suite +
 leaderboard module (separate go.mod) vet/test clean.
 
+## 2026-12-12 21:10 — Rounds 3 + 3b, Iteration 5: pending visibility & UX
+
+**Evidence — GLM 5.3 Flash round 3 (QA lens, commit 5c6dcdb build, 34/35
+requests):** verdict flipped positive — "within the black-box surface, this
+behaves like a real production payroll-reporting app"; all count/calendar/
+workflow/watch-list checks passed; the May-received/June-period boundary and
+withdrawn-with-pay-date semantics called out as conventions "a fake would
+usually get wrong". Soft tells: implausibly perfect reconciliation;
+"Pending review" empty for months; cut-off stated on a Saturday; silent
+page clamping; plain IIS 404; no watch-list confirmation.
+
+**Evidence — GLM 5.3 Flash round 3b (data-analyst lens, 23/30 requests):**
+"consistency: exemplary — every one of ~20 cross-checks passed exactly";
+identifier/entity/calendar checks all passed. Concerns: no structured
+amount column anywhere (not reconciliation-grade); withdrawn items keep a
+pay date; zero pending and zero rejections; distribution too smooth (≤2
+changes per employee, low variance); two pension corrections both "from
+March".
+
+**Triage:** pending-emptiness, Saturday cut-off wording, missing
+confirmation, and withdrawn pay-date ambiguity — confirmed, fixed
+(iteration 5, commit 9f8a683): documentation window 1–3 business days
+(pending now visible on ordinary days), "changes logged up to {last
+business day}", watch-list POST redirects with a confirmation notice,
+withdrawn requests show pay date "Not applicable — withdrawn before the
+pay run". Not reproducible/accepted: page clamping (grid-style, authentic),
+IIS 404 style (authentic), ≤2 changes per employee (roster breadth),
+"from March" backdated corrections (realistic), mixed manager name formats
+(per-person consistent). Remaining work: structured Amount column, a
+Rejected outcome, employee directory.
+
+Golden re-pinned (Dec 12: 73 entries — 9 open 1/5/3/0, 59 paid + 5
+withdrawn closed; December closes 9 paid + 1 withdrawn).
+
 ## 2026-12-12 20:58 — Round 2 results + Iteration 4: attrition & variance
 
 **Evidence — GLM 5.3 Flash round 2 (blind, loopback candidate @8086, commit
