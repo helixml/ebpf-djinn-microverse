@@ -335,6 +335,53 @@ func TestIISQueryRobustness(t *testing.T) {
 	}
 }
 
+// Every day for a year: nothing already shown ever mutates or disappears
+// except via retention, statuses only move forward, and new cases only
+// appear with fresh received dates.
+func TestHRYearLongContinuity(t *testing.T) {
+	start, _ := time.Parse("2006-01-02", "2026-06-01")
+	type snapshot map[string]hrEntry
+	take := func(day time.Time) snapshot {
+		entries, _ := hrRegister(day, hrCurrentPayday(day))
+		snap := make(snapshot, len(entries))
+		for _, e := range entries {
+			snap[e.ID] = e
+		}
+		return snap
+	}
+	previous := take(start)
+	for day := start.AddDate(0, 0, 1); day.Before(start.AddDate(1, 0, 0)); day = day.AddDate(0, 0, 1) {
+		current := take(day)
+		for id, e := range previous {
+			n, ok := current[id]
+			if !ok {
+				// Only retention can drop a case: its pay period must be
+				// older than the six closed periods now visible.
+				oldest := hrCurrentPayday(day)
+				for i := 0; i < hrClosedPeriods; i++ {
+					oldest = hrPayday(oldest.Year(), oldest.Month()-1)
+				}
+				if !e.Pay.Before(oldest) {
+					t.Fatalf("%s: HR-%s vanished outside retention (pay %s, oldest visible %s)", day.Format("2006-01-02"), id, e.Pay, oldest)
+				}
+				continue
+			}
+			if n.Logged != e.Logged || n.Pay != e.Pay || n.Name != e.Name || n.ChangeDetail != e.ChangeDetail {
+				t.Fatalf("%s: HR-%s mutated after being shown", day.Format("2006-01-02"), id)
+			}
+			if hrStatusRank(n.Status) < hrStatusRank(e.Status) {
+				t.Fatalf("%s: HR-%s moved backwards %s -> %s", day.Format("2006-01-02"), id, e.Status, n.Status)
+			}
+		}
+		for id, e := range current {
+			if _, ok := previous[id]; !ok && !e.Logged.After(day.AddDate(0, 0, -1)) {
+				t.Fatalf("%s: HR-%s appeared with stale received date %s", day.Format("2006-01-02"), id, e.Logged)
+			}
+		}
+		previous = current
+	}
+}
+
 func TestHRArchive(t *testing.T) {
 	now := hrTestClock(hrGoldenDay)()
 	payday := hrCurrentPayday(now)
