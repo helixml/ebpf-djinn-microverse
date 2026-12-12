@@ -468,3 +468,31 @@ etc.). Golden re-pinned (Dec 12: 64 entries — 9 open 3/4/1/1, 50 paid + 5
 withdrawn closed; October holds two same-day withdrawals; newest ref
 HR-10019 — the counter crossed 10 000 like a long-running system).
 Benchmarks: requests page 813µs after numeric holiday checks.
+
+## 2026-12-12 22:20 — Round 9 + Iteration 11: event-driven counter, managers, latencies
+
+**Evidence — GLM 5.3 Flash round 9 (forensics verification, commit 26d102d
+build, 35/35 requests):** iteration-10 fixes all confirmed — zero weekend
+or bank-holiday activity, zero time-of-day echoes ("the echo dissolves in
+the larger sample"), approver census found six distinct approvers,
+arrears all backward-pointing, every count still reconciling. New finds,
+all verified in code:
+
+- F1 (called "disqualifying"): references fit a straight line — slope
+  3.23/calendar-day, R²=0.9993, residuals ±10 over 6.5 months. My daily
+  noise averaged out; real intake has weekly waves, silent weekends,
+  month-end bursts.
+- F2 one eternal line manager per department (16 Sales records all under
+  the same name).
+- F3 the shared weekend-rota scheme repeated an identical volume ("4
+  rotations at GBP 150") for two engineers (span exhaustion in the
+  volume-dedup window).
+- F4 approval latencies confined to a smooth 1–7 day band.
+
+**Change (commit 1292a50):** event-driven reference counter — per-week hot/
+quiet multiplier, near-silent weekends, burst days, memoised per day
+(pages back to 660µs); second line manager per department assigned per
+employee (full names throughout); approval latencies from same-day
+fast-tracks to multi-week chases; weekend-rota volume span widened. Golden
+re-pinned (Dec 12: 63 entries — 8 open 2/4/2/0, 49 paid + 6 withdrawn
+closed; two multi-week chases visible in the open period).
