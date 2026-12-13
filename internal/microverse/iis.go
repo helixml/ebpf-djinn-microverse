@@ -227,11 +227,12 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Month, Current                     string
 		Item                               *hrEntry
 		Pending, Waiting, Approved         int
-		Withdrawn                          int
+		Withdrawn, Rejected                int
 		State                              string
 		Saved                              map[string]bool
 		Effective                          string
-		WithdrawnOn                        string
+		WithdrawnOn, RejectedOn            string
+		Amount                             string
 		Flash                              string
 		From, To, Total                    int
 		PrevURL, NextURL                   string
@@ -288,6 +289,8 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				data.Pending++
 			case "Withdrawn":
 				data.Withdrawn++
+			case "Rejected":
+				data.Rejected++
 			default:
 				data.Waiting++
 			}
@@ -306,6 +309,10 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if c.WithdrawDays > 0 {
 				data.WithdrawnOn = hrAddBusinessDays(c.Logged, c.WithdrawDays).Format("02 Jan 2006") + ", " + hrEventTime(c.ID, 4)
 			}
+			if c.RejectDays > 0 {
+				data.RejectedOn = hrAddBusinessDays(c.Logged, c.RejectDays).Format("02 Jan 2006") + ", " + hrEventTime(c.ID, 5)
+			}
+			data.Amount = hrAmount(c.ChangeDetail, c.Employee)
 			switch r.FormValue("watch") {
 			case "added":
 				data.Flash = "HR-" + c.ID + " added to your watch list."
@@ -436,13 +443,13 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.Set("Content-Type", "text/csv; charset=utf-8")
 		out := csv.NewWriter(w)
 		out.UseCRLF = true
-		out.Write([]string{"Reference", "Employee", "Department", "Office", "Change", "Status", "Received", "Payroll ID", "Manager", "Cost centre", "Instruction", "Pay period", "Pay date"})
+		out.Write([]string{"Reference", "Employee", "Department", "Office", "Change", "Status", "Received", "Payroll ID", "Manager", "Cost centre", "Instruction", "Amount (GBP)", "Pay period", "Pay date"})
 		for _, c := range data.Rows {
 			pay := c.Pay.Format("2006-01-02")
-			if c.Status == "Withdrawn" {
-				pay = "" // withdrawn requests never reach a pay run
+			if c.Status == "Withdrawn" || c.Status == "Rejected" {
+				pay = "" // requests that never reach a pay run carry no pay date
 			}
-			out.Write([]string{"HR-" + c.ID, c.Name, c.Team, c.Office, c.Change, c.Status, c.Logged.Format("2006-01-02"), c.Employee, c.Manager, c.CostCentre, c.ChangeDetail, c.Pay.Format("2006-01"), pay})
+			out.Write([]string{"HR-" + c.ID, c.Name, c.Team, c.Office, c.Change, c.Status, c.Logged.Format("2006-01-02"), c.Employee, c.Manager, c.CostCentre, c.ChangeDetail, hrAmount(c.ChangeDetail, c.Employee), c.Pay.Format("2006-01"), pay})
 		}
 		out.Flush()
 		return

@@ -3,6 +3,8 @@ package microverse
 import (
 	"fmt"
 	"hash/fnv"
+	"math"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,6 +25,7 @@ type hrRun struct {
 	Date      string
 	Count     int
 	Withdrawn int
+	Rejected  int
 }
 type hrEntry struct {
 	hrCase
@@ -31,9 +34,10 @@ type hrEntry struct {
 	// their deputy when the manager is away.
 	Approver string
 	Deputy   bool
-	// PendingDays, ApproveDays and WithdrawDays are business-day offsets
-	// from Logged; WithdrawDays is zero when the case runs to approval.
-	PendingDays, ApproveDays, WithdrawDays int
+	// PendingDays, ApproveDays, WithdrawDays and RejectDays are business-
+	// day offsets from Logged; WithdrawDays and RejectDays are zero when
+	// the case runs to approval.
+	PendingDays, ApproveDays, WithdrawDays, RejectDays int
 }
 
 // Received renders the received date for templates.
@@ -66,7 +70,7 @@ var hrRoster = []hrTemplate{
 	{"11742", "Rowan Kemp", "Facilities", "Leeds", "Aisha Benning", "FAC-167", "Overtime", "Building access cover, %d hours at standard rate", 4, 9, true, "", 0},
 	{"10498", "Rhys Morgan", "Facilities", "Leeds", "Sofia Evans", "FAC-167", "Overtime", "Snow gritting callout, %d hours at premium rate", 2, 6, true, "11,12,1,2", 0},
 	{"06511", "Leila Atkins", "Facilities", "Leeds", "Brendan Nkemelu", "FAC-167", "Overtime", "Deep clean weekend, %d hours at time and a half", 5, 9, true, "", 0},
-	{"07923", "Grace Miller", "Operations", "Leeds", "Priya Sutton", "OPS-210", "Shift premium", "Twilight shift supplement for %d shifts", 8, 16, true, "", 0},
+	{"07923", "Grace Miller", "Operations", "Leeds", "Priya Sutton", "OPS-210", "Shift premium", "Twilight shift supplement, %d shifts at GBP 12 per shift", 8, 16, true, "", 0},
 	{"07758", "Tom Fletcher", "Operations", "Leeds", "James Harding", "OPS-210", "Shift premium", "Night shift supplement for %d shifts at GBP 22 per shift", 6, 14, true, "", 0},
 	{"09276", "Sara Khan", "Operations", "Leeds", "Priya Sutton", "OPS-210", "Overtime", "Peak period cover, %d hours at time and a quarter", 6, 12, true, "", 0},
 	{"08210", "Neal Morris", "Sales", "London", "Louise Webb", "SAL-202", "Commission adjustment", "Quarterly commission reconciliation, additional GBP %d", 120, 480, true, "", 0},
@@ -103,7 +107,7 @@ var hrRoster = []hrTemplate{
 	{"12806", "Theo Walsh", "Engineering", "Bristol", "Raphael Adeyemi", "ENG-418", "Hours amendment", "Move to 9-day fortnight, 40 hours", 0, 0, false, "", 0},
 	{"12877", "Freya Dawson", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Allowance adjustment", "Add home working allowance, GBP 26 per month", 0, 0, false, "", 0},
 	{"12930", "Mohammed Aslam", "Finance", "London", "Claire Fontaine", "FIN-118", "Professional subscription", "Reimburse CIMA membership, GBP 142", 0, 0, false, "", 0},
-	{"12988", "Isla MacLeod", "Operations", "Leeds", "James Harding", "OPS-210", "Shift premium", "Acting shift supervisor premium, 12 shifts at GBP 18", 0, 0, false, "", 0},
+	{"12988", "Isla MacLeod", "Operations", "Leeds", "James Harding", "OPS-210", "Shift premium", "Acting shift supervisor premium, 12 shifts at GBP 18 per shift", 0, 0, false, "", 0},
 	{"13042", "Dmitri Volkov", "Sales", "London", "Devi Anand", "SAL-202", "Allowance adjustment", "Increase car allowance to GBP 325 per month", 0, 0, false, "", 0},
 	{"13097", "Charlotte Vane", "Finance", "London", "Priya Patel", "FIN-118", "Contract extension", "Extend audit support cover by two months", 0, 0, false, "", 0},
 	{"13153", "Samuel Osei-Twum", "Engineering", "Bristol", "Gavin Woods", "ENG-410", "Overtime", "Commissioning weekend, 9 hours at time and a half", 0, 0, false, "", 0},
@@ -118,7 +122,7 @@ var hrRoster = []hrTemplate{
 	{"13642", "Bianca Silva", "Sales", "London", "Devi Anand", "SAL-202", "Contract extension", "Extend probation by two months", 0, 0, false, "", 0},
 	{"13697", "Rory Quinn", "Engineering", "Bristol", "Gavin Woods", "ENG-410", "Training reimbursement", "Reimburse working-at-height course, GBP 210", 0, 0, false, "", 0},
 	{"13751", "Amara Nwosu", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Contract extension", "Extend temporary cover by six weeks", 0, 0, false, "", 0},
-	{"13805", "Viktor Malek", "Operations", "Leeds", "Priya Sutton", "OPS-210", "Shift premium", "Cover supervisor premium, 8 shifts at GBP 15", 0, 0, false, "", 0},
+	{"13805", "Viktor Malek", "Operations", "Leeds", "Priya Sutton", "OPS-210", "Shift premium", "Cover supervisor premium, 8 shifts at GBP 15 per shift", 0, 0, false, "", 0},
 	{"13860", "Elodie Laurent", "Finance", "Bristol", "Priya Patel", "FIN-140", "Professional subscription", "Reimburse AAT membership, GBP 92", 0, 0, false, "", 0},
 	{"13914", "Jonas Weber", "Engineering", "Bristol", "Raphael Adeyemi", "ENG-418", "Relocation support", "Relocation allowance final instalment, GBP 400", 0, 0, false, "", 0},
 	{"13969", "Sarah Boyle", "Sales", "London", "Louise Webb", "SAL-202", "Bonus adjustment", "Spot bonus for Q3 campaign, GBP 250", 0, 0, false, "10,11,12,1,2", 0},
@@ -126,7 +130,7 @@ var hrRoster = []hrTemplate{
 	{"14076", "Delphine Osei", "Customer Support", "Bristol", "Nadia Whitfield", "CS-026", "Grading change", "Move to senior agent grade 3", 0, 0, false, "", 0},
 	{"14130", "Hugo Bramley", "Facilities", "Leeds", "Brendan Nkemelu", "FAC-167", "Overtime", "Summer shutdown reconfiguration, 12 hours at time and a half", 0, 0, false, "6,7", 0},
 	{"14185", "Marta Nowak", "Finance", "London", "Priya Patel", "FIN-118", "Hours amendment", "Compressed hours, 37.5 over four days", 0, 0, false, "", 0},
-	{"14239", "Kofi Mensah", "Engineering", "Bristol", "Gavin Woods", "ENG-410", "On call", "Out-of-hours incident standby, 2 weekends at GBP 160", 0, 0, false, "", 0},
+	{"14239", "Kofi Mensah", "Engineering", "Bristol", "Gavin Woods", "ENG-410", "On call", "Out-of-hours incident standby, 2 weekends at GBP 160 per weekend", 0, 0, false, "", 0},
 	{"14294", "Ingrid Solberg", "Operations", "Leeds", "Priya Sutton", "OPS-210", "Travel reimbursement", "Reimburse safety boot allowance, GBP 75", 0, 0, false, "", 0},
 	{"14348", "Dara O'Neill", "Sales", "London", "Devi Anand", "SAL-202", "Allowance adjustment", "Remove car allowance on company vehicle transfer", 0, 0, false, "", 0},
 	{"14402", "Ffion Hughes", "Customer Support", "Bristol", "Amir Roy", "CS-026", "Leave carryover", "Payment in lieu of 2 days carried over", 0, 0, false, "", 0},
@@ -324,8 +328,9 @@ type hrPick struct {
 	// registered, so reference order occasionally inverts like real
 	// multi-administrator intake.
 	refLag int
-	// pending, approve and withdraw are business-day offsets from received.
-	pending, approve, withdraw int
+	// pending, approve, withdraw and reject are business-day offsets from
+	// received; withdraw and reject are zero when unused.
+	pending, approve, withdraw, reject int
 }
 
 func hrInSeason(t hrTemplate, months map[time.Month]bool) bool {
@@ -373,7 +378,7 @@ func hrPeriodPicks(payday time.Time, exclude map[int]bool) []hrPick {
 	used := make(map[string]bool)
 	days := make(map[int]int)
 	refDates := map[time.Time]int{}
-	withdrawnSoFar := 0
+	withdrawnSoFar, rejectedSoFar := 0, 0
 	for _, i := range order {
 		if len(picks) == n {
 			break
@@ -428,6 +433,14 @@ func hrPeriodPicks(payday time.Time, exclude map[int]bool) []hrPick {
 			pick.withdraw = pick.pending + 1
 			if pick.approve > pick.pending+2 && r.next()%2 == 0 {
 				pick.withdraw = pick.pending + 2
+			}
+		} else if rejectedSoFar < 1 && pick.approve > pick.pending+1 && r.next()%12 == 0 {
+			// The occasional request is refused at authorisation; not every
+			// pipeline ends in a payment.
+			rejectedSoFar++
+			pick.reject = pick.pending + 1
+			if pick.approve > pick.pending+2 && r.next()%3 == 0 {
+				pick.reject = pick.pending + 2
 			}
 		}
 		pick.deputy = r.next()%6 == 0
@@ -498,6 +511,72 @@ func hrRefFor(received time.Time, tie int) string {
 	return strconv.Itoa(hrRefBase + hrRefCum[days] + tie)
 }
 
+// hrAmountPence derives the payment in pence implied by a resolved
+// instruction. Explicit figures are taken literally; hours and days are
+// priced from the employee's pay band, which is stable per payroll ID.
+// Zero means no money moves.
+var (
+	hrPerUnit  = regexp.MustCompile(`(\d+) \w+ at GBP (\d+(?:\.\d+)?) per \w+`)
+	hrPlainGBP = regexp.MustCompile(`GBP (\d+(?:\.\d{2})?)`)
+	hrHoursFig = regexp.MustCompile(`(\d+(?:\.\d+)?) hours`)
+	hrDaysFig  = regexp.MustCompile(`(\d+) days`)
+)
+
+// Standard hourly and daily rates by pay band.
+var (
+	hrHourlyBands = []int64{1250, 1380, 1500, 1675, 1850}
+	hrDailyBands  = []int64{9600, 11250, 12900, 14500}
+)
+
+func hrBand(payrollID string, bands []int64) int64 {
+	h := fnv.New32a()
+	h.Write([]byte(payrollID))
+	return bands[h.Sum32()%uint32(len(bands))]
+}
+
+func hrAmountPence(detail, payrollID string) int64 {
+	if m := hrPerUnit.FindStringSubmatch(detail); m != nil {
+		n, _ := strconv.Atoi(m[1])
+		rate, _ := strconv.ParseFloat(m[2], 64)
+		return int64(math.Round(float64(n) * rate * 100))
+	}
+	// Hours only carry a payment when the instruction states a rate
+	// qualifier; plain hours amendments move no money.
+	if m := hrHoursFig.FindStringSubmatch(detail); m != nil {
+		mult := 0.0
+		switch {
+		case strings.Contains(detail, "time and a half"), strings.Contains(detail, "premium rate"):
+			mult = 1.5
+		case strings.Contains(detail, "time and a quarter"):
+			mult = 1.25
+		case strings.Contains(detail, "standard rate"):
+			mult = 1.0
+		}
+		if mult > 0 {
+			hours, _ := strconv.ParseFloat(m[1], 64)
+			return int64(math.Round(hours * mult * float64(hrBand(payrollID, hrHourlyBands))))
+		}
+	}
+	if m := hrDaysFig.FindStringSubmatch(detail); m != nil && (strings.Contains(detail, "in lieu") || strings.Contains(detail, "buyout")) {
+		days, _ := strconv.Atoi(m[1])
+		return int64(days) * hrBand(payrollID, hrDailyBands)
+	}
+	if m := hrPlainGBP.FindStringSubmatch(detail); m != nil {
+		v, _ := strconv.ParseFloat(m[1], 64)
+		return int64(math.Round(v * 100))
+	}
+	return 0
+}
+
+// hrAmount renders an amount for display, or "" when no money moves.
+func hrAmount(detail, payrollID string) string {
+	p := hrAmountPence(detail, payrollID)
+	if p == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d.%02d", p/100, p%100)
+}
+
 // hrEventTime renders a stable time-of-day for a history event, the way a
 // real audit trail stamps every action during office hours. Two rounds of
 // avalanche mixing keep unrelated cases — and stages of the same case —
@@ -559,6 +638,7 @@ func hrRegister(now, payday time.Time) ([]hrEntry, []hrRun) {
 	var entries []hrEntry
 	counts := make(map[string]int)
 	withdrawn := make(map[string]int)
+	rejected := make(map[string]int)
 	older, newer := map[int]bool{}, map[int]bool{}
 	oneOffLast := map[int]int{}
 	volumes := map[string]map[int]bool{}
@@ -632,6 +712,9 @@ func hrRegister(now, payday time.Time) ([]hrEntry, []hrRun) {
 			if pick.withdraw > 0 {
 				status = "Withdrawn"
 			}
+			if pick.reject > 0 {
+				status = "Rejected"
+			}
 			if open {
 				age := hrBusinessDays(pick.received, now)
 				status = "Approved"
@@ -644,6 +727,9 @@ func hrRegister(now, payday time.Time) ([]hrEntry, []hrRun) {
 				if pick.withdraw > 0 && age >= pick.withdraw {
 					status = "Withdrawn"
 				}
+				if pick.reject > 0 && age >= pick.reject {
+					status = "Rejected"
+				}
 			}
 			approver := t.manager
 			if pick.deputy {
@@ -653,11 +739,14 @@ func hrRegister(now, payday time.Time) ([]hrEntry, []hrRun) {
 			if m, ok := hrEmployeeManager[t.name]; ok {
 				manager = m
 			}
-			entries = append(entries, hrEntry{hrCase{hrRefFor(hrAddBusinessDays(pick.received, pick.refLag), tie), t.name, t.team, t.office, t.change, status, t.emp, manager, detail, t.centre}, pick.received, p, approver, pick.deputy, pick.pending, pick.approve, pick.withdraw})
+			entries = append(entries, hrEntry{hrCase{hrRefFor(hrAddBusinessDays(pick.received, pick.refLag), tie), t.name, t.team, t.office, t.change, status, t.emp, manager, detail, t.centre}, pick.received, p, approver, pick.deputy, pick.pending, pick.approve, pick.withdraw, pick.reject})
 			if !open {
-				if pick.withdraw > 0 {
+				switch {
+				case pick.withdraw > 0:
 					withdrawn[p.Format("2006-01")]++
-				} else {
+				case pick.reject > 0:
+					rejected[p.Format("2006-01")]++
+				default:
 					counts[p.Format("2006-01")]++
 				}
 			}
@@ -672,7 +761,7 @@ func hrRegister(now, payday time.Time) ([]hrEntry, []hrRun) {
 	runs := make([]hrRun, 0, hrClosedPeriods)
 	for i := len(periods) - 2; i >= firstVisible; i-- {
 		p := periods[i]
-		runs = append(runs, hrRun{p.Format("January 2006"), p.Format("2006-01"), counts[p.Format("2006-01")], withdrawn[p.Format("2006-01")]})
+		runs = append(runs, hrRun{p.Format("January 2006"), p.Format("2006-01"), counts[p.Format("2006-01")], withdrawn[p.Format("2006-01")], rejected[p.Format("2006-01")]})
 	}
 	return entries, runs
 }

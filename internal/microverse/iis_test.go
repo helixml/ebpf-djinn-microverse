@@ -38,21 +38,22 @@ func TestIISPortal(t *testing.T) {
 		status       int
 		want, absent string
 	}{
-		{"/", 200, "HR-9560", "HR-9545"},
-		{"/REQUESTS.aspx?status=Approved", 200, "HR-9544", "HR-9560"},
-		{"/Requests.aspx?q=Leeds", 200, "Leila Atkins", "Nadia Rossi"},
+		{"/", 200, "HR-9558", "HR-9540"},
+		{"/REQUESTS.aspx?status=Approved", 200, "HR-9544", "HR-9558"},
+		{"/Requests.aspx?q=Leeds", 200, "Sara Khan", "Nadia Rossi"},
 		{"/Requests.aspx?q=%3Cscript%3E", 200, "No changes", "<script>"},
-		{"/Requests.aspx?month=2026-11", 200, "HR-9526", "HR-9560"},
-		{"/Requests.aspx?status=Paid&month=2026-11", 200, "Tomasz Kowalski", "Leila Atkins"},
-		{"/Request.aspx?id=9557", 200, "Aisha Rahman", "Leila Atkins"},
-		{"/Request.aspx?id=9526", 200, "Paid in November 2026 payroll", ""},
-		{"/Request.aspx?id=9525", 200, "Change withdrawn", ""},
-		{"/Request.aspx?id=9483", 200, "Reimburse ACCA membership, GBP 164", ""},
+		{"/Requests.aspx?month=2026-11", 200, "HR-9515", "HR-9558"},
+		{"/Requests.aspx?status=Paid&month=2026-11", 200, "Tomasz Kowalski", "Freya Dawson"},
+		{"/Request.aspx?id=9557", 200, "Tara Hughes", "Freya Dawson"},
+		{"/Request.aspx?id=9515", 200, "Paid in November 2026 payroll", ""},
+		{"/Request.aspx?id=9539", 200, "Change rejected", ""},
+		{"/Request.aspx?id=9497", 200, "Change withdrawn", ""},
+		{"/Request.aspx?id=9502", 200, "Reimburse ACCA membership, GBP 164", ""},
 		{"/Reports.aspx", 200, "Payroll handover", ""},
 		{"/Reports.aspx", 200, "Changes paid", ""},
 		{"/Reports.aspx", 200, "Withdrawn this period", ""},
-		{"/Export.ashx?status=Approved", 200, "HR-9544", "HR-9560"},
-		{"/Export.ashx?month=2026-11", 200, "Tomasz Kowalski", "Leila Atkins"},
+		{"/Export.ashx?status=Approved", 200, "HR-9544", "HR-9558"},
+		{"/Export.ashx?month=2026-11", 200, "Tomasz Kowalski", "Freya Dawson"},
 		{"/Request.aspx?id=42", 404, "Return to the overview", ""},
 		{"/web.config", 404, "File or directory not found.", ""},
 	} {
@@ -147,7 +148,7 @@ func TestIISWatchList(t *testing.T) {
 	}
 	// A watched record keeps its reference, dates and history across visits.
 	again := visit(cookie, "")
-	for _, want := range []string{"HR-9557", "Aisha Rahman", "10 Dec 2026", "18 Dec 2026"} {
+	for _, want := range []string{"HR-9557", "Tara Hughes", "10 Dec 2026", "18 Dec 2026"} {
 		if !strings.Contains(again.Body.String(), want) {
 			t.Fatalf("detail page lost %q", want)
 		}
@@ -158,10 +159,10 @@ func TestIISRecordCounts(t *testing.T) {
 	s := hrTestServer(hrGoldenDay)
 	defer s.Close()
 	for _, tc := range []struct{ query, want string }{
-		{"9560", "Showing 1&ndash;1 of 1 record"}, // singular hit
+		{"9541", "Showing 1&ndash;1 of 1 record"}, // singular hit
 		{"zzzqx", "0 records"},                    // no hits
-		{"Leeds", "Showing 1&ndash;19 of 19 records"},
-		{"Operations", "Showing 1&ndash;11 of 11 records"},
+		{"Leeds", "Showing 1&ndash;18 of 18 records"},
+		{"Operations", "Showing 1&ndash;12 of 12 records"},
 	} {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest("GET", "/Requests.aspx?q="+tc.query, nil)
@@ -190,11 +191,11 @@ func TestIISPagination(t *testing.T) {
 		rows       int
 		prev, next bool
 	}{
-		{"/Requests.aspx", "Showing 1&ndash;20 of 63 records", 20, false, true},
-		{"/Requests.aspx?page=2", "Showing 21&ndash;40 of 63 records", 20, true, true},
-		{"/Requests.aspx?page=4", "Showing 61&ndash;63 of 63 records", 3, true, false},
-		{"/Requests.aspx?page=99", "Showing 61&ndash;63 of 63 records", 3, true, false},
-		{"/Requests.aspx?page=2&q=Leeds", "Showing 1&ndash;19 of 19 records", 19, false, false},
+		{"/Requests.aspx", "Showing 1&ndash;20 of 65 records", 20, false, true},
+		{"/Requests.aspx?page=2", "Showing 21&ndash;40 of 65 records", 20, true, true},
+		{"/Requests.aspx?page=4", "Showing 61&ndash;65 of 65 records", 5, true, false},
+		{"/Requests.aspx?page=99", "Showing 61&ndash;65 of 65 records", 5, true, false},
+		{"/Requests.aspx?page=2&q=Leeds", "Showing 1&ndash;18 of 18 records", 18, false, false},
 		{"/Requests.aspx?month=2026-11", "Showing 1&ndash;7 of 7 records", 7, false, false},
 	} {
 		w := get(tc.path)
@@ -213,16 +214,16 @@ func TestIISPagination(t *testing.T) {
 	}
 	// The export always covers the complete filtered set, never a page.
 	w := get("/Export.ashx?q=Leeds&page=3")
-	if w.Code != 200 || strings.Count(w.Body.String(), "\r\n") != 20 { // header + 19 rows
-		t.Errorf("filtered export should hold all 19 rows regardless of page, got %d lines", strings.Count(w.Body.String(), "\r\n"))
+	if w.Code != 200 || strings.Count(w.Body.String(), "\r\n") != 19 { // header + 18 rows
+		t.Errorf("filtered export should hold all 18 rows regardless of page, got %d lines", strings.Count(w.Body.String(), "\r\n"))
 	}
 	// A watched case from beyond page one still appears on the dashboard.
-	first := get("/Request.aspx?id=9184")
+	first := get("/Request.aspx?id=9187")
 	tok := regexp.MustCompile(`name="__RequestVerificationToken" value="([^"]+)"`).FindStringSubmatch(first.Body.String())
 	if len(tok) != 2 {
 		t.Fatal("missing token")
 	}
-	post := httptest.NewRequest("POST", "/Request.aspx?id=9184", strings.NewReader(url.Values{"__RequestVerificationToken": {html.UnescapeString(tok[1])}}.Encode()))
+	post := httptest.NewRequest("POST", "/Request.aspx?id=9187", strings.NewReader(url.Values{"__RequestVerificationToken": {html.UnescapeString(tok[1])}}.Encode()))
 	post.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	if c := first.Result().Cookies(); len(c) > 0 {
 		post.AddCookie(c[0])
@@ -238,7 +239,7 @@ func TestIISPagination(t *testing.T) {
 	homeReq.AddCookie(first.Result().Cookies()[0])
 	home := httptest.NewRecorder()
 	s.ServeHTTP(home, homeReq)
-	if !strings.Contains(home.Body.String(), "My watch list") || !strings.Contains(home.Body.String(), "HR-9184") {
+	if !strings.Contains(home.Body.String(), "My watch list") || !strings.Contains(home.Body.String(), "HR-9187") {
 		t.Error("watched page-3 case missing from dashboard watch list")
 	}
 }
@@ -250,7 +251,7 @@ func hrStatusRank(status string) int {
 		return 0
 	case "Awaiting manager":
 		return 1
-	case "Withdrawn":
+	case "Withdrawn", "Rejected":
 		return 2
 	case "Approved":
 		return 3
@@ -272,15 +273,15 @@ func TestIISTimeTravelHTTP(t *testing.T) {
 		s.ServeHTTP(w, req)
 		return w.Body.String()
 	}
-	day1 := get("/Request.aspx?id=9545")
-	for _, want := range []string{"HR-9545", "Charlotte Vane", "Awaiting manager", "30 Nov 2026"} {
+	day1 := get("/Request.aspx?id=9556")
+	for _, want := range []string{"HR-9556", "William Grant", "Awaiting manager", "07 Dec 2026"} {
 		if !strings.Contains(day1, want) {
 			t.Fatalf("Dec 12 detail lost %q", want)
 		}
 	}
 	s.nowFn = hrTestClock("2026-12-16")
-	day2 := get("/Request.aspx?id=9545")
-	for _, want := range []string{"HR-9545", "30 Nov 2026", "18 Dec 2026"} {
+	day2 := get("/Request.aspx?id=9556")
+	for _, want := range []string{"HR-9556", "07 Dec 2026", "18 Dec 2026"} {
 		if !strings.Contains(day2, want) {
 			t.Fatalf("Dec 16 detail lost %q", want)
 		}
@@ -289,7 +290,7 @@ func TestIISTimeTravelHTTP(t *testing.T) {
 		t.Fatal("status did not advance between visits")
 	}
 	s.nowFn = hrTestClock("2026-12-19")
-	after := get("/Request.aspx?id=9545")
+	after := get("/Request.aspx?id=9556")
 	if !strings.Contains(after, "Paid in December 2026 payroll") {
 		t.Fatalf("case not paid after rollover:\n%s", after[:400])
 	}
@@ -315,8 +316,8 @@ func TestIISQueryRobustness(t *testing.T) {
 		{"/Requests.aspx?month=banana", 400, false, ""},
 		{"/Requests.aspx?month=2026-1", 400, false, ""},
 		{"/Requests.aspx?status=Bogus", 200, true, ""},
-		{"/Requests.aspx?q=%20%20", 200, false, "63 records"},                       // whitespace-only query is no filter
-		{"/Requests.aspx?page=2147483647", 200, false, "61&ndash;63 of 63 records"}, // clamps to last page
+		{"/Requests.aspx?q=%20%20", 200, false, "65 records"},                       // whitespace-only query is no filter
+		{"/Requests.aspx?page=2147483647", 200, false, "61&ndash;65 of 65 records"}, // clamps to last page
 		{"/Requests.aspx?page=99999999999999999999", 400, false, ""},
 		{"/Requests.aspx?month=2026-11&page=abc", 400, false, ""},
 		{"/Requests.aspx?q=" + strings.Repeat("a", 81), 400, false, ""},
@@ -463,18 +464,18 @@ func TestHRArchive(t *testing.T) {
 		t.Fatalf("expected six closed periods, got %d", len(runs))
 	}
 	want := []hrRun{
-		{"November 2026", "2026-11", 6, 1},
-		{"October 2026", "2026-10", 10, 0},
-		{"September 2026", "2026-09", 7, 2},
-		{"August 2026", "2026-08", 9, 0},
-		{"July 2026", "2026-07", 8, 1},
-		{"June 2026", "2026-06", 10, 1},
+		{"November 2026", "2026-11", 6, 1, 0},
+		{"October 2026", "2026-10", 9, 0, 1},
+		{"September 2026", "2026-09", 9, 0, 0},
+		{"August 2026", "2026-08", 9, 0, 0},
+		{"July 2026", "2026-07", 8, 0, 1},
+		{"June 2026", "2026-06", 9, 2, 0},
 	}
 	if !reflect.DeepEqual(runs, want) {
 		t.Fatalf("golden closed periods changed: %+v", runs)
 	}
 	pending, waiting, approved, crossMonth, paid := 0, 0, 0, 0, 0
-	withdrawnOpen, withdrawnClosed := 0, 0
+	withdrawnOpen, withdrawnClosed, rejectedOpen, rejectedClosed := 0, 0, 0, 0
 	ids := make(map[string]bool)
 	previous := time.Time{}
 	for _, e := range entries {
@@ -499,21 +500,25 @@ func TestHRArchive(t *testing.T) {
 				approved++
 			case "Withdrawn":
 				withdrawnOpen++
+			case "Rejected":
+				rejectedOpen++
 			default:
 				t.Fatalf("unknown open status %q", e.Status)
 			}
 			if e.Logged.Month() != now.Month() {
 				crossMonth++
 			}
-		} else if e.Status != "Paid" && e.Status != "Withdrawn" || !e.Pay.Before(payday) || e.Logged.After(now) || !hrIsBusinessDay(e.Logged) {
+		} else if e.Status != "Paid" && e.Status != "Withdrawn" && e.Status != "Rejected" || !e.Pay.Before(payday) || e.Logged.After(now) || !hrIsBusinessDay(e.Logged) {
 			t.Fatalf("closed request %s not settled: %s %s %s", e.ID, e.Status, e.Logged, e.Pay)
 		} else if e.Status == "Paid" {
 			paid++
+		} else if e.Status == "Rejected" {
+			rejectedClosed++
 		} else {
 			withdrawnClosed++
 		}
 	}
-	if pending != 3 || waiting != 4 || approved != 1 || crossMonth != 3 || len(entries) != 63 || paid != 50 || withdrawnClosed != 5 || withdrawnOpen != 0 {
+	if pending != 1 || waiting != 3 || approved != 5 || crossMonth != 7 || len(entries) != 65 || paid != 50 || withdrawnClosed != 3 || rejectedClosed != 2 || withdrawnOpen != 0 || rejectedOpen != 1 {
 		t.Fatalf("golden December mix changed: pending=%d waiting=%d approved=%d withdrawnOpen=%d crossMonth=%d paid=%d withdrawnClosed=%d total=%d", pending, waiting, approved, withdrawnOpen, crossMonth, paid, withdrawnClosed, len(entries))
 	}
 }
@@ -615,8 +620,8 @@ func TestHRRollover(t *testing.T) {
 		if e.Pay.Month() == time.December && e.Pay.Year() == 2026 {
 			closed++
 			want := "Paid"
-			if e.Status == "Withdrawn" {
-				want = "Withdrawn"
+			if e.Status == "Withdrawn" || e.Status == "Rejected" {
+				want = e.Status
 			}
 			if n.Status != want {
 				t.Fatalf("December request %s settled as %s, want %s", id, n.Status, want)
@@ -628,7 +633,7 @@ func TestHRRollover(t *testing.T) {
 	}
 	now := hrTestClock("2026-12-19")()
 	_, runs := hrRegister(now, hrCurrentPayday(now))
-	if runs[0].Date != "2026-12" || runs[0].Count != 9 || runs[0].Withdrawn != 1 || len(runs) != 6 {
+	if runs[0].Date != "2026-12" || runs[0].Count != 9 || runs[0].Withdrawn != 0 || runs[0].Rejected != 1 || len(runs) != 6 {
 		t.Fatalf("closed periods after rollover: %+v", runs)
 	}
 	for _, day := range []string{"2027-01-26", "2027-04-25", "2027-06-10", "2027-10-31", "2027-12-20", "2028-02-29", "2029-07-04"} {
@@ -714,8 +719,8 @@ func TestIISExportDetails(t *testing.T) {
 	req := httptest.NewRequest("GET", "/Export.ashx?status=Withdrawn", nil)
 	s.ServeHTTP(w, req)
 	body := w.Body.String()
-	if n := strings.Count(body, ",\r\n"); n != 5 { // five withdrawn rows end with an empty pay date
-		t.Errorf("withdrawn export should end %d rows with an empty pay date, got %d", 5, n)
+	if n := strings.Count(body, ",\r\n"); n != 3 { // three withdrawn rows end with an empty pay date
+		t.Errorf("withdrawn export should end %d rows with an empty pay date, got %d", 3, n)
 	}
 	if !strings.Contains(body, "Withdrawn") {
 		t.Error("withdrawn export should contain withdrawn statuses")
