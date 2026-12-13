@@ -746,3 +746,24 @@ paternity pay states "at the statutory rate"; and the register-wide
 coherence test now recomputes every per-unit row against n × rate, so
 the bug class is structurally caught. HR-9391 verified live at 288.00 on
 the detail page and in the CSV. Round 18 launched to confirm.
+
+## 2026-12-13 01:07 — Round 18 + Iterations 20–21: amounts signed off, clawbacks
+
+**Evidence — GLM 5.3 Flash round 18 (amounts-fix verification, 30/30
+requests):** "On the data layer: yes, I would sign this off." All 36
+amounts recomputed exactly from instruction text (the reviewer rebuilt
+the implied rate cards and confirmed per-person stability across
+months, including the half-up rounding); HR-9391 verified at 288.00;
+outcome set, calendar and entities all green. Data blemishes: two
+manager↔cost-centre cross-pairings (accepted: matrix reporting, the same
+pattern round 13 called plausible noise) and the mileage overpayment
+recorded as a positive payment.
+
+**Change (commits 8ce6e66, 68a4162):** overpayment corrections now carry
+negative amounts (CSV "-19.05", detail "−GBP 19.05") like a real payroll
+recovery, with the formatter and coherence test taught about clawbacks.
+Two commits initially landed with masked test failures (shell pipes
+again) — both caught within minutes by the logs and fixed forward; all
+suites re-verified with &&-gated chains: HR tests, race ×2, full repo,
+leaderboard module. HR-9225 verified live at −19.05. Round 19 launched
+as the closing confirmation.
