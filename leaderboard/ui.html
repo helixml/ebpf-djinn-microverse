@@ -822,6 +822,7 @@
       cursor: pointer;
       transition: border-color .14s, color .14s;
     }
+    #filter-vector { max-width: 100%; }
     .tf-select:hover { border-color: var(--border-strong); color: var(--text); }
     .tf-select:focus { outline: none; border-color: var(--accent); color: var(--text); }
     .tf-select.active {
@@ -2453,6 +2454,7 @@
         <details class="ranking-guide">
           <summary class="btn">Metric guide</summary>
           <dl>
+            <div><dt>Entry point</dt><dd>Sessions show only the selected entry. Agents who used it keep their totals across all entries in the selected window.</dd></div>
             <div><dt>Surf time</dt><dd>Total time spent in honeypot sessions.</dd></div>
             <div><dt>Canaries</dt><dd>Decoy files an agent read.</dd></div>
             <div><dt>Rating</dt><dd>Stars reflect observed activity such as hosts visited, moves between hosts, canary reads and puzzles solved.</dd></div>
@@ -2496,6 +2498,10 @@
             <button class="search-clear hidden" id="table-search-clear" type="button" title="Clear search" aria-label="Clear search">×</button>
           </div>
 
+          <select class="tf-select" id="filter-vector" aria-label="Filter by entry point">
+            <option value="">All entry points</option>
+          </select>
+
           <details class="extra-filters" id="extra-filters">
             <summary class="btn" id="extra-filters-label">Filters</summary>
             <div class="extra-filter-controls">
@@ -2503,10 +2509,6 @@
                 <option value="">All status</option>
                 <option value="active">Active</option>
                 <option value="exited">Exited</option>
-              </select>
-
-              <select class="tf-select" id="filter-vector" aria-label="Filter by entry vector">
-                <option value="">All vectors</option>
               </select>
 
               <select class="tf-select" id="filter-stars" aria-label="Filter by minimum rating">
@@ -2915,6 +2917,7 @@
       p.set('sort', state.sort);
       p.set('limit', '500');
       p.set('agents_limit', '2000');
+      if (state.filters.vector) p.set('entry', state.filters.vector);
       if (state.range === 'custom' && (state.from || state.to)) {
         if (state.from) p.set('from', state.from);
         if (state.to) p.set('to', state.to);
@@ -3001,7 +3004,7 @@
       renderDistributions(data.distributions || {});
       renderWorldMap(data.geo || {});
       renderCountries(data.geo || {});
-      syncVectorFilterOptions(data.agents || [], data.sessions || []);
+      syncVectorFilterOptions(data.distributions?.sources || []);
       renderActiveTables(data);
 
       const updated = document.getElementById('updated-at');
@@ -3405,29 +3408,33 @@
       return out + '</span>';
     }
 
-    function syncVectorFilterOptions(agents, sessions) {
+    function syncVectorFilterOptions(sources) {
       const sel = document.getElementById('filter-vector');
-      if (!sel) return;
-      const seen = new Set();
-      (agents || []).forEach(a => (a.sources || ['ssh']).forEach(s => { if (s) seen.add(s.toLowerCase()); }));
-      (sessions || []).forEach(s => { if (s.source) seen.add(s.source.toLowerCase()); });
-      if (state.filters.vector) seen.add(state.filters.vector);
-      const list = Array.from(seen).sort();
-      const cur = state.filters.vector;
-      const opts = ['<option value="">All vectors</option>'].concat(
-        list.map(v => `<option value="${esc(v)}">${esc(vectorFor(v).label)}</option>`)
-      );
-      sel.innerHTML = opts.join('');
-      sel.value = cur;
-      sel.classList.toggle('active', !!cur);
+      // Keep the choices stable even when the selected window has no matches.
+      const entries = new Set(['iis', 'docker', 'jupyter', 'jupyter-terminal', 'jupyter-kernel', 'ssh']);
+      for (const { source } of sources) {
+        if (source) entries.add(source.toLowerCase());
+      }
+      if (state.filters.vector) entries.add(state.filters.vector);
+      if (sel.options.length === entries.size + 1 && [...entries].every((v, i) => sel.options[i + 1].value === v)) return;
+      const options = [new Option('All entry points', '')];
+      for (const entry of entries) {
+        const label = entry === 'jupyter' ? 'Jupyter (all)' : vectorFor(entry).label;
+        options.push(new Option(label, entry));
+      }
+      sel.replaceChildren(...options);
+      sel.value = state.filters.vector;
+    }
+
+    function hasLocalTableFilters() {
+      const f = state.filters;
+      if (f.search.trim() || f.status) return true;
+      if (state.tab === 'agents' && (f.minStars > 0 || f.onlyAI || f.onlyCanaries || f.onlyPuzzles || f.onlyOwned)) return true;
+      return false;
     }
 
     function hasActiveTableFilters() {
-      const f = state.filters;
-      if (f.search.trim() || f.status) return true;
-      if (state.tab !== 'nodes' && f.vector) return true;
-      if (state.tab === 'agents' && (f.minStars > 0 || f.onlyAI || f.onlyCanaries || f.onlyPuzzles || f.onlyOwned)) return true;
-      return false;
+      return hasLocalTableFilters() || (state.tab !== 'nodes' && !!state.filters.vector);
     }
 
     function syncFilterControlsForTab() {
@@ -3465,7 +3472,7 @@
       }
       const agentsOnly = tab === 'agents';
       const filters = state.filters;
-      const activeFilters = [filters.status, tab !== 'nodes' && filters.vector];
+      const activeFilters = [filters.status];
       if (agentsOnly) activeFilters.push(filters.minStars, filters.onlyAI, filters.onlyCanaries, filters.onlyPuzzles, filters.onlyOwned);
       const count = activeFilters.filter(Boolean).length;
       document.getElementById('extra-filters-label').textContent = count ? `Filters (${count})` : 'Filters';
@@ -3546,11 +3553,9 @@
       }).map((a, idx) => ({ item: a, rank: idx + 1 }));
 
       const f = state.filters;
-      const vec = f.vector.toLowerCase();
       return sorted.filter(({ item: a }) => {
         if (f.status === 'active' && !a.active) return false;
         if (f.status === 'exited' && a.active) return false;
-        if (vec && !(a.sources || ['ssh']).some(s => String(s).toLowerCase() === vec)) return false;
         if (f.minStars > 0 && (Number(a.stars) || 0) < f.minStars) return false;
         if (f.onlyAI && (Number(a.agent_likelihood_pct) || 0) < 65) return false;
         if (f.onlyCanaries && (Number(a.canary_files_read) || 0) <= 0) return false;
@@ -3582,11 +3587,9 @@
 
     function filterSessions(rawSessions) {
       const f = state.filters;
-      const vec = f.vector.toLowerCase();
       return (rawSessions || []).map((s, idx) => ({ item: s, rank: idx + 1 })).filter(({ item: s }) => {
         if (f.status === 'active' && !s.active) return false;
         if (f.status === 'exited' && s.active) return false;
-        if (vec && String(s.source || 'ssh').toLowerCase() !== vec) return false;
         if (f.search.trim()) {
           const hay = [
             s.agent_id,
@@ -3666,24 +3669,30 @@
       return pages;
     }
 
-    function renderPagination(pg, totalAll, noun) {
+    function renderPagination(pg, totalAll, noun, entryCount = totalAll, loaded = entryCount) {
       const infoEl = document.getElementById('pg-info');
       const btnsEl = document.getElementById('pg-buttons');
       const summaryEl = document.getElementById('table-filter-summary');
       const isFiltered = hasActiveTableFilters();
+      const local = hasLocalTableFilters();
+      const base = local ? loaded : totalAll;
+      const capped = loaded < entryCount;
 
       if (summaryEl) {
         summaryEl.parentElement.classList.toggle('hidden', !isFiltered);
-        if (isFiltered) summaryEl.textContent = `${fmtNum(pg.total)} of ${fmtNum(totalAll)} ${noun}`;
+        if (isFiltered) {
+          const count = local ? pg.total : entryCount;
+          summaryEl.textContent = `${fmtNum(count)} of ${fmtNum(base)} ${local && capped ? 'loaded ' : ''}${noun}`;
+        }
       }
 
       if (infoEl) {
         if (pg.total === 0) {
           infoEl.textContent = isFiltered
-            ? `0 matching ${noun} (${fmtNum(totalAll)} total)`
+            ? `0 matching ${noun} (${fmtNum(loaded)} loaded)`
             : `No ${noun} in this window`;
         } else if (isFiltered) {
-          infoEl.textContent = `Showing ${fmtNum(pg.start + 1)}–${fmtNum(pg.end)} of ${fmtNum(pg.total)} matching (${fmtNum(totalAll)} total)`;
+          infoEl.textContent = `Showing ${fmtNum(pg.start + 1)}–${fmtNum(pg.end)} of ${fmtNum(pg.total)} ${local ? 'matching' : 'loaded'} ${noun}`;
         } else {
           infoEl.textContent = `Showing ${fmtNum(pg.start + 1)}–${fmtNum(pg.end)} of ${fmtNum(pg.total)} ${noun}`;
         }
@@ -3731,18 +3740,19 @@
       const countAgents = document.getElementById('count-agents');
       const countSessions = document.getElementById('count-sessions');
       const countNodes = document.getElementById('count-nodes');
-      if (countAgents) countAgents.textContent = fmtNum(agentsAll.length);
-      if (countSessions) countSessions.textContent = fmtNum(data.summary?.sessions_total ?? sessionsAll.length);
+      const agentCount = data.matching_agents ?? agentsAll.length;
+      const sessionCount = data.matching_sessions ?? sessionsAll.length;
+      if (countAgents) countAgents.textContent = fmtNum(agentCount);
+      if (countSessions) countSessions.textContent = fmtNum(sessionCount);
       if (countNodes) countNodes.textContent = fmtNum(nodesAll.length);
 
       const subtitle = document.getElementById('rankings-subtitle');
-      subtitle.classList.toggle('hidden', state.tab === 'agents');
+      subtitle.classList.toggle('hidden', state.tab === 'agents' && agentCount <= agentsAll.length);
       if (state.tab === 'agents') {
-        subtitle.textContent = '';
+        subtitle.textContent = `${fmtNum(agentsAll.length)} of ${fmtNum(agentCount)} agents loaded by dwell time.`;
       } else if (state.tab === 'sessions') {
-        const total = data.summary?.sessions_total ?? sessionsAll.length;
-        subtitle.textContent = total > sessionsAll.length
-          ? `${fmtNum(sessionsAll.length)} of ${fmtNum(total)} sessions loaded by the selected sort.`
+        subtitle.textContent = sessionCount > sessionsAll.length
+          ? `${fmtNum(sessionsAll.length)} of ${fmtNum(sessionCount)} sessions loaded by the selected sort.`
           : 'Individual visits to the honeypots.';
       } else {
         subtitle.textContent = 'Heartbeat and telemetry from deployed honeypots.';
@@ -3757,16 +3767,16 @@
 
       const filteredSessions = filterSessions(sessionsAll);
       const sessionsPg = paginateItems(filteredSessions, 'sessions');
-      renderSessions(sessionsPg.slice, sessionsAll.length);
+      renderSessions(sessionsPg.slice, data.summary.sessions_total);
 
       const filteredNodes = filterNodes(nodesAll);
       const nodesPg = paginateItems(filteredNodes, 'nodes');
       renderNodes(nodesPg.slice, nodesAll.length);
 
       if (state.tab === 'agents') {
-        renderPagination(agentsPg, agentsAll.length, agentsAll.length === 1 ? 'agent' : 'agents');
+        renderPagination(agentsPg, data.summary.unique_agents, data.summary.unique_agents === 1 ? 'agent' : 'agents', agentCount, agentsAll.length);
       } else if (state.tab === 'sessions') {
-        renderPagination(sessionsPg, sessionsAll.length, sessionsAll.length === 1 ? 'session' : 'sessions');
+        renderPagination(sessionsPg, data.summary.sessions_total, data.summary.sessions_total === 1 ? 'session' : 'sessions', sessionCount, sessionsAll.length);
       } else {
         renderPagination(nodesPg, nodesAll.length, nodesAll.length === 1 ? 'node' : 'nodes');
       }
@@ -3783,7 +3793,7 @@
       const tbody = document.getElementById('agents-body');
       const topBtn = document.getElementById('open-top-automap');
       const topLbl = document.getElementById('open-top-automap-label');
-      const topEntry = (filteredAgents && filteredAgents.length) ? filteredAgents[0] : (allAgents && allAgents.length ? { item: allAgents[0], rank: 1 } : null);
+      const topEntry = filteredAgents[0];
       state.topAgentId = topEntry ? topEntry.item.agent_id : '';
       if (topBtn) {
         topBtn.classList.toggle('hidden', !topEntry || state.tab !== 'agents');
@@ -5182,6 +5192,10 @@
         }
       } catch (err) {
         if (request.signal.aborted) return;
+        state.filters.vector = state.data?.filter.entry || '';
+        document.getElementById('filter-vector').value = state.filters.vector;
+        if (state.data) renderActiveTables(state.data);
+        else syncFilterControlsForTab();
         document.getElementById('live-dot').className = 'dot offline';
         document.getElementById('live-text').textContent = state.data ? 'Showing previous data' : 'Data unavailable';
       } finally {
@@ -5327,8 +5341,10 @@
     });
 
     document.getElementById('filter-vector').addEventListener('change', (e) => {
-      state.filters.vector = e.target.value || '';
-      onTableFilterChange();
+      state.filters.vector = e.target.value;
+      resetTablePages();
+      syncFilterControlsForTab();
+      load();
     });
 
     document.getElementById('filter-stars').addEventListener('change', (e) => {
@@ -5352,6 +5368,7 @@
     });
 
     document.getElementById('table-filter-reset').addEventListener('click', () => {
+      const reload = !!state.filters.vector;
       state.filters.search = '';
       state.filters.status = '';
       state.filters.vector = '';
@@ -5365,6 +5382,7 @@
       document.getElementById('filter-vector').value = '';
       document.getElementById('filter-stars').value = '0';
       onTableFilterChange();
+      if (reload) load();
     });
 
     function setAgentSort(key, descending) {

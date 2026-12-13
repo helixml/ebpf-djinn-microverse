@@ -812,3 +812,61 @@ func TestHRPortalClassification(t *testing.T) {
 		t.Fatalf("unexpected portal %s %s", label, role)
 	}
 }
+
+func TestLeaderboardEntryFilter(t *testing.T) {
+	app, handler := newTestServer(t, config{})
+	now := time.Now().UTC()
+	report := telemetryReport{NodeID: "test", SentAt: now}
+	for i, source := range []string{"ssh", "docker", "jupyter-terminal", "jupyter-kernel", "iis", "ssh"} {
+		ip := "198.51.100." + strconv.Itoa(i+1)
+		if i == 5 {
+			ip = "198.51.100.5" // The IIS visitor also used SSH.
+		}
+		report.Metrics.RecentSessions = append(report.Metrics.RecentSessions, sessionSnapshot{
+			ID: uint64(i + 1), Source: source, RemoteIP: ip,
+			StartedAt: now.Add(-time.Minute), EndedAt: now, DurationSeconds: float64(60 - i*10),
+		})
+	}
+	if _, err := ingestReport(t.Context(), app, config{}, nil, "", report, now); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		entry, firstSource string
+		agents, sessions   int
+	}{
+		{"", "ssh", 5, 6},
+		{"IIS", "iis", 1, 1},
+		{"docker", "docker", 1, 1},
+		{"jupyter", "jupyter-terminal", 2, 2},
+		{"jupyter-kernel", "jupyter-kernel", 1, 1},
+		{"jupyter-terminal", "jupyter-terminal", 1, 1},
+		{"ssh", "ssh", 2, 2},
+		{"missing", "", 0, 0},
+	} {
+		t.Run(tc.entry, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/djinn/leaderboard?limit=1&entry="+tc.entry, nil)
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			var lb leaderboardResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &lb); err != nil {
+				t.Fatal(err)
+			}
+			if rec.Code != http.StatusOK || lb.Filter.Entry != strings.ToLower(tc.entry) ||
+				lb.MatchingAgents != tc.agents || lb.MatchingSessions != tc.sessions ||
+				len(lb.Agents) != min(1, tc.agents) || len(lb.Sessions) != min(1, tc.sessions) {
+				t.Fatalf("unexpected rankings: %s", rec.Body.String())
+			}
+			if lb.Summary.SessionsTotal != 6 || lb.Summary.UniqueAgents != 5 ||
+				len(lb.Distributions.Sources) != 5 || len(lb.Nodes) != 1 || lb.Nodes[0].SessionsTotal != 6 {
+				t.Fatal("entry filter changed dashboard or node totals")
+			}
+			if tc.sessions > 0 && (lb.Sessions[0].Source != tc.firstSource || lb.Agents[0].AgentID != lb.Sessions[0].AgentID) {
+				t.Fatal("entry filter should apply to both rankings before the limit")
+			}
+			if tc.entry == "IIS" && (lb.Agents[0].SessionsTotal != 2 || len(lb.Agents[0].Sources) != 2) {
+				t.Fatal("matching agents should retain their other entries")
+			}
+		})
+	}
+}

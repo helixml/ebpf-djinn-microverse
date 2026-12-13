@@ -156,18 +156,21 @@ type leaderboardFilter struct {
 	From    string `json:"from,omitempty"`
 	To      string `json:"to,omitempty"`
 	Country string `json:"country,omitempty"`
+	Entry   string `json:"entry,omitempty"`
 }
 
 type leaderboardResponse struct {
-	GeneratedAt   time.Time         `json:"generated_at"`
-	Filter        leaderboardFilter `json:"filter"`
-	Summary       globalSummary     `json:"summary"`
-	TimeSeries    []timeBucket      `json:"timeseries"`
-	Distributions distributionStats `json:"distributions"`
-	Geo           geoSummary        `json:"geo"`
-	Agents        []agentEntry      `json:"agents"`
-	Sessions      []sessionEntry    `json:"sessions"`
-	Nodes         []nodeEntry       `json:"nodes"`
+	GeneratedAt      time.Time         `json:"generated_at"`
+	Filter           leaderboardFilter `json:"filter"`
+	Summary          globalSummary     `json:"summary"`
+	TimeSeries       []timeBucket      `json:"timeseries"`
+	Distributions    distributionStats `json:"distributions"`
+	Geo              geoSummary        `json:"geo"`
+	MatchingAgents   int               `json:"matching_agents"`
+	MatchingSessions int               `json:"matching_sessions"`
+	Agents           []agentEntry      `json:"agents"`
+	Sessions         []sessionEntry    `json:"sessions"`
+	Nodes            []nodeEntry       `json:"nodes"`
 }
 
 type globalSummary struct {
@@ -351,6 +354,7 @@ type queryParams struct {
 	From        time.Time
 	To          time.Time
 	Country     string
+	Entry       string
 	SortBy      string
 	Limit       int
 	AgentsLimit int
@@ -793,6 +797,7 @@ func parseLeaderboardQuery(req *http.Request, now time.Time) queryParams {
 		From:        fromT,
 		To:          toT,
 		Country:     country,
+		Entry:       strings.ToLower(strings.TrimSpace(q.Get("entry"))),
 		SortBy:      sortBy,
 		Limit:       limit,
 		AgentsLimit: agentsLimit,
@@ -1032,6 +1037,14 @@ func upsertSession(ctx context.Context, app core.App, col *core.Collection, cfg 
 	return app.Save(rec)
 }
 
+func matchesEntry(source, entry string) bool {
+	if entry == "" {
+		return true
+	}
+	source = strings.ToLower(source)
+	return source == entry || (entry == "jupyter" && (source == "jupyter-terminal" || source == "jupyter-kernel"))
+}
+
 func buildLeaderboard(app core.App, qp queryParams, now time.Time, fullIPs bool) (leaderboardResponse, error) {
 	nodeRecs, err := app.FindAllRecords(collectionNodes)
 	if err != nil {
@@ -1044,6 +1057,7 @@ func buildLeaderboard(app core.App, qp queryParams, now time.Time, fullIPs bool)
 
 	type agentAgg struct {
 		entry      agentEntry
+		matched    bool
 		sources    map[string]bool
 		users      map[string]bool
 		nodes      map[string]bool
@@ -1181,7 +1195,12 @@ func buildLeaderboard(app core.App, qp queryParams, now time.Time, fullIPs bool)
 			hasCoords: rec.GetBool("has_coords"),
 		}
 		filtered = append(filtered, fs)
-		sessions = append(sessions, se)
+		// Entry filters constrain the rankings before the row limits. Keep
+		// dashboard totals and each matching agent's full history intact.
+		matched := matchesEntry(se.Source, qp.Entry)
+		if matched {
+			sessions = append(sessions, se)
+		}
 
 		summary.SessionsTotal++
 		if se.Active {
@@ -1399,6 +1418,7 @@ func buildLeaderboard(app core.App, qp queryParams, now time.Time, fullIPs bool)
 		if len(se.CredValidations) > 0 || len(decodeStringSlice(rec.Get("downloads"))) > 0 {
 			ag.services["exfil"] = true
 		}
+		ag.matched = ag.matched || matched
 		ag.sources[se.Source] = true
 		if se.User != "" {
 			ag.users[se.User] = true
@@ -1516,6 +1536,9 @@ func buildLeaderboard(app core.App, qp queryParams, now time.Time, fullIPs bool)
 	// Finalize agents list.
 	agents := make([]agentEntry, 0, len(agentsMap))
 	for _, ag := range agentsMap {
+		if !ag.matched {
+			continue
+		}
 		ag.entry.TotalDwellSeconds = round2(ag.entry.TotalDwellSeconds)
 		ag.entry.MaxSessionSeconds = round2(ag.entry.MaxSessionSeconds)
 		ag.entry.Sources = sortedKeys(ag.sources)
@@ -1553,6 +1576,7 @@ func buildLeaderboard(app core.App, qp queryParams, now time.Time, fullIPs bool)
 		}
 		return agents[i].CommandsTotal > agents[j].CommandsTotal
 	})
+	matchingAgents, matchingSessions := len(agents), len(sessions)
 	agentsLimit := qp.AgentsLimit
 	if agentsLimit <= 0 {
 		agentsLimit = qp.Limit
@@ -1641,6 +1665,7 @@ func buildLeaderboard(app core.App, qp queryParams, now time.Time, fullIPs bool)
 	filterOut := leaderboardFilter{
 		Range:   qp.Range,
 		Country: qp.Country,
+		Entry:   qp.Entry,
 	}
 	if !qp.From.IsZero() {
 		filterOut.From = qp.From.UTC().Format(time.RFC3339)
@@ -1660,9 +1685,11 @@ func buildLeaderboard(app core.App, qp queryParams, now time.Time, fullIPs bool)
 			Points:        points,
 			LocalSessions: localSessions,
 		},
-		Agents:   agents,
-		Sessions: sessions,
-		Nodes:    nodes,
+		MatchingAgents:   matchingAgents,
+		MatchingSessions: matchingSessions,
+		Agents:           agents,
+		Sessions:         sessions,
+		Nodes:            nodes,
 	}, nil
 }
 
