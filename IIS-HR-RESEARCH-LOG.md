@@ -724,3 +724,25 @@ Process note: two commits landed with a masked test failure (shell pipe
 swallowing the exit code — TestHRRollover's far-future loop lacked the
 Rejected status); fixed in commit 8e16db9 and all suites re-verified with
 proper exit codes: HR tests, race ×2, full repo, leaderboard module.
+
+## 2026-12-13 00:56 — Rounds 17 + 17b: the amounts audit pays off
+
+**Evidence — GLM 5.3 Flash rounds 17 + 17b (amounts/outcomes lenses,
+final build):** every count, status, pay-date and entity check green;
+amounts tie to the penny for stated figures, and hour/day-based prices
+are consistent per person across months (both reviewers reconstructed
+the implied pay bands and confirmed stability). **One hard defect,
+found independently by both rounds:** HR-9391 "Duty rota cover, 3 weekday
+shifts at GBP 96 per shift" was approved and paid at 96.00 instead of
+288.00 — the per-unit pattern only matched single-word units, so
+"weekday shifts" fell through to the plain-figure rule, and three one-off
+instructions spelled their quantities ("Two", "three") which no numeric
+pattern matched. My coherence test had skipped per-unit rows — exactly
+the gap that let it through.
+
+**Change (commit 19a6c3d):** the per-unit pattern accepts multi-word
+units; the three spelled-number instructions use digits; statutory
+paternity pay states "at the statutory rate"; and the register-wide
+coherence test now recomputes every per-unit row against n × rate, so
+the bug class is structurally caught. HR-9391 verified live at 288.00 on
+the detail page and in the CSV. Round 18 launched to confirm.
