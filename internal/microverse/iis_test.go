@@ -726,3 +726,64 @@ func TestIISExportDetails(t *testing.T) {
 		t.Error("withdrawn export should contain withdrawn statuses")
 	}
 }
+
+// The staff directory page and CSV export list everyone on the register,
+// and every register row agrees with the directory on the person's fixed
+// attributes, across all periods.
+func TestIISDirectory(t *testing.T) {
+	s := hrTestServer(hrGoldenDay)
+	defer s.Close()
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/Directory.aspx", nil)
+	s.ServeHTTP(w, req)
+	body := w.Body.String()
+	if w.Code != 200 || !strings.Contains(body, `href="/Directory.aspx"`) || !strings.Contains(body, "people on the register") {
+		t.Fatalf("directory page: %d", w.Code)
+	}
+	if !strings.Contains(body, "Leila Atkins") || !strings.Contains(body, "Brendan Nkemelu") || !strings.Contains(body, "06511") {
+		t.Fatal("directory page missing a known person")
+	}
+	w2 := httptest.NewRecorder()
+	req2 := httptest.NewRequest("GET", "/Directory.ashx", nil)
+	s.ServeHTTP(w2, req2)
+	if got := w2.Header().Get("Content-Disposition"); got != `attachment; filename="StaffDirectory-2026-12-12.csv"` {
+		t.Fatalf("directory export disposition: %q", got)
+	}
+	lines := strings.Count(w2.Body.String(), "\r\n")
+	if lines != len(hrDirectory)+1 { // header + everyone
+		t.Fatalf("directory export has %d lines, want %d", lines, len(hrDirectory)+1)
+	}
+	if !strings.Contains(w2.Body.String(), "Employee,Department,Office,Line manager,Cost centre,Payroll ID") {
+		t.Fatal("directory export schema wrong")
+	}
+	// Directory invariants: unique names, unique payroll IDs.
+	names, ids := map[string]bool{}, map[string]bool{}
+	for _, p := range hrDirectory {
+		if names[p.Name] {
+			t.Fatalf("duplicate directory name %s", p.Name)
+		}
+		names[p.Name] = true
+		if ids[p.PayrollID] {
+			t.Fatalf("payroll ID %s shared by two people", p.PayrollID)
+		}
+		ids[p.PayrollID] = true
+	}
+	// Register agrees with the directory across every period, on any day.
+	people := map[string]hrPerson{}
+	for _, p := range hrDirectory {
+		people[p.Name] = p
+	}
+	for _, day := range []string{hrGoldenDay, "2026-06-10", "2027-06-10", "2028-02-29"} {
+		now := hrTestClock(day)()
+		entries, _ := hrRegister(now, hrCurrentPayday(now))
+		for _, e := range entries {
+			p, ok := people[e.Name]
+			if !ok {
+				t.Fatalf("%s: register name %s missing from directory", day, e.Name)
+			}
+			if p.PayrollID != e.Employee || p.Team != e.Team || p.Office != e.Office || p.Manager != e.Manager {
+				t.Fatalf("%s: HR-%s (%s) disagrees with directory: %+v vs %+v", day, e.ID, e.Name, p, e)
+			}
+		}
+	}
+}

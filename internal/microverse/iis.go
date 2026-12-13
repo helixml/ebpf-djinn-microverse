@@ -178,6 +178,10 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		action = "reports"
 	case "/watchlist.aspx":
 		action = "watchlist"
+	case "/directory.aspx":
+		action = "directory"
+	case "/directory.ashx":
+		action = "directory-export"
 	case "/export.ashx":
 		action = "export"
 	case "/web.config":
@@ -240,6 +244,7 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		From, To, Total                    int
 		PrevURL, NextURL                   string
 		Watched                            []hrEntry
+		People                             []hrPerson
 	}{Page: action}
 	now := s.nowFn().UTC()
 
@@ -248,7 +253,7 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	data.Effective = payday.Format("02 Jan 2006")
 	data.Today = hrLastBusinessDay(now).Format("02 Jan 2006")
 	switch action {
-	case "dashboard", "requests", "reports", "detail", "export", "watchlist":
+	case "dashboard", "requests", "reports", "detail", "export", "watchlist", "directory", "directory-export":
 	default:
 		iisError(w, 404, "File or directory not found.")
 		return
@@ -345,6 +350,9 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if action == "watchlist" {
 		data.Rows = data.Watched
 	}
+	if action == "directory" {
+		data.People = hrDirectory
+	}
 	// The list paginates; the CSV export always covers the whole filtered set.
 	if action == "requests" {
 		data.Total = len(data.Rows)
@@ -408,6 +416,18 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			action = "removed"
 		}
 		http.Redirect(w, r, "/Request.aspx?id="+data.Item.ID+"&watch="+action, http.StatusSeeOther)
+		return
+	}
+	if action == "directory-export" {
+		h.Set("Content-Disposition", `attachment; filename="StaffDirectory-`+now.Format("2006-01-02")+`.csv"`)
+		h.Set("Content-Type", "text/csv; charset=utf-8")
+		out := csv.NewWriter(w)
+		out.UseCRLF = true
+		out.Write([]string{"Employee", "Department", "Office", "Line manager", "Cost centre", "Payroll ID"})
+		for _, p := range hrDirectory {
+			out.Write([]string{p.Name, p.Team, p.Office, p.Manager, p.CostCentre, p.PayrollID})
+		}
+		out.Flush()
 		return
 	}
 	if action == "export" {

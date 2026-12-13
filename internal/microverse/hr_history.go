@@ -634,6 +634,30 @@ var hrEmployeeManager = func() map[string]string {
 	return m
 }()
 
+// hrDirectory lists the staff the register is drawn from, with the fixed
+// attributes every one of their register rows agrees with.
+type hrPerson struct {
+	Name, Team, Office, Manager, PayrollID, CostCentre string
+}
+
+var hrDirectory = func() []hrPerson {
+	seen := map[string]bool{}
+	var people []hrPerson
+	for _, t := range hrRoster {
+		if seen[t.name] {
+			continue
+		}
+		seen[t.name] = true
+		manager := t.manager
+		if m, ok := hrEmployeeManager[t.name]; ok {
+			manager = m
+		}
+		people = append(people, hrPerson{t.name, t.team, t.office, manager, t.emp, t.centre})
+	}
+	sort.Slice(people, func(i, j int) bool { return people[i].Name < people[j].Name })
+	return people
+}()
+
 func hrRegister(now, payday time.Time) ([]hrEntry, []hrRun) {
 	// The payroll sequence is generated from the epoch, not from the visible
 	// window, so a period's cases never change when older periods slide out
