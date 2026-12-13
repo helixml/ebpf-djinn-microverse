@@ -578,7 +578,11 @@ func hrAmount(detail, payrollID string) string {
 	if p == 0 {
 		return ""
 	}
-	return fmt.Sprintf("%d.%02d", p/100, p%100)
+	sign := ""
+	if p < 0 {
+		sign, p = "-", -p
+	}
+	return sign + fmt.Sprintf("%d.%02d", p/100, p%100)
 }
 
 // hrEventTime renders a stable time-of-day for a history event, the way a

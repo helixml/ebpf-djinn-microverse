@@ -3,6 +3,7 @@ package microverse
 import (
 	"fmt"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -68,7 +69,11 @@ func TestHRAmountCoherence(t *testing.T) {
 			continue
 		}
 		if m := hrPlainGBP.FindStringSubmatch(e.ChangeDetail); m != nil {
-			if amount != "" && amount != m[1] && !(len(m[1]) < len(amount) && amount[:len(m[1])] == m[1]) {
+			want := m[1]
+			if strings.Contains(e.ChangeDetail, "overpayment") || strings.Contains(e.ChangeDetail, "recovery") {
+				want = "-" + want // clawbacks are deductions
+			}
+			if amount != "" && amount != want && !(len(want) < len(amount) && amount[:len(want)] == want) {
 				t.Errorf("HR-%s: text says GBP %s but amount is %q (%s)", e.ID, m[1], amount, e.ChangeDetail)
 			}
 		}
