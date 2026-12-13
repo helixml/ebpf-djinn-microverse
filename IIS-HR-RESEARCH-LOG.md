@@ -803,3 +803,17 @@ rate; coherence test extended to the weeks rule. Final validation: all
 - All reviews complete and the loopback listener shut down before the
   2026-12-13T03:36:22Z deadline; no pushes, merges or deployments at any
   point.
+
+## 2026-12-13 01:39 — Third resume: Iteration 23 (staff directory)
+
+**Resumed** per the parent thread with ~2h to the unchanged deadline. The
+last remaining-work item was implemented (commit 35978a0):
+/Directory.aspx lists all 69 people the register is drawn from (employee,
+department, office, line manager, cost centre, payroll ID) with a
+navigation entry and a date-stamped CSV export (/Directory.ashx). A new
+cross-period test joins the register against the directory on any day in
+2026–2028 and asserts per-person attribute agreement, plus name/payroll-ID
+uniqueness — the cross-period consistency the parent asked to verify, now
+pinned as a regression test. All suites re-verified with &&-gated chains
+(no repeat of the masked-failure mistakes). Rounds 20 + 20b launched as
+the closing reviews.
