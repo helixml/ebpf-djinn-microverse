@@ -767,3 +767,39 @@ again) — both caught within minutes by the logs and fixed forward; all
 suites re-verified with &&-gated chains: HR tests, race ×2, full repo,
 leaderboard module. HR-9225 verified live at −19.05. Round 19 launched
 as the closing confirmation.
+
+## 2026-12-13 01:18 — Round 19 + Iteration 22: study closed (second session)
+
+**Evidence — GLM 5.3 Flash round 19 (closing amounts confirmation, 24/25
+requests):** "Functionally, the numbers pass: every recomputable amount
+is correct with a consistent rounding rule, per-person rates and payroll
+IDs are stable across months, the single deduction row is correctly
+signed, the Paid/Withdrawn/Rejected outcome set reconciles across all
+seven periods and every surface." The reviewer independently rebuilt the
+rate cards (including proving the half-up rounding from the two x.125
+cases). Remaining: the statutory-rate row unpriced (fixed: flat weekly
+rate, 2 weeks = 374.36, 6 weeks = 1123.08 — every payment row now carries
+an amount, 46 of 65 rows, one negative), singleton cross-site cost-centre
+pairings (accepted texture), pay dates on open rows (accepted: scheduled
+run date), and the standing model tells (too-perfect data, no organic
+noise, no authentication on a shared workstation — accepted limitations).
+
+**Change (commit 4b0d431):** statutory weekly payments priced at the flat
+rate; coherence test extended to the weeks rule. Final validation: all
+22 HR tests, race ×2, full repo suite and leaderboard module green.
+
+## Final state (second session close, 2026-12-13T01:18Z)
+
+- 22 code iterations across both sessions, 56 commits on
+  `research/iis-hr-41b6bb0`, 26 independent blind GLM 5.3 Flash reviews.
+- The amounts layer — the last "remaining work" item — is implemented
+  and reviewer-verified end to end: stated figures, per-unit products,
+  band-priced hours/days/weeks, statutory flat rates, clawback
+  deductions, and non-monetary blanks, all reconciled by three
+  independent review rounds and register-wide coherence tests.
+- Rejected outcomes implemented and verified alongside withdrawals.
+- Remaining work now: an employee directory export; optional organic
+  noise (typos, corrections of corrections) if a future round asks.
+- All reviews complete and the loopback listener shut down before the
+  2026-12-13T03:36:22Z deadline; no pushes, merges or deployments at any
+  point.
