@@ -68,7 +68,7 @@ var hrRoster = []hrTemplate{
 	{"10713", "Tara Hughes", "Facilities", "Leeds", "Sofia Evans", "FAC-167", "On call", "Out-of-hours callout rota, %d callouts at GBP 45 per callout", 2, 6, true, "", 0},
 	{"11414", "Zoe Marsh", "Operations", "Leeds", "James Harding", "OPS-210", "Overtime", "Stocktake cover, %d hours at time and a half", 3, 8, true, "", 0},
 	{"11742", "Rowan Kemp", "Facilities", "Leeds", "Aisha Benning", "FAC-167", "Overtime", "Building access cover, %d hours at standard rate", 4, 9, true, "", 0},
-	{"10498", "Rhys Morgan", "Facilities", "Leeds", "Sofia Evans", "FAC-167", "Overtime", "Snow gritting callout, %d hours at premium rate", 2, 6, true, "11,12,1,2", 0},
+	{"10498", "Rhys Morgan", "Facilities", "Leeds", "Sofia Evans", "FAC-167", "Overtime", "Snow gritting callout, %d hours at time and a half", 2, 6, true, "11,12,1,2", 0},
 	{"06511", "Leila Atkins", "Facilities", "Leeds", "Brendan Nkemelu", "FAC-167", "Overtime", "Deep clean weekend, %d hours at time and a half", 5, 9, true, "", 0},
 	{"07923", "Grace Miller", "Operations", "Leeds", "Priya Sutton", "OPS-210", "Shift premium", "Twilight shift supplement, %d shifts at GBP 12 per shift", 8, 16, true, "", 0},
 	{"07758", "Tom Fletcher", "Operations", "Leeds", "James Harding", "OPS-210", "Shift premium", "Night shift supplement for %d shifts at GBP 22 per shift", 6, 14, true, "", 0},
