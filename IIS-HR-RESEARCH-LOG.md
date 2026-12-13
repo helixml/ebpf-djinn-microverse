@@ -696,3 +696,31 @@ leaderboard module and benchmarks green.
   simulation".
 - All review rounds complete before the 2026-12-13T03:36:22Z deadline;
   the loopback candidate listener was shut down at study close.
+
+## 2026-12-13 00:45 — Resumed session: Iteration 19 (amounts + rejected)
+
+**Resumed** per the parent thread with ~3h to the unchanged deadline. The
+two "remaining work" items from the wrap-up were implemented:
+
+- **Structured amounts** (commit 207d6b7): every instruction carries a
+  derived Amount (GBP) — a new CSV column and a detail-page row. Explicit
+  figures are literal ("GBP 71.80" → 71.80), per-unit rates multiply out
+  ("3 rotations at GBP 150 per rotation" → 450.00), and hours/days are
+  priced from pay bands that are stable per payroll ID (five hourly
+  bands, four daily bands); non-monetary changes (hours amendments,
+  contract changes) carry none. Templates without a stated rate were
+  reworded to state one. Tests: derivation table + register-wide
+  coherence (any plain GBP figure in text equals the amount).
+- **Rejected outcomes**: a small share of requests (capped one per
+  period, rarer than withdrawals) is refused at authorisation — manager
+  or deputy owned "Change rejected" history row, terminal status with no
+  pay date, tile, filter, badge, per-period report counts, and CSV rows
+  with empty pay dates. Calendar/rollover invariants extended; golden
+  re-pinned (Dec 12: 65 entries — 10 open 1/3/5/0/1 incl. one rejected,
+  50 paid + 3 withdrawn + 2 rejected closed; October and July each carry
+  a rejection).
+
+Process note: two commits landed with a masked test failure (shell pipe
+swallowing the exit code — TestHRRollover's far-future loop lacked the
+Rejected status); fixed in commit 8e16db9 and all suites re-verified with
+proper exit codes: HR tests, race ×2, full repo, leaderboard module.
