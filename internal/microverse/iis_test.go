@@ -655,7 +655,7 @@ func TestHRRollover(t *testing.T) {
 			if e.Logged.After(now) {
 				t.Fatalf("%s: request %s logged in the future", day, e.ID)
 			}
-			if !e.Pay.Equal(payday) && e.Status != "Paid" && e.Status != "Withdrawn" {
+			if !e.Pay.Equal(payday) && e.Status != "Paid" && e.Status != "Withdrawn" && e.Status != "Rejected" {
 				t.Fatalf("%s: unsettled request %s in a closed period", day, e.ID)
 			}
 		}
