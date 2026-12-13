@@ -817,3 +817,57 @@ uniqueness — the cross-period consistency the parent asked to verify, now
 pinned as a regression test. All suites re-verified with &&-gated chains
 (no repeat of the masked-failure mistakes). Rounds 20 + 20b launched as
 the closing reviews.
+
+## 2026-12-13 01:50 — Rounds 20 + 20b: study closed (third session)
+
+**Evidence — GLM 5.3 Flash round 20 (directory + cross-period sign-off,
+31 requests, one disclosed over budget):** "Functionally, I would sign
+off the data: every reconciliation I attempted — tiles↔periods, closed
+tables↔CSV exports, directory↔detail pages↔CSVs, amounts↔instruction
+text, pagination, filters, calendar — passed with zero discrepancies."
+Directory verified: 69 people, zero duplicate names or payroll IDs,
+cost-centre↔department 1:1, five people tracked across 2–4 appearances
+with no drift. Impressions: no authentication, managers absent from the
+directory, uniformly clean data, defensive copy — all accepted model
+limitations.
+
+**Evidence — GLM 5.3 Flash round 20b (directory entity audit, 25/25
+requests):** "Every reconciliation I could run passes: 0 contradictions
+found... indistinguishable from production data on every test applied;
+character strongly suggests generated data of unusually high quality."
+The full 65×5 directory join passed, all 33 amounts recomputed (the
+reviewer even recognised £187.18 as the real statutory weekly rate),
+rates stable per person across months, statuses govern pay dates 65/65.
+Noted: register rows carry current rather than as-received entity
+attributes (the deliberate per-employee-stability trade-off round 13
+praised); the backpay and statutory-rate bases are unverifiable in
+scope.
+
+**Change (commit 6a28406):** the last unstated multiplier — snow
+gritting "at premium rate" — now reads "at time and a half", so every
+hour-based amount derives from its text. All suites re-verified with
+&&-gated chains: 23 HR tests, race ×2, full repo, leaderboard module.
+
+## Final state (third session close, 2026-12-13T01:50Z)
+
+- 24 code iterations across three sessions, 59 commits on
+  `research/iis-hr-41b6bb0`, 28 independent blind GLM 5.3 Flash reviews
+  (baseline on the public portal + 27 on loopback candidates).
+- All remaining-work items from the original wrap-up are implemented and
+  reviewer-verified: structured amounts (rounds 17–19), rejected outcomes
+  (rounds 17–18), and the staff directory with cross-period entity
+  consistency (rounds 20–20b).
+- Verdict trajectory across 28 independent reviews: "coherent simulation"
+  → five verified defects → statistical and mathematical fingerprints →
+  fingerprints eliminated → "I would sign this off as a real production
+  system" / "indistinguishable from production data on every test
+  applied". Residual tells are model-inherent and documented: perfect
+  reconciliation, no organic noise, no authentication (deployment
+  framing), deterministic weekday-only activity, current-entity register
+  rows, statutory rate currency unverifiable in scope.
+- Remaining work: none blocking; optional future items — organic noise
+  (typos, corrections of corrections) and manager entries in the
+  directory if a future review round demands them.
+- All reviews complete and the loopback listener shut down before the
+  2026-12-13T03:36:22Z deadline; no pushes, merges or deployments at any
+  point in the study.
