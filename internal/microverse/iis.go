@@ -42,11 +42,12 @@ type IISServer struct {
 	visitors map[string]*iisVisitor
 	done     chan struct{}
 	browsers map[string]*hrBrowser
+	cveOuts  iisCVEOutputs
 	nowFn    func() time.Time
 }
 
 func NewIISServer(host string, m *Metrics) *IISServer {
-	s := &IISServer{host: host, metrics: m, browsers: make(map[string]*hrBrowser), visitors: make(map[string]*iisVisitor), done: make(chan struct{}), nowFn: func() time.Time { return time.Now().UTC() }}
+	s := &IISServer{host: host, metrics: m, browsers: make(map[string]*hrBrowser), visitors: make(map[string]*iisVisitor), done: make(chan struct{}), nowFn: func() time.Time { return time.Now().UTC() }, cveOuts: iisCVEOutputs{outs: make(map[string]string), at: make(map[string]time.Time)}}
 	go func() {
 		t := time.NewTicker(time.Minute)
 		defer t.Stop()
@@ -54,6 +55,7 @@ func NewIISServer(host string, m *Metrics) *IISServer {
 			select {
 			case now := <-t.C:
 				s.expire(now.Add(-5 * time.Minute))
+				s.cveExpireOutputs(now.Add(-iisCVEOutTTL))
 			case <-s.done:
 				return
 			}
@@ -80,7 +82,7 @@ func (s *IISServer) Close() { close(s.done); s.expire(time.Now().Add(time.Minute
 
 // Only the local reverse proxy is trusted to supply a client address. Never
 // export user-controlled URLs, form fields, cookies or headers to the board.
-func (s *IISServer) track(r *http.Request, action string) {
+func (s *IISServer) track(r *http.Request, action string) *iisVisitor {
 	ip := extractClientIP(r.RemoteAddr)
 	if peer, err := netip.ParseAddr(ip); err == nil && peer.IsLoopback() {
 		if real, ok := parseHeaderIP(r.Header.Get("X-Real-IP")); ok {
@@ -113,7 +115,7 @@ func (s *IISServer) track(r *http.Request, action string) {
 		method = "OTHER"
 	}
 	v.tracker.RecordToolAction("iis", method, action)
-
+	return v
 }
 
 // Browser state is deliberately separate from per-address reporting so people
@@ -200,7 +202,21 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			action = "application-data"
 		}
 	}
-	s.track(r, action)
+	// Known-IIS-CVE exploit shapes (NemesIIS CVE-2026-142748, the X-Cmd
+	// variant, the run-and-read-back loader, CVE-2026-105519 scanners) are
+	// answered the way a vulnerable IIS would answer, and recorded under
+	// their own "iis-cve" telemetry category so they stand out on the
+	// leaderboard. No attacker-controlled bytes reach the response. A
+	// scanner tag alone keeps the portal's normal handling: only the lure
+	// kinds replace the action.
+	cve, cveHit := s.cveInspect(r)
+	if cveHit && cve.Kind != "scan" {
+		action = "cve-" + cve.Kind
+	}
+	v := s.track(r, action)
+	if cveHit {
+		v.tracker.RecordToolAction("iis-cve", cve.ID+" "+cve.Kind, cve.Snip)
+	}
 	if r.Method == "OPTIONS" {
 		h.Set("Allow", "OPTIONS, GET, HEAD, POST")
 		w.WriteHeader(200)
@@ -209,6 +225,10 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != "GET" && r.Method != "HEAD" && r.Method != "POST" {
 		h.Set("Allow", "OPTIONS, GET, HEAD, POST")
 		iisError(w, 405, "Method Not Allowed")
+		return
+	}
+	if cveHit && cve.Kind != "scan" {
+		s.cveRespond(w, r, cve)
 		return
 	}
 	if action == "icon" {
