@@ -1,6 +1,10 @@
 package microverse
 
-import "testing"
+import (
+	"fmt"
+	"strconv"
+	"testing"
+)
 
 // Amounts derive from the instruction text: explicit figures literally,
 // hours and days from the employee's stable pay band.
@@ -17,6 +21,9 @@ func TestHRAmount(t *testing.T) {
 		{"Out-of-hours callout rota, 6 callouts at GBP 45 per callout", "10713", "270.00"},
 		{"Night shift supplement for 7 shifts at GBP 22 per shift", "07758", "154.00"},
 		{"Out-of-hours incident standby, 2 weekends at GBP 160 per weekend", "14239", "320.00"},
+		{"Duty rota cover, 3 weekday shifts at GBP 96 per shift", "09771", "288.00"},
+		{"Weekday duty rota, 3 shifts at GBP 96 per shift", "09771", "288.00"},
+		{"2 weekend rotations at GBP 135 per rotation", "10104", "270.00"},
 		{"Payment in lieu of 5 days untaken leave", "10987", "645.00"}, // 5 days at the 129.00 band
 		{"Move to 0.8 FTE following flexible working review", "08112", ""},
 		{"Increase weekly hours from 30 to 35", "11307", ""},
@@ -52,7 +59,12 @@ func TestHRAmountCoherence(t *testing.T) {
 	for _, e := range entries {
 		amount := hrAmount(e.ChangeDetail, e.Employee)
 		if m := hrPerUnit.FindStringSubmatch(e.ChangeDetail); m != nil {
-			continue // per-unit figures are totals, checked in the table test
+			n, _ := strconv.ParseFloat(m[1], 64)
+			rate, _ := strconv.ParseFloat(m[2], 64)
+			if want := fmt.Sprintf("%.2f", n*rate); amount != want {
+				t.Errorf("HR-%s: %d × %s should be %s, got %q (%s)", e.ID, int(n), m[2], want, amount, e.ChangeDetail)
+			}
+			continue
 		}
 		if m := hrPlainGBP.FindStringSubmatch(e.ChangeDetail); m != nil {
 			if amount != "" && amount != m[1] && !(len(m[1]) < len(amount) && amount[:len(m[1])] == m[1]) {

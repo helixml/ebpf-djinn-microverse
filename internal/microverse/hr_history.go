@@ -115,7 +115,7 @@ var hrRoster = []hrTemplate{
 	{"13261", "Harold Jensen", "Facilities", "Leeds", "Brendan Nkemelu", "FAC-167", "Pension correction", "Correct missed auto-enrolment from 01 {M}", 0, 0, false, "", 3},
 	{"13315", "Priyanka Kapoor", "Customer Support", "Bristol", "Nadia Whitfield", "CS-026", "Hours amendment", "Increase to 37.5 hours on permanent contract", 0, 0, false, "", 0},
 	{"13370", "Owen Bryson", "Sales", "London", "Louise Webb", "SAL-202", "Mileage correction", "Quarterly mileage reconciliation, GBP 87.10", 0, 0, false, "", 0},
-	{"13424", "Talia Green", "Engineering", "Bristol", "Raphael Adeyemi", "ENG-418", "Parental leave", "Additional statutory paternity pay, 2 weeks", 0, 0, false, "", 0},
+	{"13424", "Talia Green", "Engineering", "Bristol", "Raphael Adeyemi", "ENG-418", "Parental leave", "Additional statutory paternity pay, 2 weeks at the statutory rate", 0, 0, false, "", 0},
 	{"13479", "Malachy Byrne", "Operations", "Leeds", "James Harding", "OPS-210", "Leave carryover", "Excess overtime leave buyout, 3 days", 0, 0, false, "", 0},
 	{"13533", "Yasmin Farah", "Finance", "London", "Claire Fontaine", "FIN-140", "Travel reimbursement", "Reimburse visa renewal travel, GBP 96", 0, 0, false, "", 0},
 	{"13588", "Colin Marsh", "Facilities", "Leeds", "Sofia Evans", "FAC-167", "Overtime", "Year-end stocktake weekend, 10 hours at time and a half", 0, 0, false, "3,4", 0},
@@ -516,7 +516,7 @@ func hrRefFor(received time.Time, tie int) string {
 // priced from the employee's pay band, which is stable per payroll ID.
 // Zero means no money moves.
 var (
-	hrPerUnit  = regexp.MustCompile(`(\d+) \w+ at GBP (\d+(?:\.\d+)?) per \w+`)
+	hrPerUnit  = regexp.MustCompile(`(\d+(?:\.\d+)?) (?:[a-z]+ )*[a-z]+ at GBP (\d+(?:\.\d+)?) per [a-z]+`)
 	hrPlainGBP = regexp.MustCompile(`GBP (\d+(?:\.\d{2})?)`)
 	hrHoursFig = regexp.MustCompile(`(\d+(?:\.\d+)?) hours`)
 	hrDaysFig  = regexp.MustCompile(`(\d+) days`)
