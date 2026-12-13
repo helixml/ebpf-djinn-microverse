@@ -15,6 +15,7 @@ func TestHRAmount(t *testing.T) {
 		want      string
 	}{
 		{"Client site mileage, GBP 71.80", "13097", "71.80"},
+		{"Territory mileage overpayment, GBP 19.05", "14348", "-19.05"},
 		{"Reimburse ACCA membership, GBP 164", "08662", "164.00"},
 		{"Quarterly commission reconciliation, additional GBP 269", "08210", "269.00"},
 		{"Weekend duty rota, 3 rotations at GBP 150 per rotation", "10104", "450.00"},

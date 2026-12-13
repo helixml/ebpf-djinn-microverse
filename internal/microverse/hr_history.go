@@ -563,7 +563,11 @@ func hrAmountPence(detail, payrollID string) int64 {
 	}
 	if m := hrPlainGBP.FindStringSubmatch(detail); m != nil {
 		v, _ := strconv.ParseFloat(m[1], 64)
-		return int64(math.Round(v * 100))
+		p := int64(math.Round(v * 100))
+		if strings.Contains(detail, "overpayment") || strings.Contains(detail, "recovery") {
+			p = -p // corrections that claw money back are deductions
+		}
+		return p
 	}
 	return 0
 }

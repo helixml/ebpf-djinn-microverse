@@ -21,7 +21,10 @@ import (
 
 //go:embed hr.tmpl
 var hrHTML string
-var hrPage = template.Must(template.New("hr").Parse(hrHTML))
+var hrPage = template.Must(template.New("hr").Funcs(template.FuncMap{
+	"hasPrefix":  strings.HasPrefix,
+	"trimPrefix": strings.TrimPrefix,
+}).Parse(hrHTML))
 
 type hrCase struct {
 	ID, Name, Team, Office, Change, Status      string
