@@ -17,6 +17,8 @@ func TestHRAmount(t *testing.T) {
 	}{
 		{"Client site mileage, GBP 71.80", "13097", "71.80"},
 		{"Territory mileage overpayment, GBP 19.05", "14348", "-19.05"},
+		{"Additional statutory paternity pay, 2 weeks at the statutory rate", "13424", "374.36"},
+		{"Shared parental leave, 6 weeks at statutory rate", "09603", "1123.08"},
 		{"Reimburse ACCA membership, GBP 164", "08662", "164.00"},
 		{"Quarterly commission reconciliation, additional GBP 269", "08210", "269.00"},
 		{"Weekend duty rota, 3 rotations at GBP 150 per rotation", "10104", "450.00"},
@@ -77,7 +79,7 @@ func TestHRAmountCoherence(t *testing.T) {
 				t.Errorf("HR-%s: text says GBP %s but amount is %q (%s)", e.ID, m[1], amount, e.ChangeDetail)
 			}
 		}
-		if amount != "" && hrHoursFig.FindStringSubmatch(e.ChangeDetail) == nil && hrDaysFig.FindStringSubmatch(e.ChangeDetail) == nil && hrPlainGBP.FindStringSubmatch(e.ChangeDetail) == nil && hrPerUnit.FindStringSubmatch(e.ChangeDetail) == nil {
+		if amount != "" && hrHoursFig.FindStringSubmatch(e.ChangeDetail) == nil && hrDaysFig.FindStringSubmatch(e.ChangeDetail) == nil && hrWeeksFig.FindStringSubmatch(e.ChangeDetail) == nil && hrPlainGBP.FindStringSubmatch(e.ChangeDetail) == nil && hrPerUnit.FindStringSubmatch(e.ChangeDetail) == nil {
 			t.Errorf("HR-%s: amount %q with no derivable figure: %s", e.ID, amount, e.ChangeDetail)
 		}
 	}

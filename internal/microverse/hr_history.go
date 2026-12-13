@@ -520,6 +520,7 @@ var (
 	hrPlainGBP = regexp.MustCompile(`GBP (\d+(?:\.\d{2})?)`)
 	hrHoursFig = regexp.MustCompile(`(\d+(?:\.\d+)?) hours`)
 	hrDaysFig  = regexp.MustCompile(`(\d+) days`)
+	hrWeeksFig = regexp.MustCompile(`(\d+) weeks`)
 )
 
 // Standard hourly and daily rates by pay band.
@@ -560,6 +561,11 @@ func hrAmountPence(detail, payrollID string) int64 {
 	if m := hrDaysFig.FindStringSubmatch(detail); m != nil && (strings.Contains(detail, "in lieu") || strings.Contains(detail, "buyout")) {
 		days, _ := strconv.Atoi(m[1])
 		return int64(days) * hrBand(payrollID, hrDailyBands)
+	}
+	// Statutory weekly payments are flat-rated for the tax year.
+	if m := hrWeeksFig.FindStringSubmatch(detail); m != nil && strings.Contains(detail, "statutory rate") {
+		weeks, _ := strconv.Atoi(m[1])
+		return int64(weeks) * 18718
 	}
 	if m := hrPlainGBP.FindStringSubmatch(detail); m != nil {
 		v, _ := strconv.ParseFloat(m[1], 64)
