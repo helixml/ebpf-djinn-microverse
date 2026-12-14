@@ -27,6 +27,7 @@ const (
 	ReasonManual   uint32 = 2
 	ReasonJupyter  uint32 = 3
 	ReasonDocker   uint32 = 4
+	ReasonAIAgent  uint32 = 5
 )
 
 type Config struct {
@@ -80,6 +81,8 @@ func ReasonString(r uint32) string {
 		return "manual"
 	case ReasonJupyter:
 		return "jupyter"
+	case ReasonAIAgent:
+		return "ai-agent-probe"
 	default:
 		return "unknown"
 	}

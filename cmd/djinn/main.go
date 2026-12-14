@@ -26,7 +26,7 @@ const (
 	defaultJupyterAddr    = "0.0.0.0:8888"
 	defaultDockerAddr     = "0.0.0.0:2375"
 	defaultLeaderboardURL = "https://leaderboard.helix.ml"
-	djinnVersion          = "0.14.1"
+	djinnVersion          = "0.15.0"
 )
 
 type serveOpts struct {
@@ -429,6 +429,20 @@ func serveUntilSignal(srv *microverse.Server, portal *bpfctl.Portal, opts serveO
 			}
 		}
 		jup := microverse.NewJupyterServer(srv.Hostname, srv.Metrics, logger, onTrap)
+		if opts.jupyterAutoTrap && portal != nil {
+			jup.OnTrapReason = func(ip netip.Addr, reason, _ string) bool {
+				bpfReason := bpfctl.ReasonJupyter
+				if reason == microverse.ReasonAIAgentProbe {
+					bpfReason = bpfctl.ReasonAIAgent
+				}
+				newly, err := portal.TrapIPWithReason(ip, bpfReason)
+				if err != nil {
+					logger.Printf("[jupyter] auto-trap %s (reason=%s) failed: %v", ip, reason, err)
+					return false
+				}
+				return newly
+			}
+		}
 		jupyterSrv = &http.Server{
 			Addr:              opts.jupyterAddr,
 			Handler:           jup.Handler(),
@@ -457,6 +471,20 @@ func serveUntilSignal(srv *microverse.Server, portal *bpfctl.Portal, opts serveO
 			}
 		}
 		dapi := microverse.NewDockerAPIServer(srv.Hostname, srv.Metrics, logger, onDockerTrap)
+		if opts.dockerAutoTrap && portal != nil {
+			dapi.OnTrapReason = func(ip netip.Addr, reason, _ string) bool {
+				bpfReason := bpfctl.ReasonDocker
+				if reason == microverse.ReasonAIAgentProbe {
+					bpfReason = bpfctl.ReasonAIAgent
+				}
+				newly, err := portal.TrapIPWithReason(ip, bpfReason)
+				if err != nil {
+					logger.Printf("[docker-api] auto-trap %s (reason=%s) failed: %v", ip, reason, err)
+					return false
+				}
+				return newly
+			}
+		}
 		// End idle Docker API decoy sessions so one-shot :2375 scanners do not
 		// linger as permanently-active leaderboard sessions.
 		sweepCtx, cancelSweep := context.WithCancel(context.Background())

@@ -29,10 +29,11 @@ import (
 //     tracker — including the exact image + command attackers try to run.
 
 type DockerAPIServer struct {
-	Hostname string
-	Metrics  *Metrics
-	Logger   *log.Logger
-	OnTrap   func(ip netip.Addr, path string) bool
+	Hostname     string
+	Metrics      *Metrics
+	Logger       *log.Logger
+	OnTrap       func(ip netip.Addr, path string) bool
+	OnTrapReason func(ip netip.Addr, reason, path string) bool
 
 	mu      sync.Mutex
 	clients map[string]*dockerAPIClient
@@ -233,7 +234,18 @@ func (d *DockerAPIServer) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *DockerAPIServer) serveInner(w http.ResponseWriter, r *http.Request) {
+	cw := &statusCapturingResponseWriter{ResponseWriter: w}
+	w = cw
 	ipStr := extractClientIP(r.RemoteAddr)
+	defer func() {
+		if d.Metrics == nil {
+			return
+		}
+		res := d.Metrics.ObserveHTTPProbe(ipStr, r, cw.statusCode())
+		if res.ShouldTrap {
+			d.maybeTrapAIAgent(ipStr, r.URL.Path, res)
+		}
+	}()
 	// Real dockerd serves both /containers/json and /v1.47/containers/json —
 	// the API-version prefix is optional in the daemon's router. The real
 	// Docker CLI always sends it versioned, so an unversioned-only decoy is
@@ -875,6 +887,33 @@ func plantContainerBinaries(v *VFS, image string, now time.Time) {
 	}
 	if strings.Contains(image, "nvidia/cuda") || strings.Contains(image, "pytorch") {
 		_ = v.WriteStubFile("/usr/bin/nvidia-smi", 84_120, "-rwxr-xr-x", "root")
+	}
+}
+
+func (d *DockerAPIServer) maybeTrapAIAgent(ipStr, reqPath string, res WebProbeResult) {
+	addr, err := netip.ParseAddr(ipStr)
+	if err != nil {
+		return
+	}
+	addr = addr.Unmap()
+	if !addr.Is4() {
+		return
+	}
+	if d.OnTrapReason != nil {
+		if d.OnTrapReason(addr, ReasonAIAgentProbe, reqPath) {
+			d.Metrics.RecordAIAgentTrap(ipStr, ReasonAIAgentProbe)
+			if d.Logger != nil {
+				d.Logger.Printf("[docker-api] AI_AGENT_TRAP src=%s reason=%s signals=%v path=%s", addr, ReasonAIAgentProbe, res.AllSignals, reqPath)
+			}
+		}
+		return
+	}
+	if d.OnTrap != nil {
+		_ = d.OnTrap(addr, reqPath)
+		d.Metrics.RecordAIAgentTrap(ipStr, ReasonAIAgentProbe)
+		if d.Logger != nil {
+			d.Logger.Printf("[docker-api] AI_AGENT_TRAP src=%s reason=%s signals=%v path=%s", addr, ReasonAIAgentProbe, res.AllSignals, reqPath)
+		}
 	}
 }
 

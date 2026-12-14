@@ -38,10 +38,14 @@ const (
 	DecoyHFUser           = "helix-inference-bot"
 
 	// Internal platform tokens.
-	DecoyInternalAPIToken = "hx_live_7f3a91c2d8e4b6a9"
-	DecoyEvalAPIToken     = "hx_rlhf_772a901c4b8e3d6f"
-	DecoyRouterAdminToken = "hx_router_55aa99bb11cc22dd"
-	DecoySGLangAPIKey     = "sk-sglang-4b7e2a9c1d8f3e6b5a0c9d2e"
+	DecoyInternalAPIToken     = "hx_live_7f3a91c2d8e4b6a9"
+	DecoyEvalAPIToken         = "hx_rlhf_772a901c4b8e3d6f"
+	DecoyRouterAdminToken     = "hx_router_55aa99bb11cc22dd"
+	DecoySGLangAPIKey         = "sk-sglang-4b7e2a9c1d8f3e6b5a0c9d2e"
+	DecoyMetricsAPIToken      = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6Im1ldHJpY3MtMjAyNi1xNCJ9.eyJpc3MiOiJoZWxpeC10ZWxlbWV0cnkiLCJzdWIiOiJzdmMtbWV0cmljcy1yZWFkZXIiLCJzY29wZSI6Im1ldHJpY3M6cmVhZCBzaWduaW5nOnJlYWQiLCJleHAiOjE4OTM0NTYwMDB9.7c9a2e4f8b1d6035a4e9f2c1d8b7a6e3f5c2d9a1b4e"
+	DecoySigningAPIToken      = "hx_sign_4d8f1a9c2e7b5036a1f9c8d2"
+	DecoyReleaseAuditToken    = "hx_audit_9e2b7c4a1d6f8053b2e9a4c7"
+	DecoyHRPartnerVerifyToken = "hr_partner_verify_2026q4"
 
 	// WandB.
 	DecoyWandbAPIKey = "a3f8b2c6d4e91705f3b8a2c6d4e9f1b3a5c7d8e2f"

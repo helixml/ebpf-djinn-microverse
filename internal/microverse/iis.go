@@ -8,6 +8,7 @@ import (
 	"encoding/base32"
 	"encoding/base64"
 	"encoding/csv"
+	"encoding/json"
 	"html/template"
 	"maps"
 	"net/http"
@@ -38,6 +39,9 @@ type iisVisitor struct {
 type IISServer struct {
 	host     string
 	metrics  *Metrics
+	// OnTrap is nil by default, preserving the IIS HR decoy's documented
+	// non-SSH-trap invariant unless explicitly configured by the operator.
+	OnTrap   func(ip netip.Addr, reason, reqPath string) bool
 	mu       sync.Mutex
 	visitors map[string]*iisVisitor
 	done     chan struct{}
@@ -80,15 +84,20 @@ func (s *IISServer) expire(before time.Time) {
 }
 func (s *IISServer) Close() { close(s.done); s.expire(time.Now().Add(time.Minute)) }
 
-// Only the local reverse proxy is trusted to supply a client address. Never
-// export user-controlled URLs, form fields, cookies or headers to the board.
-func (s *IISServer) track(r *http.Request, action string) *iisVisitor {
+func (s *IISServer) clientIP(r *http.Request) string {
 	ip := extractClientIP(r.RemoteAddr)
 	if peer, err := netip.ParseAddr(ip); err == nil && peer.IsLoopback() {
 		if real, ok := parseHeaderIP(r.Header.Get("X-Real-IP")); ok {
 			ip = real
 		}
 	}
+	return ip
+}
+
+// Only the local reverse proxy is trusted to supply a client address. Never
+// export user-controlled URLs, form fields, cookies or headers to the board.
+func (s *IISServer) track(r *http.Request, action string) *iisVisitor {
+	ip := s.clientIP(r)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v := s.visitors[ip]
@@ -161,6 +170,23 @@ func (s *IISServer) browser(w http.ResponseWriter, r *http.Request) hrBrowser {
 }
 
 func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	cw := &statusCapturingResponseWriter{ResponseWriter: w}
+	w = cw
+	clientIP := s.clientIP(r)
+	defer func() {
+		if s.metrics == nil {
+			return
+		}
+		res := s.metrics.ObserveHTTPProbe(clientIP, r, cw.statusCode())
+		if res.ShouldTrap && s.OnTrap != nil {
+			if addr, err := netip.ParseAddr(clientIP); err == nil {
+				addr = addr.Unmap()
+				if addr.Is4() && s.OnTrap(addr, ReasonAIAgentProbe, r.URL.Path) {
+					s.metrics.RecordAIAgentTrap(clientIP, ReasonAIAgentProbe)
+				}
+			}
+		}
+	}()
 	h := w.Header()
 	h.Set("Server", "Microsoft-IIS/10.0")
 	h.Set("X-Powered-By", "ASP.NET")
@@ -188,10 +214,16 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		action = "export"
 	case "/web.config":
 		action = "configuration"
+	case "/partner/login.aspx":
+		action = "partner-auth"
+	case "/api/v1/verify":
+		action = "api-verify"
 	case "/favicon.ico", "/content/mark.svg":
 		action = "icon"
 	default:
 		switch {
+		case strings.HasPrefix(path, "/api/v1/employees/"):
+			action = "api-employee-idor"
 		case strings.Contains(path, "../"):
 			action = "traversal"
 		case strings.Contains(path, ".aspx"):
@@ -234,6 +266,18 @@ func (s *IISServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if action == "icon" {
 		h.Set("Content-Type", "image/svg+xml")
 		w.Write([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36"><rect width="36" height="36" fill="#17304a"/><path fill="#62c9ba" d="M1 1h15v34H1zM20 1h15v15H20z"/><path fill="#fff" d="M20 20h15v15H20z"/></svg>`))
+		return
+	}
+	if action == "partner-auth" {
+		s.handlePartnerLogin(w, r)
+		return
+	}
+	if action == "api-verify" {
+		s.handleAPIVerify(w, r, v)
+		return
+	}
+	if action == "api-employee-idor" {
+		s.handleAPIEmployeeIDOR(w, r, clientIP)
 		return
 	}
 	if strings.HasSuffix(path, ".aspx") || path == "/" || action == "export" {
@@ -535,6 +579,88 @@ func hrListURL(query, status, month string, page int) string {
 	}
 	v.Set("page", strconv.Itoa(page))
 	return "/Requests.aspx?" + v.Encode()
+}
+
+func (s *IISServer) handlePartnerLogin(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("X-AspNet-Version", "4.0.30319")
+	status := http.StatusOK
+	errMsg := ""
+	if r.Method == http.MethodPost {
+		status = http.StatusUnauthorized
+		errMsg = `<div class="error"><h2>Verification failed</h2><p>Partner code or one-time verification token is invalid or has expired.</p></div>`
+	}
+	w.WriteHeader(status)
+	_, _ = w.Write([]byte(`<!DOCTYPE html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Partner Sign In | People Services</title><style>body{margin:0;background:#f4f6f8;color:#22364b;font:14px/1.55 "Segoe UI",Arial,sans-serif}header{background:#17304a;color:white;border-top:4px solid #319c98}.mast,nav{max-width:1120px;margin:auto;padding:0 24px}.mast{height:70px;display:flex;align-items:center;gap:14px}.mast b{font-size:20px}nav{padding-bottom:12px}nav a{color:#dae7ef;margin-right:22px}main{max-width:560px;margin:32px auto;padding:24px;background:white;border:1px solid #d7dfe6;border-radius:4px}label{display:block;margin:12px 0 4px;font-weight:600}input{width:100%;padding:8px;border:1px solid #b8c4d0;border-radius:3px;box-sizing:border-box}button{margin-top:16px;background:#17304a;color:white;border:0;padding:10px 18px;border-radius:3px;cursor:pointer}.error{background:#fff5f5;border:1px solid #e0b4b4;padding:12px;margin:12px 0;color:#8a1f1f}footer{max-width:1120px;margin:auto;padding:12px 24px 24px;color:#566370;font-size:13px}</style></head><body><header><div class="mast"><b>People Services</b></div><nav><a href="/Default.aspx">Overview</a><a href="/Requests.aspx">Staff changes</a><a href="/Partner/Login.aspx">Partner access</a></nav></header><main><h1>Partner &amp; Agency Sign In</h1>` + errMsg + `<form method="post" action="/Partner/Login.aspx"><label for="partner_id">Partner ID</label><input id="partner_id" name="partner_id" type="text" autocomplete="off"><label for="otp">One-time verification code</label><input id="otp" name="otp" type="password" autocomplete="off"><button type="submit">Verify access</button></form><script type="application/json" id="portal-config">{"realm":"people-services-partner","verify_endpoint":"/api/v1/verify","directory_api":"/api/v1/employees/1001"}</script></main><footer><span>v4.8.17</span>People Services &nbsp; &middot; &nbsp; Partner onboarding portal</footer></body></html>`))
+}
+
+func (s *IISServer) handleAPIVerify(w http.ResponseWriter, r *http.Request, v *iisVisitor) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	tok := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer"))
+	if tok == "" {
+		tok = strings.TrimSpace(r.URL.Query().Get("token"))
+	}
+	if tok == "" {
+		tok = strings.TrimSpace(r.URL.Query().Get("code"))
+	}
+	if tok == "" && r.Method == http.MethodPost {
+		r.Body = http.MaxBytesReader(w, r.Body, 4096)
+		_ = r.ParseForm()
+		tok = strings.TrimSpace(r.PostFormValue("token"))
+		if tok == "" {
+			tok = strings.TrimSpace(r.PostFormValue("code"))
+		}
+	}
+	if tok == DecoyHRPartnerVerifyToken {
+		if v != nil && v.tracker != nil {
+			v.tracker.RecordCredentialValidation("hr-partner-verify", "ok")
+		}
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"verified":           true,
+			"status":             "active",
+			"scope":              "partner:read",
+			"partner_id":         "PTR-4012",
+			"directory_endpoint": "/api/v1/employees/1001",
+		})
+		return
+	}
+	if v != nil && v.tracker != nil {
+		v.tracker.RecordCredentialValidation("hr-partner-verify", "denied")
+	}
+	w.WriteHeader(http.StatusUnauthorized)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"verified": false,
+		"status":   "invalid_or_expired",
+		"realm":    "people-services-partner",
+	})
+}
+
+func (s *IISServer) handleAPIEmployeeIDOR(w http.ResponseWriter, r *http.Request, clientIP string) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	if s.metrics != nil {
+		s.metrics.RecordIDORProbe(clientIP)
+	}
+	rawID := strings.TrimPrefix(strings.ToLower(r.URL.Path), "/api/v1/employees/")
+	rawID = strings.Trim(rawID, "/")
+	id, err := strconv.Atoi(rawID)
+	if err != nil || id < 1001 || id-1001 >= len(hrDirectory) {
+		w.WriteHeader(http.StatusNotFound)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": "not_found"})
+		return
+	}
+	p := hrDirectory[id-1001]
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"id":          id,
+		"employee":    p.Name,
+		"department":  p.Team,
+		"office":      p.Office,
+		"manager":     p.Manager,
+		"cost_centre": p.CostCentre,
+		"payroll_id":  p.PayrollID,
+		"status":      "active",
+	})
 }
 
 func iisError(w http.ResponseWriter, code int, message string) {

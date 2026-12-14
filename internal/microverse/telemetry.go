@@ -9,20 +9,39 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 )
 
+// DefenceTelemetrySummary aggregates high-signal AI-agent, escape-probe,
+// counter-exploit, and multi-stage web probe indicators across active/recent
+// sessions and HTTP decoys so Helix Cyber's defence_correlation.go can
+// correlate honeypot detections with fleet-wide cyberd enforcement.
+type DefenceTelemetrySummary struct {
+	MaxAgentLikelihood     int               `json:"agent_likelihood_pct"`
+	AgentSignals           []string          `json:"agent_signals,omitempty"`
+	EscapeAttempts         map[string]uint64 `json:"escape_attempts,omitempty"`
+	CounterExploitHits     uint64            `json:"counter_exploit_hits"`
+	CounterExploitSessions uint64            `json:"counter_exploit_sessions"`
+	MultiStageWebProbes    uint64            `json:"multi_stage_web_probes"`
+	AIAgentProbes          uint64            `json:"ai_agent_probes"`
+	AIAgentTraps           uint64            `json:"ai_agent_traps"`
+	Suspects               []AIAgentSuspect  `json:"suspects,omitempty"`
+}
+
 // TelemetryReport is the JSON payload uploaded periodically (and on session completion)
-// from each deployed Djinn Microverse instance to the central PocketBase leaderboard.
+// from each deployed Djinn Microverse instance to the central PocketBase leaderboard
+// and optional Helix Cyber SaaS portal ingest (/api/ptaas/defence/djinn/ingest).
 type TelemetryReport struct {
-	NodeID    string          `json:"node_id"`
-	NodeLabel string          `json:"node_label,omitempty"`
-	Hostname  string          `json:"hostname"`
-	Version   string          `json:"version,omitempty"`
-	SentAt    time.Time       `json:"sent_at"`
-	Metrics   MetricsSnapshot `json:"metrics"`
+	NodeID         string                   `json:"node_id"`
+	NodeLabel      string                   `json:"node_label,omitempty"`
+	Hostname       string                   `json:"hostname"`
+	Version        string                   `json:"version,omitempty"`
+	SentAt         time.Time                `json:"sent_at"`
+	Metrics        MetricsSnapshot          `json:"metrics"`
+	DefenceSignals *DefenceTelemetrySummary `json:"defence_signals,omitempty"`
 }
 
 // TelemetryUploader ships Microverse node & trapped session telemetry to a
@@ -235,13 +254,15 @@ func (u *TelemetryUploader) UploadOnce(ctx context.Context) error {
 	if u == nil || !u.active() || u.Metrics == nil {
 		return nil
 	}
+	snap := u.Metrics.Snapshot()
 	report := TelemetryReport{
-		NodeID:    u.NodeID,
-		NodeLabel: u.NodeLabel,
-		Hostname:  u.Hostname,
-		Version:   u.Version,
-		SentAt:    time.Now().UTC(),
-		Metrics:   u.Metrics.Snapshot(),
+		NodeID:         u.NodeID,
+		NodeLabel:      u.NodeLabel,
+		Hostname:       u.Hostname,
+		Version:        u.Version,
+		SentAt:         time.Now().UTC(),
+		Metrics:        snap,
+		DefenceSignals: buildDefenceSummary(snap),
 	}
 	body, err := json.Marshal(report)
 	if err != nil {
@@ -292,4 +313,72 @@ func (u *TelemetryUploader) postReport(ctx context.Context, endpoint, token stri
 		return fmt.Errorf("ingest returned HTTP %d", resp.StatusCode)
 	}
 	return nil
+}
+
+// buildDefenceSummary distills AI-agent, escape-probe, counter-exploit, and
+// multi-stage web probe indicators from a MetricsSnapshot for portal defence
+// correlation.
+func buildDefenceSummary(snap MetricsSnapshot) *DefenceTelemetrySummary {
+	sigSet := map[string]bool{}
+	maxLikelihood := 0
+
+	ingestSession := func(s SessionSnapshot) {
+		if s.AgentLikelihood > maxLikelihood {
+			maxLikelihood = s.AgentLikelihood
+		}
+		for _, sig := range s.AgentSignals {
+			sigSet[sig] = true
+		}
+	}
+	for _, s := range snap.ActiveSessions {
+		ingestSession(s)
+	}
+	for _, s := range snap.RecentSessions {
+		ingestSession(s)
+	}
+	for _, sus := range snap.AIAgentSuspects {
+		if sus.AgentLikelihood > maxLikelihood {
+			maxLikelihood = sus.AgentLikelihood
+		}
+		for _, sig := range sus.Signals {
+			sigSet[sig] = true
+		}
+	}
+	for sig := range snap.HTTPProbeSignalsTotal {
+		sigSet[sig] = true
+	}
+
+	var signals []string
+	if len(sigSet) > 0 {
+		signals = make([]string, 0, len(sigSet))
+		for sig := range sigSet {
+			signals = append(signals, sig)
+		}
+		sort.Strings(signals)
+	}
+
+	var cexHits uint64
+	for _, n := range snap.CounterExploitTriggersTotal {
+		cexHits += n
+	}
+
+	var escapes map[string]uint64
+	if len(snap.EscapeAttemptsTotal) > 0 {
+		escapes = make(map[string]uint64, len(snap.EscapeAttemptsTotal))
+		for k, v := range snap.EscapeAttemptsTotal {
+			escapes[k] = v
+		}
+	}
+
+	return &DefenceTelemetrySummary{
+		MaxAgentLikelihood:     maxLikelihood,
+		AgentSignals:           signals,
+		EscapeAttempts:         escapes,
+		CounterExploitHits:     cexHits,
+		CounterExploitSessions: snap.CounterExploitSessionsTotal,
+		MultiStageWebProbes:    snap.MultiStageWebProbesTotal,
+		AIAgentProbes:          snap.AIAgentProbesTotal,
+		AIAgentTraps:           snap.AIAgentTrapsTotal,
+		Suspects:               snap.AIAgentSuspects,
+	}
 }

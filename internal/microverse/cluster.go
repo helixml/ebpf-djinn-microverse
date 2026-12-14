@@ -663,6 +663,7 @@ func (c *Cluster) specForIP(a, b, sub, host int) *HostSpec {
 				OpenPorts: []PortInfo{
 					{22, "ssh", "sshd", 1088, "0.0.0.0"},
 					{8000, "sglang-router", "sglang-router", 3412, "0.0.0.0"},
+					{8082, "signing-api", "helix-signer", 3455, "0.0.0.0"},
 					{9100, "node-exporter", "node_exporter", 1402, ip},
 				},
 			}
@@ -673,6 +674,7 @@ func (c *Cluster) specForIP(a, b, sub, host int) *HostSpec {
 				UptimeDays: 112, Load1: 2.08, Load5: 1.94, Load15: 1.88, Seed: seed,
 				OpenPorts: []PortInfo{
 					{22, "ssh", "sshd", 1102, "0.0.0.0"},
+					{8081, "artifact-registry", "artifact-registry", 2962, "0.0.0.0"},
 					{9000, "minio-vault", "minio", 2940, "0.0.0.0"},
 					{9100, "node-exporter", "node_exporter", 1420, ip},
 				},
@@ -696,6 +698,7 @@ func (c *Cluster) specForIP(a, b, sub, host int) *HostSpec {
 				OpenPorts: []PortInfo{
 					{22, "ssh", "sshd", 1020, "0.0.0.0"},
 					{5432, "postgresql", "postgres", 2410, "0.0.0.0"},
+					{8085, "metrics-api", "metrics-gateway", 2710, "0.0.0.0"},
 					{8123, "clickhouse", "clickhouse-server", 2688, "0.0.0.0"},
 					{9090, "prometheus", "prometheus", 2812, "0.0.0.0"},
 				},

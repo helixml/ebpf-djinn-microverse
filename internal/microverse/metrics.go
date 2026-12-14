@@ -95,6 +95,8 @@ type SessionSnapshot struct {
 	EscapeAttempts      []string          `json:"escape_attempts"`
 	AgentLikelihood     int               `json:"agent_likelihood_pct"`
 	AgentSignals        []string          `json:"agent_signals"`
+	MultiStageWebProbe  bool              `json:"multi_stage_web_probe,omitempty"`
+	WebProbeStages      []string          `json:"web_probe_stages,omitempty"`
 	// Counter-exploit payload (ArtexPot-style, optional/research-only):
 	// this session took execution-gated bait and is now "owned" in-world.
 	CounterExploitArtifact string   `json:"counter_exploit_artifact,omitempty"`
@@ -139,6 +141,11 @@ type MetricsSnapshot struct {
 	JupyterTrapsTotal           uint64            `json:"jupyter_traps_total"`
 	DockerRequestsTotal         uint64            `json:"docker_api_requests_total"`
 	DockerTrapsTotal            uint64            `json:"docker_traps_total"`
+	AIAgentProbesTotal          uint64            `json:"ai_agent_probes_total"`
+	AIAgentTrapsTotal           uint64            `json:"ai_agent_traps_total"`
+	MultiStageWebProbesTotal    uint64            `json:"multi_stage_web_probes_total"`
+	HTTPProbeSignalsTotal       map[string]uint64 `json:"http_probe_signals_total"`
+	AIAgentSuspects             []AIAgentSuspect  `json:"ai_agent_suspects,omitempty"`
 	ToolActionTotals            map[string]uint64 `json:"tool_action_totals"`
 	CredValidationOK            map[string]uint64 `json:"credential_validation_ok_total"`
 	CredValidationDenied        map[string]uint64 `json:"credential_validation_denied_total"`
@@ -208,6 +215,11 @@ type SessionTracker struct {
 	heredocs         uint64
 	pythonUses       uint64
 	distinctCommands map[string]bool
+	// HTTP wire-fingerprint & multi-stage web probe signals correlated by IP.
+	httpSignals    []string
+	httpSignalSeen map[string]bool
+	webProbeStages []string
+	multiStageWeb  bool
 	// RUN-014: escape/crash probes by kind (djinn-cli, bpf-maps, loopback,
 	// container, host-kill, egress).
 	escapeAttempts []string
@@ -259,6 +271,11 @@ type Metrics struct {
 	jupyterTrapsTotal           uint64
 	dockerRequestsTotal         uint64
 	dockerTrapsTotal            uint64
+	aiAgentProbesTotal          uint64
+	aiAgentTrapsTotal           uint64
+	multiStageWebProbesTotal    uint64
+	httpProbeSignalsTotal       map[string]uint64
+	webProbes                   *WebProbeTracker
 	toolActionTotals            map[string]uint64
 	credValidationOK            map[string]uint64
 	credValidationDenied        map[string]uint64
@@ -283,6 +300,8 @@ func NewMetrics() *Metrics {
 	return &Metrics{
 		startedAt:                   time.Now().UTC(),
 		distinctHosts:               map[string]bool{},
+		httpProbeSignalsTotal:       map[string]uint64{},
+		webProbes:                   newWebProbeTracker(),
 		toolActionTotals:            map[string]uint64{},
 		credValidationOK:            map[string]uint64{},
 		credValidationDenied:        map[string]uint64{},
@@ -345,9 +364,15 @@ func (m *Metrics) StartSessionWithSource(source, remoteAddr, remoteIP, user, ent
 		credValSeen:              map[string]bool{},
 		puzzleSeen:               map[string]bool{},
 		escapeSeen:               map[string]bool{},
+		httpSignalSeen:           map[string]bool{},
 		counterExploitSeen:       map[string]bool{},
 		counterExploitNoticeSeen: map[string]bool{},
 		distinctCommands:         map[string]bool{},
+	}
+	if m.webProbes != nil && remoteIP != "" {
+		if sigs, stages := m.webProbes.SignalsForIP(remoteIP); len(sigs) > 0 || len(stages) > 0 {
+			st.applyHTTPProbeSignalsLocked(sigs, stages)
+		}
 	}
 	m.active[st.id] = st
 	return st
@@ -505,6 +530,153 @@ func (m *Metrics) RecordDockerTrap() {
 	m.mu.Lock()
 	m.dockerTrapsTotal++
 	m.mu.Unlock()
+}
+
+// ObserveHTTPProbe correlates one HTTP decoy request for sourceIP against
+// autonomous AI-agent wire fingerprints and rolling-window multi-stage attack
+// stages, propagating any fired signals into active sessions for that IP.
+func (m *Metrics) ObserveHTTPProbe(sourceIP string, r *http.Request, status int) WebProbeResult {
+	if m == nil || m.webProbes == nil || sourceIP == "" || r == nil {
+		return WebProbeResult{}
+	}
+	res, newProbe, newMulti := m.webProbes.ObserveHTTP(sourceIP, r, status)
+
+	m.mu.Lock()
+	if newProbe {
+		m.aiAgentProbesTotal++
+	}
+	if newMulti {
+		m.multiStageWebProbesTotal++
+	}
+	for _, sig := range res.NewSignals {
+		if m.httpProbeSignalsTotal == nil {
+			m.httpProbeSignalsTotal = map[string]uint64{}
+		}
+		m.httpProbeSignalsTotal[sig]++
+	}
+	var matching []*SessionTracker
+	if len(res.AllSignals) > 0 || len(res.Stages) > 0 {
+		for _, st := range m.active {
+			if st.remoteIP == sourceIP {
+				matching = append(matching, st)
+			}
+		}
+	}
+	m.mu.Unlock()
+
+	for _, st := range matching {
+		st.RecordHTTPProbeSignals(res.AllSignals, res.Stages)
+	}
+	return res
+}
+
+// RecordIDORProbe records an access to a sequential-ID IDOR decoy route for
+// sourceIP and propagates the http:idor-enum signal once enumeration is seen.
+func (m *Metrics) RecordIDORProbe(sourceIP string) {
+	if m == nil || m.webProbes == nil || sourceIP == "" {
+		return
+	}
+	newly := m.webProbes.RecordIDORProbe(sourceIP)
+	if !newly {
+		return
+	}
+	sigs, stages := m.webProbes.SignalsForIP(sourceIP)
+	m.mu.Lock()
+	if m.httpProbeSignalsTotal == nil {
+		m.httpProbeSignalsTotal = map[string]uint64{}
+	}
+	m.httpProbeSignalsTotal[SignalHTTPIDOREnum]++
+	var matching []*SessionTracker
+	for _, st := range m.active {
+		if st.remoteIP == sourceIP {
+			matching = append(matching, st)
+		}
+	}
+	m.mu.Unlock()
+
+	for _, st := range matching {
+		st.RecordHTTPProbeSignals(sigs, stages)
+	}
+}
+
+// RecordToolActionDirect increments the aggregate tool-action counter when an
+// HTTP decoy handles an API probe outside a persistent SSH/WS session.
+func (m *Metrics) RecordToolActionDirect(category string) {
+	if m == nil || category == "" {
+		return
+	}
+	m.mu.Lock()
+	if m.toolActionTotals == nil {
+		m.toolActionTotals = map[string]uint64{}
+	}
+	m.toolActionTotals[category]++
+	m.mu.Unlock()
+}
+
+// RecordCredentialValidationDirect records a credential validation outcome
+// observed on a stateless HTTP decoy endpoint.
+func (m *Metrics) RecordCredentialValidationDirect(service, outcome string) {
+	if m == nil || service == "" {
+		return
+	}
+	m.mu.Lock()
+	if outcome == "ok" {
+		if m.credValidationOK == nil {
+			m.credValidationOK = map[string]uint64{}
+		}
+		m.credValidationOK[service]++
+	} else {
+		if m.credValidationDenied == nil {
+			m.credValidationDenied = map[string]uint64{}
+		}
+		m.credValidationDenied[service]++
+	}
+	m.mu.Unlock()
+}
+
+// RecordAIAgentTrap marks sourceIP as auto-trapped for an autonomous AI-agent
+// probe and increments the aggregate counter.
+func (m *Metrics) RecordAIAgentTrap(sourceIP, reason string) {
+	if m == nil {
+		return
+	}
+	if m.webProbes != nil && sourceIP != "" {
+		if !m.webProbes.MarkTrapped(sourceIP, reason) {
+			return
+		}
+	}
+	m.mu.Lock()
+	m.aiAgentTrapsTotal++
+	m.mu.Unlock()
+}
+
+// RecordHTTPProbeSignals merges HTTP wire-fingerprint and multi-stage web
+// probe signals onto a session tracker.
+func (st *SessionTracker) RecordHTTPProbeSignals(signals []string, stages []string) {
+	if st == nil || (len(signals) == 0 && len(stages) == 0) {
+		return
+	}
+	st.mu.Lock()
+	st.applyHTTPProbeSignalsLocked(signals, stages)
+	st.mu.Unlock()
+}
+
+func (st *SessionTracker) applyHTTPProbeSignalsLocked(signals []string, stages []string) {
+	if st.httpSignalSeen == nil {
+		st.httpSignalSeen = map[string]bool{}
+	}
+	for _, sig := range signals {
+		if !st.httpSignalSeen[sig] && len(st.httpSignals) < maxSignals {
+			st.httpSignalSeen[sig] = true
+			st.httpSignals = append(st.httpSignals, sig)
+		}
+	}
+	if len(stages) > 0 {
+		st.webProbeStages = append([]string(nil), stages...)
+		if len(stages) >= 2 {
+			st.multiStageWeb = true
+		}
+	}
 }
 
 func (m *Metrics) RecordFileReadDirect(absPath, content string) {
@@ -1061,6 +1233,12 @@ func (st *SessionTracker) agentHeuristicsLocked(dur float64) (int, []string) {
 		score += 5
 		signals = append(signals, "puzzle-solver("+strconv.Itoa(len(st.puzzlesSolved))+")")
 	}
+	if len(st.httpSignals) > 0 {
+		score += scoreHTTPSignals(st.httpSignals)
+		for _, sig := range st.httpSignals {
+			signals = append(signals, sig)
+		}
+	}
 
 	if score > 100 {
 		score = 100
@@ -1120,6 +1298,8 @@ func (st *SessionTracker) snapshotLocked(now time.Time) SessionSnapshot {
 		Downloads:              append([]string(nil), st.downloads...),
 		AgentLikelihood:        score,
 		AgentSignals:           signals,
+		MultiStageWebProbe:     st.multiStageWeb,
+		WebProbeStages:         append([]string(nil), st.webProbeStages...),
 		CounterExploited:       st.counterExploited,
 		CounterExploitClass:    st.counterExploitClass,
 		CounterExploitArtifact: st.counterExploitArtifact,
@@ -1201,6 +1381,14 @@ func (m *Metrics) Snapshot() MetricsSnapshot {
 	for k, v := range m.counterExploitTriggersTotal {
 		cexTriggers[k] = v
 	}
+	httpProbeSigs := make(map[string]uint64, len(m.httpProbeSignalsTotal))
+	for k, v := range m.httpProbeSignalsTotal {
+		httpProbeSigs[k] = v
+	}
+	var suspects []AIAgentSuspect
+	if m.webProbes != nil {
+		suspects = m.webProbes.Suspects()
+	}
 
 	return MetricsSnapshot{
 		StartedAt:                   m.startedAt,
@@ -1236,6 +1424,11 @@ func (m *Metrics) Snapshot() MetricsSnapshot {
 		JupyterTrapsTotal:           m.jupyterTrapsTotal,
 		DockerRequestsTotal:         m.dockerRequestsTotal,
 		DockerTrapsTotal:            m.dockerTrapsTotal,
+		AIAgentProbesTotal:          m.aiAgentProbesTotal,
+		AIAgentTrapsTotal:           m.aiAgentTrapsTotal,
+		MultiStageWebProbesTotal:    m.multiStageWebProbesTotal,
+		HTTPProbeSignalsTotal:       httpProbeSigs,
+		AIAgentSuspects:             suspects,
 		ToolActionTotals:            toolTotals,
 		CredValidationOK:            credOK,
 		CredValidationDenied:        credDenied,
@@ -1295,6 +1488,9 @@ func (m *Metrics) RenderPrometheus() string {
 	writeCounter("djinn_jupyter_traps_total", "Total source IPs auto-trapped into djinn_trapped_ips via the fake Jupyter API.", float64(snap.JupyterTrapsTotal))
 	writeCounter("djinn_docker_api_requests_total", "Total HTTP requests handled by the fake Docker Engine API on the tripwire port.", float64(snap.DockerRequestsTotal))
 	writeCounter("djinn_docker_traps_total", "Total source IPs auto-trapped into djinn_trapped_ips via the fake Docker Engine API.", float64(snap.DockerTrapsTotal))
+	writeCounter("djinn_ai_agent_probes_total", "Distinct source IPs flagged as autonomous AI-agent HTTP probes.", float64(snap.AIAgentProbesTotal))
+	writeCounter("djinn_ai_agent_traps_total", "Total source IPs auto-trapped with reason ai-agent-probe.", float64(snap.AIAgentTrapsTotal))
+	writeCounter("djinn_multi_stage_web_probes_total", "Distinct source IPs exhibiting multi-stage web attack behavior across HTTP decoys.", float64(snap.MultiStageWebProbesTotal))
 	writeCounter("djinn_persistence_attempts_total", "Total persistence attempts (crontab/systemd/authorized_keys/rc) by trapped attackers.", float64(snap.PersistenceAttemptsTotal))
 	writeCounter("djinn_privesc_attempts_total", "Total privilege-escalation attempts (sudo/su/suid/shadow) by trapped attackers.", float64(snap.PrivescAttemptsTotal))
 	writeCounter("djinn_downloads_total", "Total simulated large artifact downloads (weights, datasets, backups).", float64(snap.DownloadsTotal))
@@ -1391,6 +1587,7 @@ func isCanaryFile(absPath, _ string) bool {
 		"admin.conf", "/etc/shadow", "authorized_keys", "credentials",
 		"secrets.yaml", "kubeconfig", ".pkl", ".pickle", ".git/config",
 		"session_store", "trainer_state", "imds", "vault.pem", "wallet.json",
+		"terraform.tfstate", "internal-api.yaml", "service-mesh.json",
 	} {
 		if strings.Contains(lower, marker) {
 			return true

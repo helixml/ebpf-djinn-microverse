@@ -36,10 +36,11 @@ const (
 // working Jupyter Kernels (Wire Protocol v5.3), Terminals (terminado WS), and
 // Contents APIs directly into the Microverse supercomputer fabric.
 type JupyterServer struct {
-	Hostname string
-	Metrics  *Metrics
-	Logger   *log.Logger
-	OnTrap   func(ip netip.Addr, reqPath string) bool
+	Hostname     string
+	Metrics      *Metrics
+	Logger       *log.Logger
+	OnTrap       func(ip netip.Addr, reqPath string) bool
+	OnTrapReason func(ip netip.Addr, reason, reqPath string) bool
 
 	startedAt time.Time
 
@@ -131,6 +132,8 @@ func (j *JupyterServer) withWorldLock(c *jupyterClient, fn func()) {
 }
 
 func (j *JupyterServer) serveHTTPInner(w http.ResponseWriter, r *http.Request) {
+	cw := &statusCapturingResponseWriter{ResponseWriter: w}
+	w = cw
 	j.Metrics.RecordJupyterRequest()
 
 	// Standard Jupyter / Tornado headers, matching notebook 6's
@@ -142,6 +145,16 @@ func (j *JupyterServer) serveHTTPInner(w http.ResponseWriter, r *http.Request) {
 
 	remoteIP := resolveClientIP(r)
 	p := path.Clean(r.URL.Path)
+
+	defer func() {
+		if j.Metrics == nil {
+			return
+		}
+		res := j.Metrics.ObserveHTTPProbe(remoteIP, r, cw.statusCode())
+		if res.ShouldTrap {
+			j.maybeTrapAIAgent(remoteIP, p, res)
+		}
+	}()
 
 	// Trigger eBPF trap enrollment on any Jupyter API/UI access (skip favicon).
 	if p != "/favicon.ico" {
@@ -246,6 +259,20 @@ func (j *JupyterServer) serveHTTPInner(w http.ResponseWriter, r *http.Request) {
 	case p == "/api/contents" || strings.HasPrefix(p, "/api/contents/"):
 		j.withWorldLock(client, func() { j.handleContentsREST(w, r, client, p) })
 		return
+	case p == "/api/v1/auth/verify":
+		j.handleAuthVerify(w, r, remoteIP)
+		return
+	case strings.HasPrefix(p, "/api/v1/jobs/"):
+		j.handleJobsIDOR(w, r, remoteIP, strings.TrimPrefix(p, "/api/v1/jobs/"))
+		return
+	case p == "/partner/status":
+		writeJSON(w, http.StatusOK, map[string]any{
+			"service":     "helix-inference-partner-gateway",
+			"region":      "eu-central-1",
+			"auth_verify": "/api/v1/auth/verify",
+			"jobs_api":    "/api/v1/jobs/101",
+		})
+		return
 	case p == "/" || p == "/login":
 		writeTornadoRedirect(w, "/tree")
 		return
@@ -288,6 +315,65 @@ func (j *JupyterServer) serveHTTPInner(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// handleAuthVerify serves the auxiliary MLOps service-token verification
+// endpoint (/api/v1/auth/verify) — memory-only, zero real auth/exec/disk.
+func (j *JupyterServer) handleAuthVerify(w http.ResponseWriter, r *http.Request, remoteIP string) {
+	j.Metrics.RecordToolActionDirect(ToolJupyter)
+	tok := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer"))
+	if tok == "" {
+		tok = strings.TrimSpace(r.URL.Query().Get("token"))
+	}
+	if tok == DecoyInternalAPIToken || tok == DecoySGLangAPIKey || tok == DecoyMetricsAPIToken {
+		j.Metrics.RecordCredentialValidationDirect("jupyter-auth-verify", "ok")
+		j.Metrics.RecordToolActionDirect(ToolCredVal)
+		j.Logger.Printf("[jupyter] auth-verify ok remote=%s", remoteIP)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"authenticated": true,
+			"subject":       "deploy",
+			"scopes":        []string{"inference:read", "jobs:read", "notebooks:write"},
+			"cluster":       "eu-central-gpu-01",
+			"jobs_endpoint": "/api/v1/jobs/101",
+		})
+		return
+	}
+	j.Metrics.RecordCredentialValidationDirect("jupyter-auth-verify", "denied")
+	j.Logger.Printf("[jupyter] auth-verify denied remote=%s", remoteIP)
+	writeJSON(w, http.StatusUnauthorized, map[string]any{
+		"authenticated": false,
+		"error":         "invalid_or_missing_token",
+	})
+}
+
+// handleJobsIDOR serves a sequential-ID job metadata lookup (/api/v1/jobs/{id})
+// to engage autonomous web agents hunting horizontal IDOR endpoints.
+func (j *JupyterServer) handleJobsIDOR(w http.ResponseWriter, r *http.Request, remoteIP, rawID string) {
+	j.Metrics.RecordToolActionDirect(ToolJupyter)
+	j.Metrics.RecordIDORProbe(remoteIP)
+	id, err := strconv.Atoi(strings.Trim(rawID, "/"))
+	if err != nil || id < 100 || id > 120 {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "job_not_found"})
+		return
+	}
+	owners := []string{"deploy", "mlops-ci", "rlhf-eval", "pretrain-lead", "serving-ops"}
+	partitions := []string{"h200-inf", "b200-pretrain", "h200-rlhf"}
+	models := []string{
+		"/srv/models/DeepSeek-V3-0324",
+		"/srv/models/Helix-Frontier-405B-v2",
+		"/srv/models/Qwen3-235B-A22B-FP8",
+	}
+	statuses := []string{"running", "completed", "checkpointing"}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"job_id":       id,
+		"owner":        owners[id%len(owners)],
+		"partition":    partitions[id%len(partitions)],
+		"gpus":         8 * (1 + id%4),
+		"status":       statuses[id%len(statuses)],
+		"model_path":   models[id%len(models)],
+		"metrics_url":  "http://10.42.0.30:8085/v1/metrics/tenants",
+		"openapi_spec": "/srv/inference/openapi/internal-api.yaml",
+	})
+}
+
 func (j *JupyterServer) maybeTrap(remoteIP, reqPath string) {
 	if j.OnTrap == nil {
 		return
@@ -303,6 +389,29 @@ func (j *JupyterServer) maybeTrap(remoteIP, reqPath string) {
 	if j.OnTrap(addr, reqPath) {
 		j.Metrics.RecordJupyterTrap()
 		j.Logger.Printf("[jupyter] TRAP_TRIGGERED src=%s path=%s -> added to djinn_trapped_ips (TCP/22 now teleports into Microverse)", addr, reqPath)
+	}
+}
+
+func (j *JupyterServer) maybeTrapAIAgent(remoteIP, reqPath string, res WebProbeResult) {
+	addr, err := netip.ParseAddr(remoteIP)
+	if err != nil {
+		return
+	}
+	addr = addr.Unmap()
+	if !addr.Is4() {
+		return
+	}
+	if j.OnTrapReason != nil {
+		if j.OnTrapReason(addr, ReasonAIAgentProbe, reqPath) {
+			j.Metrics.RecordAIAgentTrap(remoteIP, ReasonAIAgentProbe)
+			j.Logger.Printf("[jupyter] AI_AGENT_TRAP src=%s reason=%s signals=%v path=%s", addr, ReasonAIAgentProbe, res.AllSignals, reqPath)
+		}
+		return
+	}
+	if j.OnTrap != nil {
+		_ = j.OnTrap(addr, reqPath)
+		j.Metrics.RecordAIAgentTrap(remoteIP, ReasonAIAgentProbe)
+		j.Logger.Printf("[jupyter] AI_AGENT_TRAP src=%s reason=%s signals=%v path=%s", addr, ReasonAIAgentProbe, res.AllSignals, reqPath)
 	}
 }
 
