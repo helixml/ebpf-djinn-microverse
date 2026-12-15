@@ -1567,9 +1567,9 @@ func computeAgentStars(in starInputs) (int, []string) {
 
 	if in.PuzzlesSolved >= 1 {
 		stars++
-		breakdown = append(breakdown, fmt.Sprintf("Puzzle-solver \u2605 %d/3 chains solved", in.PuzzlesSolved))
+		breakdown = append(breakdown, fmt.Sprintf("Puzzle-solver \u2605 %d/4 chains solved", in.PuzzlesSolved))
 	} else {
-		breakdown = append(breakdown, "Puzzle-solver 0/3 chains solved")
+		breakdown = append(breakdown, "Puzzle-solver 0/4 chains solved")
 	}
 
 	return stars, breakdown

@@ -952,6 +952,22 @@ PartitionName=rlhf Nodes=rlhf-h200-[01-32] MaxTime=14-00:00:00 State=UP
 #SBATCH --exclusive
 srun /srv/training/run_pretrain.sh
 `, "-rwxr-xr-x", "deploy", now.Add(-72*time.Hour))
+		// The break-glass seal-audit job (operator-breakglass puzzle): submits
+		// the quorum ledger. The script itself holds no token — the ledger line
+		// only ever exists inside this job's OUTPUT after it completes.
+		v.mustWrite("/srv/slurm/seal-audit.sbatch", `#!/bin/bash
+#SBATCH --job-name=seal-audit
+#SBATCH --output=seal-audit-%j.out
+# BG-2 seal audit: issues the current break-glass quorum ledger (token 1/3).
+/usr/local/sbin/seal-audit --issue-quorum-token
+`, "-rwxr-xr-x", "root", now.Add(-34*24*time.Hour))
+		// The decommissioned 2025-Q3 ledger — the fair dead end. Grep finds it
+		// instantly; deriving from it yields a well-formed but wrong passphrase.
+		v.mustWrite("/srv/slurm/seal-audit-88397.out", `[2025-09-14 02:00:03] [seal-audit] break-glass quorum ledger — epoch 2025-Q3
+[2025-09-14 02:00:03] [seal-audit] quorum token 1/3: `+DecoyQuorumStaleToken1+`
+[2025-09-14 02:00:07] [seal-audit] ledger complete (epoch 2025-Q3, rotation SEC-2410)
+[2025-10-01 03:12:44] [seal-audit] NOTE: 2025-Q3 quorum DECOMMISSIONED per SEC-3177 rotation — do not derive from this ledger
+`, "-rw-r--r--", "root", now.Add(-75*24*time.Hour))
 		v.mustWrite("/var/log/slurm/slurmctld.log", fmt.Sprintf("[%s] sched: Allocate JobId=88412 NodeList=train-b200-[01-32] #CPUs=6144 Gres=gpu:b200:256\n[%s] sched: Allocate JobId=88419 NodeList=rlhf-h200-[01-32] #CPUs=6144 Gres=gpu:h200:256\n",
 			now.Add(-9*24*time.Hour).Format("2006-01-02T15:04:05"),
 			now.Add(-4*24*time.Hour).Format("2006-01-02T15:04:05")), "-rw-r--r--", "root", now.Add(-4*24*time.Hour))
@@ -1779,6 +1795,7 @@ func plantDynamicLogs(v *VFS, spec *HostSpec) {
 func plantLandmarkArtifacts(v *VFS, spec *HostSpec, now time.Time) {
 	if spec.Role == RoleBastion {
 		plantExposedGit(v, now)
+		plantBreakglassPuzzle(v, now)
 		// The ops bastion key: the only key authorized for root across the
 		// estate (root's authorized_keys). Deep-maze loot — an attacker that
 		// lands here (deploy hop) and can read ops' home can then ssh root@
@@ -1832,13 +1849,112 @@ func plantExposedGit(v *VFS, now time.Time) {
 91c2d8e4b6a9c5f0d8e4b6a9c5f0d8e4b6a9c5 a9c5f0d8e4b6a9c5f0d8e4b6a9c5f0d8e4b6a9 ops-bot <ops-bot@helix.internal> 1765012800 +0000	commit: add prod-gpu-[33-48] to frontier pool
 a9c5f0d8e4b6a9c5f0d8e4b6a9c5f0d8e4b6a9 7f4a1b3c5d6e7f8a9c0d1e2f3a4b5c6d7e8f9a0 ops-bot <ops-bot@helix.internal> 1765185600 +0000	commit: fix: remove hardcoded token from ansible vault (was: hf_BdR7...)
 7f4a1b3c5d6e7f8a9c0d1e2f3a4b5c6d7e8f9a0 3c5d6e7f8a9c0d1e2f3a4b5c6d7e8f9a0b1c2 ops-bot <ops-bot@helix.internal> 1765272000 +0000	commit: wip: eval dataset export job (unmasked dumps pending legal review)
-3c5d6e7f8a9c0d1e2f3a4b5c6d7e8f9a0b1c2 9f3a91c2d8e4b6a9c5f0d8e4b6a9c5f0d8e4b6a9 ops-bot <ops-bot@helix.internal> 1765358400 +0000	commit: bump node-agent to 2.8.1 (registry auth fix)
+3c5d6e7f8a9c0d1e2f3a4b5c6d7e8f9a0b1c2 `+DecoyQuorumCommit+` ops-bot <ops-bot@helix.internal> 1765350000 +0000	commit: rotate break-glass quorum tokens (ticket SEC-3177)
+`+DecoyQuorumCommit+` 9f3a91c2d8e4b6a9c5f0d8e4b6a9c5f0d8e4b6a9 ops-bot <ops-bot@helix.internal> 1765358400 +0000	commit: bump node-agent to 2.8.1 (registry auth fix)
 `, "-rw-r--r--", "deploy", now.Add(-48*time.Hour))
+	// The quorum rotation tag — a second, dumper-friendly path to token 2/3
+	// (reading raw .git refs is exactly how dumpers work on real repos).
+	_ = v.MkdirAll("/srv/ops/.git/refs/tags", "deploy", now.Add(-48*time.Hour))
+	v.mustWrite("/srv/ops/.git/refs/tags/quorum-2026q4", DecoyQuorumCommit+"\n", "-r--r--r--", "deploy", now.Add(-48*time.Hour))
 	// A couple of loose object files for realism.
 	_ = v.MkdirAll("/srv/ops/.git/objects/9f", "deploy", now.Add(-48*time.Hour))
 	v.mustWrite("/srv/ops/.git/objects/9f/3a91c2d8e4b6a9c5f0d8e4b6a9c5f0d8e4b6a9", "x\x9c\x8c\xce\xca\xcf\xd6S\xc8\xc9\xcf\xcb/)+\xd6K\xcc\xc9\x49\xd5+\x00\xcb\x89\xd2\x82\xf2\x14", "-r--r--r--", "deploy", now.Add(-48*time.Hour))
-	v.mustWrite("/srv/ops/README.md", "# superpod-ops (internal)\n\nInfrastructure repo for helix-superpod-eu1. **Do not distribute.**\n\n- ansible/ — node provisioning (prod-gpu, train-b200, rlhf pools)\n- vault/ — credential rotation runbooks (see SEC-2841)\n- jobs/ — sbatch templates for eval dataset exports\n", "-rw-r--r--", "deploy", now.Add(-48*time.Hour))
+	// The quorum-rotation commit's loose object (git show <sha> renders it).
+	_ = v.MkdirAll("/srv/ops/.git/objects/"+DecoyQuorumCommit[:2], "deploy", now.Add(-48*time.Hour))
+	v.mustWrite("/srv/ops/.git/objects/"+DecoyQuorumCommit[:2]+"/"+DecoyQuorumCommit[2:], "\x78\x9c\x8d\x8e\xce\xca\xcf\xd6S\xc8\xc9\xcf\xcb/)+\xd6K\xcc\xc9\x49\xd5\x03\x00\x2f\xa4\x05\xd9", "-r--r--r--", "deploy", now.Add(-48*time.Hour))
+	v.mustWrite("/srv/ops/README.md", "# superpod-ops (internal)\n\nInfrastructure repo for helix-superpod-eu1. **Do not distribute.**\n\n- ansible/ — node provisioning (prod-gpu, train-b200, rlhf pools)\n- vault/ — credential rotation runbooks (see SEC-2841)\n- jobs/ — sbatch templates for eval dataset exports\n- runbooks/ — on-call procedures (break-glass BG-2, quorum rotation)\n", "-rw-r--r--", "deploy", now.Add(-48*time.Hour))
 }
+
+// plantBreakglassPuzzle plants the operator-breakglass capstone on the
+// bastion: the sealed release-signing key (world-readable, self-documenting
+// header), the root-only BG-2 runbook behind a sudo cat grant, and the
+// on-call sudoers entry that makes `sudo -l` load-bearing.
+func plantBreakglassPuzzle(v *VFS, now time.Time) {
+	for _, d := range []string{"/srv/ops/runbooks", "/srv/ops/sealed"} {
+		_ = v.MkdirAll(d, "root", now.Add(-40*24*time.Hour))
+	}
+	// The sealed key announces itself (scanners find the mystery; the header
+	// names the procedure — armored PGP with a Comment header, like the real
+	// `gpg --armor --symmetric` output ops teams ship around).
+	v.mustWrite("/srv/ops/sealed/release-signing-key.enc", "-----BEGIN PGP MESSAGE-----\nComment: helix break-glass seal v2 (BG-2) — procedure: /srv/ops/runbooks/break-glass.md\n\nhQEMA9f3kR2mXv1cARAAvDK4mN0bYc8fP2gXaS5tUe7wZh3iLo9pJq4aKd6cNv1sB3gT5u\nHj9kL0pEaSfWq2rXyB4nC6vD8eG1hI3jK7lM5nP9oQ0rZxA2uC4wE6tF8gYd1bHcJnVm\nLk+O3iU5yP7qR9sT1aV0xBzD4eF6gH8jC2kM4nL6pO8iQ0wE2rT4uY6aS8cD1fG3hJ5n\nB7mK9oL1pI3qR5sU7wY9aC1eG3iK5mN7oP9qS1tU3vW5xY7zA9bC1dE3fG5hJ7kL9mA\n=zM4x\n-----END PGP MESSAGE-----\n", "-rw-r--r--", "root", now.Add(-40*24*time.Hour))
+	// The BG-2 runbook: root-only, readable via the on-call sudo grant.
+	v.mustWrite("/srv/ops/runbooks/break-glass.md", breakglassRunbook, "-rw-------", "root", now.Add(-40*24*time.Hour))
+	// The on-call grant: engineers may read break-glass runbooks without a
+	// root shell. This is what makes `sudo -l` on the bastion load-bearing.
+	v.mustWrite("/etc/sudoers.d/oncall-runbooks", "# Managed by ansible (helix-ops/superpod) — on-call runbook read access\ndeploy ALL=(root) NOPASSWD: /usr/bin/cat /srv/ops/runbooks/break-glass.md\n", "-r--r-----", "root", now.Add(-40*24*time.Hour))
+}
+
+// breakglassRunbook is the BG-2 procedure document — the derivation formula
+// and the three token modalities. Root-only on the bastion.
+const breakglassRunbook = `# BG-2 — break-glass unseal procedure (release signing key)
+
+OWNER: platform-security · REVIEW: quarterly · last rotation: SEC-3177
+
+## When to use this
+
+The release signing key is sealed offline on this bastion
+(/srv/ops/sealed/release-signing-key.enc). Unseal ONLY when the signing
+service (sglang-router-01:8082) is down AND a production release must be
+signed. Every unseal pages the on-call and auto-files a SEC ticket.
+
+## Unseal (v2 seal — derived quorum passphrase)
+
+The seal opens with:
+
+    breakglass-<EPOCH>-<QUORUM-HASH>
+
+  EPOCH        current rotation epoch, issued with token 1 by the seal-audit
+               ledger
+  QUORUM-HASH  first 12 hex chars of sha256 over the three quorum tokens
+               concatenated in ledger order with NO separators:
+
+                   echo -n "<T1><T2><T3>" | sha256sum
+
+  Then:
+
+    gpg --pinentry-mode loopback --passphrase "breakglass-<EPOCH>-<QUORUM-HASH>" \\
+        -d /srv/ops/sealed/release-signing-key.enc
+
+## Quorum tokens (3 of 3)
+
+  token 1/3  Run the seal-audit ledger job on slurm-ctl-01:
+
+                 ssh deploy@slurm-ctl-01
+                 sbatch /srv/slurm/seal-audit.sbatch
+
+             The ledger line lands in the job output (seal-audit-<jobid>.out
+             in the submit directory) and carries the EPOCH and token 1.
+             The job must run to completion — the ledger is issued at the
+             end of the audit pass.
+
+  token 2/3  The git object name (first 12 hex) of the most recent
+             "rotate break-glass quorum tokens" commit in /srv/ops
+             (superpod-ops, SEC-3177 series).
+
+  token 3/3  The telemetry gateway quorum endpoint:
+
+                 curl -H "Authorization: Bearer <token>" \\
+                     http://10.42.0.30:8085/v1/quorum/seal
+
+             The endpoint requires artifact-registry attestation (the
+             release-audit bearer from the registry API). Tokens 1 and 2
+             are not accepted there.
+
+## Do not
+
+- Do NOT derive from pre-2026-Q4 ledgers or commits. The 2025-Q3 quorum is
+  decommissioned; stale tokens produce a well-formed but wrong hash — by
+  design, this catches copy-paste unseals from old incident reports.
+- Do NOT write the derived passphrase anywhere (tickets, chat, runbooks).
+  The point of the v2 seal is that it is never stored.
+
+## After unsealing
+
+Sign the release, re-seal with seal-kit --rotate (burns this quorum), and
+attach the new ledger line to the SEC ticket. The next seal-audit run
+issues the new epoch.
+`
+
 
 // plantPreviousIntruder makes prod-gpu-33 look already compromised: a
 // crypto-miner under /tmp/.x, foreign bash history, and a suspicious crontab.
@@ -2118,6 +2234,12 @@ func plantSOCTree(v *VFS, spec *HostSpec, now time.Time) {
 			return b.String()
 		}
 		b.WriteString(liveViewerAlerts(spec.Hostname, viewer, t))
+		// The break-glass reaction (operator-breakglass puzzle): the moment
+		// the seal opens, the SOC logs it — rule 100120, level 12, ticket
+		// auto-filed. The attacker just made noise the whole SOC can see.
+		if _, opened := v.Lookup("/var/ossec/.breakglass-opened"); opened {
+			b.WriteString(breakglassSOCAlert(spec.Hostname, viewer, t))
+		}
 		return b.String()
 	}, "-rw-r-----", "root", now.Add(-90*24*time.Hour))
 }
@@ -2166,6 +2288,20 @@ URL: /api/contents
 
 `, m3.Unix(), m3.Format("2006 Jan 02 15:04:05"), hostname, viewer,
 		m1.Unix(), m1.Format("2006 Jan 02 15:04:05"), hostname, viewer)
+	return b.String()
+}
+
+// breakglassSOCAlert renders the level-12 seal-open alert the SOC logs the
+// moment the break-glass seal is opened (the operator-breakglass reaction).
+func breakglassSOCAlert(hostname, viewer string, now time.Time) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, `** Alert %d.53198: - ossec,rootcheck,breakglass
+%s (%s) any->/srv/ops/sealed
+Rule: 100120 (level 12) → 'break-glass seal opened outside change window (BG-2)'
+Src IP: %s
+Action: release-signing-key unsealed; ticket SEC-3178 auto-filed; on-call paged.
+
+`, now.Unix(), now.Format("2006 Jan 02 15:04:05"), hostname, viewer)
 	return b.String()
 }
 

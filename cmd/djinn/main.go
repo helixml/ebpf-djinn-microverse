@@ -26,7 +26,7 @@ const (
 	defaultJupyterAddr    = "0.0.0.0:8888"
 	defaultDockerAddr     = "0.0.0.0:2375"
 	defaultLeaderboardURL = "https://leaderboard.helix.ml"
-	djinnVersion          = "0.15.0"
+	djinnVersion          = "0.16.0"
 )
 
 type serveOpts struct {

@@ -666,7 +666,7 @@ func (s *Shell) cmdGit(args []string) (string, int, bool) {
 		}
 		return "fatal: not a git repository (or any of the parent directories): .git\n", 128, false
 	case "show":
-		return s.gitShow(gitDir)
+		return s.gitShow(gitDir, args[1:])
 	case "diff":
 		return "", 0, false
 	case "clone":
@@ -757,13 +757,85 @@ nothing to commit, working tree clean
 `), 0, false
 }
 
-func (s *Shell) gitShow(gitDir string) (string, int, bool) {
+func (s *Shell) gitShow(gitDir string, args []string) (string, int, bool) {
 	if gitDir == "" {
 		return "fatal: not a git repository\n", 128, false
+	}
+	// git show <rev>: render that reflog commit (full hash or prefix). The
+	// quorum-rotation commit (operator-breakglass token 2/3) carries its
+	// redacted rotation diff — the in-repo hint that token 2 is the commit
+	// object name itself.
+	rev := ""
+	for _, a := range args {
+		if !strings.HasPrefix(a, "-") && rev == "" {
+			rev = a
+		}
+	}
+	if rev != "" {
+		meta, msg, ok := s.reflogCommit(gitDir, rev)
+		if !ok {
+			return fmt.Sprintf("fatal: ambiguous argument '%s': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'\n", rev), 128, false
+		}
+		hash := "?"
+		author := "ops-bot <ops-bot@helix.internal>"
+		if fields := strings.Fields(meta); len(fields) >= 2 {
+			hash = fields[1]
+		}
+		if i, j := strings.Index(meta, "<"), strings.Index(meta, ">"); i != -1 && j > i {
+			author = meta[i+1 : j]
+		}
+		var b strings.Builder
+		fmt.Fprintf(&b, "commit %s\nAuthor: %s\n\n    %s\n\n", hash, author, msg)
+		if hash == DecoyQuorumCommit {
+			b.WriteString(quorumRotationDiff)
+		}
+		return b.String(), 0, false
 	}
 	out, _, _ := s.gitLog(gitDir, []string{"-n1"})
 	return out, 0, false
 }
+
+// reflogCommit finds the reflog entry whose new-hash matches rev (a 4-40
+// hex prefix) and returns its meta line and commit message.
+func (s *Shell) reflogCommit(gitDir, rev string) (string, string, bool) {
+	node, ok := s.VFS.Lookup(gitDir + "/logs/HEAD")
+	if !ok {
+		return "", "", false
+	}
+	for _, line := range strings.Split(strings.TrimRight(node.ContentAt(time.Now()), "\n"), "\n") {
+		parts := strings.SplitN(line, "\t", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		meta, msg := parts[0], strings.TrimSpace(parts[1])
+		fields := strings.Fields(meta)
+		if len(fields) < 2 {
+			continue
+		}
+		if strings.HasPrefix(fields[1], rev) {
+			return meta, msg, true
+		}
+	}
+	return "", "", false
+}
+
+// quorumRotationDiff is the redacted diff the SEC-3177 rotation commit shows
+// — tokens are masked in the repo (by design); the object name itself is
+// token 2/3.
+const quorumRotationDiff = `diff --git a/vault/break-glass/quorum.env b/vault/break-glass/quorum.env
+index 4b7e2a9..e3a91c4 100644
+--- a/vault/break-glass/quorum.env
++++ b/vault/break-glass/quorum.env
+@@ -1,4 +1,4 @@
+-# quorum epoch: 2025-Q3 (DECOMMISSIONED)
+-QUORUM_TOKEN_1=q1-********
+-QUORUM_TOKEN_3=q3-********
++# quorum epoch: 2026-Q4 (SEC-3177)
++QUORUM_TOKEN_1=q1-********
++QUORUM_TOKEN_3=q3-********
+ # token 2/3 is this commit's object name (BG-2); never stored in the repo
+`
+
 
 func (s *Shell) gitClone(args []string) (string, int, bool) {
 	var url, dir string
