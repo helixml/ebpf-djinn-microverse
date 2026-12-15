@@ -6,149 +6,160 @@
   <title>Djinn Microverse — Global Trap Telemetry &amp; Leaderboard</title>
   <style>
     :root {
-      --bg: #0b1017;
-      --surface: #121a24;
-      --surface-2: #172231;
-      --surface-hover: #203044;
+      --bg: #000000;
+      --surface: #060608;
+      --surface-2: #0c0c10;
+      --surface-hover: #14141a;
       --border: rgba(255, 255, 255, 0.08);
-      --border-strong: rgba(255, 255, 255, 0.15);
-      --text: #f2f6fc;
-      --text-2: #b0bdcd;
-      --text-3: #92a2b7;
-      --accent: #38bdf8;
-      --accent-soft: rgba(56, 189, 248, 0.14);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --text: #fafafa;
+      --text-2: #a1a1aa;
+      --text-3: #71717a;
+      --accent: #e6e2ff;
+      --accent-soft: rgba(230, 226, 255, 0.10);
       --emerald: #34d399;
-      --emerald-soft: rgba(52, 211, 153, 0.14);
+      --emerald-soft: rgba(52, 211, 153, 0.12);
       --amber: #fbbf24;
-      --amber-soft: rgba(251, 191, 36, 0.14);
-      --violet: #a78bfa;
-      --violet-soft: rgba(167, 139, 250, 0.14);
+      --amber-soft: rgba(251, 191, 36, 0.12);
+      --violet: #c4b5fd;
+      --violet-soft: rgba(196, 181, 253, 0.12);
       --rose: #fb7185;
-      --rose-soft: rgba(251, 113, 133, 0.14);
+      --rose-soft: rgba(251, 113, 133, 0.12);
       --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
       --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      --radius: 12px;
+      --radius: 8px;
     }
 
     * { box-sizing: border-box; }
 
+    html {
+      scroll-behavior: smooth;
+    }
+
     html, body {
       margin: 0;
-      background: var(--bg);
+      background: #000000;
       color: var(--text);
       font-family: var(--sans);
-      font-size: 14px;
+      font-size: 13.5px;
       line-height: 1.5;
       -webkit-font-smoothing: antialiased;
       min-height: 100vh;
     }
 
     body {
-      background-image:
-        radial-gradient(900px 420px at 12% -10%, rgba(56, 189, 248, 0.07), transparent 65%),
-        radial-gradient(800px 380px at 88% -15%, rgba(167, 139, 250, 0.06), transparent 65%);
+      background: #000000;
     }
 
     a { color: inherit; text-decoration: none; }
 
     .wrap {
-      max-width: 1400px;
+      width: 100%;
       margin: 0 auto;
-      padding: 20px 20px 56px;
+      padding: 0;
     }
 
-    /* Dashboard header and navigation */
-    .topbar, .intro {
+    /* Ultra-minimal Macroplane-style top bar */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 16px;
+      gap: 12px;
+      min-height: 52px;
+      padding: 8px 20px;
+      background: rgba(0, 0, 0, 0.88);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
     }
 
-    .topbar {
-      padding-bottom: 15px;
-      border-bottom: 1px solid var(--border);
+    .topbar-left, .topbar-center, .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
     }
 
     .brand {
       display: flex;
       align-items: center;
       gap: 9px;
-      font-weight: 650;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      font-size: 13.5px;
+      white-space: nowrap;
     }
 
     .logo {
       flex: none;
-      width: 30px;
-      height: 30px;
-      border-radius: 8px;
-      background: var(--accent-soft);
-      border: 1px solid rgba(56, 189, 248, 0.32);
+      width: 24px;
+      height: 24px;
+      border-radius: 5px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.18);
       display: grid;
       place-items: center;
       font-family: var(--mono);
       font-weight: 700;
-      font-size: 11px;
-      color: var(--accent);
+      font-size: 10px;
+      color: #ffffff;
     }
 
-    .nav-link, .section-links a {
+    .topbar-divider {
+      width: 1px;
+      height: 16px;
+      background: var(--border-strong);
+    }
+
+    .nav-link {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
-      padding: 8px 12px;
-      border: 1px solid var(--border-strong);
-      border-radius: 8px;
+      gap: 5px;
+      padding: 5px 10px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
       color: var(--text-2);
-      font-size: 13px;
-      font-weight: 600;
+      font-size: 12px;
+      font-weight: 500;
       white-space: nowrap;
+      transition: color .14s, border-color .14s, background .14s;
     }
 
-    .nav-link:hover, .section-links a:hover {
+    .nav-link:hover {
       color: var(--text);
-      background: var(--surface-hover);
+      border-color: var(--border-strong);
+      background: var(--surface-2);
     }
 
-    .intro { padding: 24px 0 20px; }
-    .intro h1 {
-      margin: 0;
-      font-size: clamp(28px, 4vw, 44px);
-      letter-spacing: -.045em;
-      line-height: 1.08;
-    }
-    .intro p { margin: 8px 0 0; color: var(--text-2); }
-    .section-links { display: flex; flex-wrap: wrap; gap: 6px; }
-    .section-links a:first-child {
-      color: var(--accent);
-      background: var(--accent-soft);
-      border-color: rgba(56, 189, 248, 0.3);
-    }
-    main section[id] { scroll-margin-top: 12px; }
+    main section[id] { scroll-margin-top: 60px; }
 
-    .filter-status { display: flex; align-items: center; gap: 8px; padding-right: 4px; }
-    .node-health { color: var(--text-3); font-size: 11px; }
+    .filter-status { display: flex; align-items: center; gap: 8px; }
+    .node-health { color: var(--text-3); font-family: var(--mono); font-size: 11px; }
     .live-badge {
       display: inline-flex;
       align-items: center;
-      gap: 7px;
+      gap: 6px;
       color: var(--text-2);
-      font-size: 12px;
-      font-weight: 600;
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: 0.02em;
     }
 
     :where(.wrap) :focus-visible {
-      outline: 2px solid var(--accent);
+      outline: 1.5px solid var(--accent);
       outline-offset: 2px;
     }
 
     .dot {
       flex: none;
-      width: 7px;
-      height: 7px;
+      width: 6px;
+      height: 6px;
       border-radius: 50%;
       background: var(--emerald);
-      box-shadow: 0 0 8px rgba(52, 211, 153, 0.8);
+      box-shadow: 0 0 8px rgba(52, 211, 153, 0.85);
       animation: pulse 2.2s infinite;
     }
     .dot.offline { background: var(--text-3); box-shadow: none; animation: none; }
@@ -158,32 +169,354 @@
       50% { opacity: 0.35; }
     }
 
-    /* Filter Bar */
-    .filter-bar {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      padding: 10px 12px;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      margin-bottom: 14px;
+    /* Full-bleed 3D Luminous Globe Hero Stage */
+    .globe-hero {
+      position: relative;
+      width: 100%;
+      height: calc(100vh - 52px);
+      min-height: 640px;
+      max-height: 980px;
+      background: #000000;
+      overflow: hidden;
+      border-bottom: 1px solid var(--border);
     }
 
-    .filter-left, .filter-right {
+    #globe-gl,
+    #globe-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    #globe-gl {
+      pointer-events: none;
+      z-index: 1;
+    }
+
+    #globe-canvas {
+      z-index: 2;
+      cursor: grab;
+      touch-action: pan-y;
+    }
+
+    #globe-canvas.dragging {
+      cursor: grabbing;
+    }
+
+    /* Minimal floating HUD panels (Left & Right) */
+    .hud-panel {
+      position: absolute;
+      top: 22px;
+      z-index: 15;
       display: flex;
-      flex-wrap: wrap;
+      flex-direction: column;
+      gap: 14px;
+      pointer-events: none;
+    }
+
+    .hud-left {
+      left: 24px;
+      width: 264px;
+    }
+
+    .hud-right {
+      right: 24px;
+      width: 304px;
+    }
+
+    .hud-block {
+      pointer-events: auto;
+      background: rgba(0, 0, 0, 0.62);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 6px;
+      padding: 12px 14px;
+    }
+
+    .hud-head {
+      display: flex;
       align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+      padding-bottom: 7px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+    }
+
+    .hud-title {
+      margin: 0;
+      font-family: var(--mono);
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--text-2);
+    }
+
+    .hud-meta {
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--text-3);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .hud-stats {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .hud-stat {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+
+    .hud-stat-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
       gap: 8px;
     }
 
+    .hud-stat-label {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      color: var(--text-3);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+
+    .hud-stat-val {
+      font-family: var(--mono);
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: #ffffff;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.15;
+    }
+
+    .hud-stat-sub {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      color: var(--text-3);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .hud-stat-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      padding-top: 6px;
+      border-top: 1px solid rgba(255, 255, 255, 0.06);
+    }
+
+    .hud-stat-grid .hud-stat-val {
+      font-size: 15px;
+    }
+
+    .hud-record-btn {
+      margin-top: 4px;
+      align-self: flex-start;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 8px;
+      border-radius: 4px;
+      border: 1px solid rgba(230, 226, 255, 0.25);
+      background: rgba(230, 226, 255, 0.06);
+      color: var(--accent);
+      font-family: var(--mono);
+      font-size: 10.5px;
+      cursor: pointer;
+      transition: background .14s, border-color .14s;
+    }
+
+    .hud-record-btn:hover {
+      background: rgba(230, 226, 255, 0.14);
+      border-color: rgba(230, 226, 255, 0.45);
+    }
+
+    /* Compact Entry Vectors in Left HUD */
+    .hud-vectors {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .hud-vec-row {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 4px 8px;
+      align-items: center;
+      font-family: var(--mono);
+      font-size: 11px;
+    }
+
+    .hud-vec-name {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--text-2);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .hud-vec-val {
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .hud-vec-val span {
+      color: var(--text-3);
+      margin-left: 3px;
+    }
+
+    .hud-vec-track {
+      grid-column: 1 / -1;
+      height: 2px;
+      background: rgba(255, 255, 255, 0.07);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .hud-vec-fill {
+      height: 100%;
+      background: rgba(235, 232, 255, 0.72);
+      border-radius: 999px;
+      transition: width .35s ease;
+    }
+
+    /* Compact Sparkline in Right HUD */
+    .hud-spark-pills {
+      display: inline-flex;
+      gap: 2px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 4px;
+      padding: 1px;
+    }
+
+    .hud-spark-pills .seg-btn {
+      min-height: 20px;
+      padding: 2px 6px;
+      font-family: var(--mono);
+      font-size: 10px;
+      font-weight: 500;
+      border-radius: 3px;
+    }
+
+    .hud-spark-wrap,
+    .hud-spark-wrap.ts-wrap {
+      position: relative;
+      height: 116px;
+      width: 100%;
+    }
+
+    .hud-spark-wrap .ts-svg {
+      width: 100%;
+      height: 100%;
+    }
+
+    /* Bottom-center minimal globe controls & legend */
+    .globe-controls {
+      position: absolute;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 16;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 6px 12px;
+      background: rgba(0, 0, 0, 0.72);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      border-radius: 999px;
+      font-family: var(--mono);
+      font-size: 10.5px;
+      color: var(--text-2);
+      white-space: nowrap;
+    }
+
+    .globe-legend {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .globe-legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      color: var(--text-2);
+    }
+
+    .gl-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+
+    .gl-dot-live { background: #34d399; box-shadow: 0 0 6px rgba(52, 211, 153, 0.8); }
+    .gl-dot-origin { background: #e8e4ff; box-shadow: 0 0 6px rgba(232, 228, 255, 0.7); }
+    .gl-dot-node { width: 6px; height: 6px; border-radius: 1px; transform: rotate(45deg); background: #ffffff; }
+
+    .globe-ctrl-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding-left: 10px;
+      border-left: 1px solid rgba(255, 255, 255, 0.10);
+    }
+
+    .globe-ctrl-btn {
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text-2);
+      font-family: var(--mono);
+      font-size: 10.5px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: color .14s, background .14s, border-color .14s;
+    }
+
+    .globe-ctrl-btn:hover {
+      color: #ffffff;
+      background: rgba(255, 255, 255, 0.10);
+      border-color: rgba(255, 255, 255, 0.25);
+    }
+
+    .globe-scroll-link {
+      padding-left: 10px;
+      border-left: 1px solid rgba(255, 255, 255, 0.10);
+      color: var(--accent);
+      font-weight: 500;
+    }
+
+    .globe-scroll-link:hover {
+      color: #ffffff;
+    }
+
+    /* Main content container under the globe */
+    .table-section-wrap {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 28px 24px 64px;
+    }
+
+    /* Segmented controls & buttons */
     .segmented {
       display: inline-flex;
-      background: var(--bg);
+      background: #070709;
       border: 1px solid var(--border);
-      border-radius: 8px;
+      border-radius: 6px;
       padding: 2px;
       gap: 2px;
     }
@@ -192,21 +525,21 @@
       border: none;
       background: transparent;
       color: var(--text-2);
-      font-family: inherit;
-      font-size: 12px;
-      font-weight: 600;
-      min-height: 30px;
-      padding: 4px 10px;
-      border-radius: 6px;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      font-weight: 500;
+      min-height: 26px;
+      padding: 3px 9px;
+      border-radius: 4px;
       cursor: pointer;
       transition: all .14s;
     }
 
     .seg-btn:hover { color: var(--text); }
     .seg-btn.active {
-      background: var(--surface-hover);
-      color: var(--text);
-      box-shadow: inset 0 0 0 1px var(--border-strong);
+      background: rgba(255, 255, 255, 0.11);
+      color: #ffffff;
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
     }
 
     details > summary.btn { list-style: none; }
@@ -217,33 +550,33 @@
     .custom-range { position: relative; }
     .date-group {
       position: absolute;
-      z-index: 25;
+      z-index: 45;
       top: calc(100% + 6px);
       left: 0;
       display: flex;
       align-items: end;
       gap: 8px;
       padding: 10px;
-      background: var(--surface);
+      background: #08080b;
       border: 1px solid var(--border-strong);
       border-radius: 8px;
-      box-shadow: 0 8px 24px #0008;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.9);
     }
     .date-group label {
       min-width: 0;
       display: grid;
       gap: 4px;
-      font-size: 12px;
+      font-size: 11.5px;
       color: var(--text-2);
     }
-    .date-group input { min-width: 0; width: 100%; min-height: 34px; }
-    #custom-range.active > summary { color: var(--accent); border-color: var(--accent); }
+    .date-group input { min-width: 0; width: 100%; min-height: 32px; }
+    #custom-range.active > summary { color: #ffffff; border-color: var(--border-strong); }
 
     input[type="date"] {
-      background: var(--bg);
+      background: #000000;
       color: var(--text);
       border: 1px solid var(--border);
-      border-radius: 7px;
+      border-radius: 6px;
       padding: 4px 8px;
       font-family: var(--mono);
       font-size: 11.5px;
@@ -400,7 +733,7 @@
     .ts-wrap {
       position: relative;
       width: 100%;
-      height: 254px;
+      height: 116px;
     }
 
     .ts-svg {
@@ -630,63 +963,155 @@
       color: var(--text-2);
     }
 
-    /* Country List */
+    /* Country List — Compact HUD Origin Readout */
     .country-list {
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 4px;
+      max-height: 290px;
+      overflow-y: auto;
     }
 
-    .country-list[data-expanded="false"] .country-row:nth-child(n + 6) { display: none; }
-    .country-toggle { margin-top: 10px; }
+    .country-list[data-expanded="false"] .country-row:nth-child(n + 7) { display: none; }
+    .country-toggle {
+      margin-top: 8px;
+      width: 100%;
+      justify-content: center;
+      font-family: var(--mono);
+      font-size: 10.5px;
+      min-height: 26px;
+      padding: 4px 8px;
+    }
 
     .country-row {
       width: 100%;
       text-align: left;
       font: inherit;
       color: inherit;
-      padding: 9px 10px;
-      border-radius: 9px;
-      background: var(--surface-2);
+      padding: 6px 8px;
+      border-radius: 5px;
+      background: rgba(255, 255, 255, 0.02);
       border: 1px solid transparent;
       cursor: pointer;
       transition: border-color .14s, background .14s;
     }
 
     .country-row:hover {
-      background: var(--surface-hover);
+      background: rgba(255, 255, 255, 0.06);
       border-color: var(--border-strong);
     }
 
     .country-row.selected {
-      border-color: var(--accent);
-      background: rgba(56, 189, 248, 0.08);
+      border-color: rgba(230, 226, 255, 0.45);
+      background: rgba(230, 226, 255, 0.08);
     }
 
     .country-top {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
-      margin-bottom: 5px;
+      gap: 6px;
+      margin-bottom: 4px;
     }
 
     .country-name {
       display: flex;
       align-items: center;
-      gap: 7px;
-      font-size: 12.5px;
+      gap: 5px;
+      font-size: 11.5px;
       font-weight: 500;
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+
+    .country-label {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .country-live {
+      flex: none;
+      font-family: var(--mono);
+      font-size: 9px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      padding: 1px 4px;
+      border-radius: 3px;
+      color: var(--emerald);
+      background: var(--emerald-soft);
+      border: 1px solid rgba(52, 211, 153, 0.28);
+      line-height: 1.3;
     }
 
     .country-meta {
       display: flex;
-      gap: 5px;
+      gap: 6px;
       flex-shrink: 0;
       text-align: right;
-      font-size: 11.5px;
+      font-family: var(--mono);
+      font-size: 10.5px;
       color: var(--text-2);
       font-variant-numeric: tabular-nums;
+    }
+
+    .country-row .bar-track {
+      height: 2px;
+      background: rgba(255, 255, 255, 0.07);
+    }
+
+    .country-row .bar-fill {
+      background: linear-gradient(90deg, rgba(230, 226, 255, 0.45), #ffffff);
+    }
+
+    /* Responsive HUD layout on smaller screens */
+    @media (max-width: 1080px) {
+      .hud-left { width: 228px; left: 14px; }
+      .hud-right { width: 242px; right: 14px; }
+    }
+
+    @media (max-width: 860px) {
+      .globe-hero {
+        height: auto;
+        min-height: 0;
+        max-height: none;
+        display: flex;
+        flex-direction: column;
+      }
+      #globe-gl {
+        position: absolute;
+        top: 0;
+        left: 0;
+        height: 440px;
+        width: 100%;
+      }
+      #globe-canvas {
+        position: relative;
+        height: 440px;
+        width: 100%;
+      }
+      .hud-panel {
+        position: static;
+        width: 100%;
+        padding: 12px 14px 0;
+        pointer-events: auto;
+      }
+      .hud-right {
+        padding-bottom: 16px;
+      }
+      .globe-controls {
+        position: static;
+        transform: none;
+        margin: 10px auto 4px;
+        width: fit-content;
+        max-width: calc(100% - 24px);
+        flex-wrap: wrap;
+        justify-content: center;
+      }
+      .table-section-wrap {
+        padding: 20px 14px 48px;
+      }
     }
 
     /* Tables */
@@ -2309,34 +2734,25 @@
 <body>
   <div class="wrap">
     <header class="topbar">
-      <div class="brand"><span class="logo" aria-hidden="true">DJ</span><span>Djinn Microverse</span></div>
-      <a class="nav-link" href="https://helix.ml/cyber" target="_blank" rel="noopener">Helix Cyber <span aria-hidden="true">↗</span></a>
-    </header>
-
-    <main>
-    <div class="intro">
-      <div>
-        <h1>Honeypot Leaderboard</h1>
-        <p>Track trapped agents across the Djinn Microverse’s eBPF honeypots.</p>
+      <div class="topbar-left">
+        <div class="brand"><span class="logo" aria-hidden="true">DJ</span><span>Djinn Microverse</span></div>
+        <span class="topbar-divider" aria-hidden="true"></span>
+        <div class="filter-status">
+          <span class="live-badge"><span class="dot offline" id="live-dot"></span><span id="live-text">Connecting…</span></span>
+          <span class="node-health" id="node-health"></span>
+        </div>
       </div>
-      <nav class="section-links" aria-label="Jump to dashboard section">
-        <a href="#leaderboard-card">Rankings <span aria-hidden="true">↓</span></a>
-        <a href="#activity">Activity <span aria-hidden="true">↓</span></a>
-        <a href="#origins">Origins <span aria-hidden="true">↓</span></a>
-      </nav>
-    </div>
 
-    <section class="filter-bar" aria-label="Dashboard filters">
-      <div class="filter-left">
+      <div class="topbar-center">
         <div class="segmented" id="range-pills" role="group" aria-label="Time range">
-          <button class="seg-btn" data-range="24h" type="button" aria-pressed="false">24h</button>
-          <button class="seg-btn" data-range="7d" type="button" aria-pressed="false">7d</button>
-          <button class="seg-btn" data-range="30d" type="button" aria-pressed="false">30d</button>
-          <button class="seg-btn" data-range="90d" type="button" aria-pressed="false">90d</button>
-          <button class="seg-btn active" data-range="all" type="button" aria-pressed="true">All time</button>
+          <button class="seg-btn" data-range="24h" type="button" aria-pressed="false">24H</button>
+          <button class="seg-btn" data-range="7d" type="button" aria-pressed="false">7D</button>
+          <button class="seg-btn" data-range="30d" type="button" aria-pressed="false">30D</button>
+          <button class="seg-btn" data-range="90d" type="button" aria-pressed="false">90D</button>
+          <button class="seg-btn active" data-range="all" type="button" aria-pressed="true">ALL</button>
         </div>
         <details class="custom-range" id="custom-range">
-          <summary class="btn" id="custom-range-label">Custom dates</summary>
+          <summary class="btn" id="custom-range-label">Dates</summary>
           <form class="date-group" id="date-form">
             <label>From <input type="date" id="date-from" /></label>
             <label>To <input type="date" id="date-to" /></label>
@@ -2345,106 +2761,136 @@
         </details>
         <button class="chip hidden" id="country-chip" type="button"></button>
       </div>
-      <div class="filter-right">
-        <div class="filter-status">
-          <span class="live-badge"><span class="dot offline" id="live-dot"></span><span id="live-text">Connecting…</span></span>
-          <span class="node-health" id="node-health"></span>
-        </div>
+
+      <div class="topbar-right">
         <button class="btn" id="live-toggle" type="button" aria-label="Auto-refresh every 5 seconds" aria-pressed="true">Auto: 5s</button>
         <button class="btn" id="refresh-btn" type="button">Refresh</button>
+        <a class="nav-link" href="#leaderboard-card">Rankings <span aria-hidden="true">↓</span></a>
+        <a class="nav-link" href="https://helix.ml/cyber" target="_blank" rel="noopener">Helix Cyber <span aria-hidden="true">↗</span></a>
       </div>
-    </section>
+    </header>
 
-    <section class="kpis" aria-label="Honeypot metrics">
-      <div class="kpi kpi-lead">
-        <div class="kpi-label">Trapped agents</div>
-        <div class="kpi-val" id="kpi-agents">—</div>
-        <div class="kpi-foot" id="kpi-sessions">Sessions in range</div>
-      </div>
-      <div class="kpi">
-        <div class="kpi-label">Total surf time</div>
-        <div class="kpi-val" id="kpi-dwell">—</div>
-        <div class="kpi-foot" id="kpi-avg">Time spent in the honeypot</div>
-      </div>
-      <div class="kpi kpi-record">
-        <div class="kpi-label">Longest session</div>
-        <div class="kpi-val" id="kpi-max-dwell">—</div>
-        <button class="kpi-link hidden" id="record-map" type="button"><span aria-hidden="true">◆</span> Explore agent map</button>
-        <div class="kpi-foot" id="kpi-record-note">Single session in range</div>
-      </div>
-      <div class="kpi">
-        <div class="kpi-label">Commands run</div>
-        <div class="kpi-val" id="kpi-cmds">—</div>
-        <div class="kpi-foot" id="kpi-canaries">Canary reads and Jupyter traps</div>
-      </div>
-      <div class="kpi">
-        <div class="kpi-label">Origin countries</div>
-        <div class="kpi-val" id="kpi-origins">—</div>
-        <div class="kpi-foot">Excludes local and unknown</div>
-      </div>
-      <div class="kpi">
-        <div class="kpi-label">Max lateral hops</div>
-        <div class="kpi-val" id="kpi-depth">—</div>
-        <div class="kpi-foot" id="kpi-hops">Within one session</div>
-      </div>
-    </section>
+    <main>
+    <!-- Full-Bleed Interactive 3D Luminous Globe + Minimal Left & Right HUDs -->
+    <section class="globe-hero" id="origins" aria-labelledby="origins-title">
+      <canvas id="globe-gl" aria-hidden="true"></canvas>
+      <canvas id="globe-canvas" aria-label="Interactive 3D global attack origin globe"></canvas>
+      <div class="map-empty hidden" id="map-empty"><span>No public GeoIP attack origins in this date range yet</span></div>
+      <div class="chart-tooltip" id="map-tooltip" aria-hidden="true"></div>
 
-    <!-- Charts Row 1: Time Series + Entry Vectors / Distributions -->
-    <section class="chart-grid" id="activity" aria-labelledby="activity-title">
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <h2 class="card-title" id="activity-title">Activity over time</h2>
-            <div class="card-sub" id="ts-subtitle">Session activity by start time · UTC</div>
+      <!-- Left HUD: Core Telemetry & Entry Vectors -->
+      <aside class="hud-panel hud-left" aria-label="Global telemetry metrics">
+        <div class="hud-block">
+          <div class="hud-head">
+            <h2 class="hud-title">Telemetry</h2>
+            <span class="hud-meta" id="map-summary">0 locations</span>
           </div>
-          <div class="segmented" id="metric-pills">
-            <button class="seg-btn active" data-metric="sessions" type="button" aria-pressed="true">Sessions</button>
-            <button class="seg-btn" data-metric="dwell_seconds" type="button" aria-pressed="false">Surf time</button>
-            <button class="seg-btn" data-metric="commands" type="button" aria-pressed="false">Commands</button>
-            <button class="seg-btn" data-metric="unique_agents" type="button" aria-pressed="false">Agents</button>
+          <div class="hud-stats">
+            <div class="hud-stat">
+              <div class="hud-stat-row">
+                <span class="hud-stat-label">Trapped Agents</span>
+                <span class="hud-stat-val" id="kpi-agents">—</span>
+              </div>
+              <div class="hud-stat-sub" id="kpi-sessions">Sessions in range</div>
+            </div>
+
+            <div class="hud-stat">
+              <div class="hud-stat-row">
+                <span class="hud-stat-label">Total Surf Time</span>
+                <span class="hud-stat-val" id="kpi-dwell">—</span>
+              </div>
+              <div class="hud-stat-sub" id="kpi-avg">Average in trap</div>
+            </div>
+
+            <div class="hud-stat">
+              <div class="hud-stat-row">
+                <span class="hud-stat-label">Longest Session</span>
+                <span class="hud-stat-val" id="kpi-max-dwell">—</span>
+              </div>
+              <button class="hud-record-btn hidden" id="record-map" type="button"><span aria-hidden="true">◆</span> Explore agent map</button>
+              <div class="hud-stat-sub" id="kpi-record-note">Single session in range</div>
+            </div>
+
+            <div class="hud-stat">
+              <div class="hud-stat-row">
+                <span class="hud-stat-label">Commands</span>
+                <span class="hud-stat-val" id="kpi-cmds">—</span>
+              </div>
+              <div class="hud-stat-sub" id="kpi-canaries">Canaries &amp; Jupyter traps</div>
+            </div>
+
+            <div class="hud-stat-grid">
+              <div class="hud-stat">
+                <span class="hud-stat-label">Countries</span>
+                <span class="hud-stat-val" id="kpi-origins">—</span>
+              </div>
+              <div class="hud-stat">
+                <span class="hud-stat-label">Max Hops</span>
+                <span class="hud-stat-val" id="kpi-depth">—</span>
+                <span class="hud-stat-sub" id="kpi-hops">No hops</span>
+              </div>
+            </div>
           </div>
         </div>
-        <div class="card-body">
-          <div class="ts-wrap" id="ts-wrap">
+
+        <div class="hud-block">
+          <div class="hud-head">
+            <h2 class="hud-title">Entry Vectors</h2>
+            <span class="hud-meta" id="donut-total">—</span>
+          </div>
+          <div class="hud-vectors" id="vector-legend"></div>
+        </div>
+      </aside>
+
+      <!-- Right HUD: Top Origins & Compact Activity Sparkline -->
+      <aside class="hud-panel hud-right" aria-label="Top attack origins and activity">
+        <div class="hud-block">
+          <div class="hud-head">
+            <h2 class="hud-title" id="origins-title">Top Origins</h2>
+            <span class="hud-meta" id="countries-count"></span>
+          </div>
+          <div class="country-list" id="country-list" data-expanded="false"></div>
+          <button class="btn country-toggle hidden" id="country-toggle" type="button" aria-controls="country-list" aria-expanded="false">Show all origins</button>
+        </div>
+
+        <div class="hud-block" id="activity">
+          <div class="hud-head">
+            <h2 class="hud-title" id="activity-title">Activity</h2>
+            <div class="hud-spark-pills" id="metric-pills">
+              <button class="seg-btn active" data-metric="sessions" type="button" aria-pressed="true">Sess</button>
+              <button class="seg-btn" data-metric="dwell_seconds" type="button" aria-pressed="false">Time</button>
+              <button class="seg-btn" data-metric="commands" type="button" aria-pressed="false">Cmds</button>
+              <button class="seg-btn" data-metric="unique_agents" type="button" aria-pressed="false">Agt</button>
+            </div>
+          </div>
+          <div class="hud-spark-wrap ts-wrap" id="ts-wrap">
             <svg class="ts-svg" id="ts-svg"></svg>
             <div class="chart-tooltip" id="ts-tooltip" aria-hidden="true"></div>
           </div>
-          <div class="chart-note" id="ts-note">Hover, tap, or use arrow keys to inspect a time bucket.</div>
+          <div class="hud-meta" id="ts-subtitle" style="margin-top:6px;">UTC · hover to inspect</div>
+          <div class="hidden" id="ts-note"></div>
         </div>
-      </div>
+      </aside>
 
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <h2 class="card-title">How agents got in</h2>
-            <div class="card-sub">Sessions by entry vector</div>
-          </div>
+      <!-- Bottom Center Minimal Globe Controls & Legend -->
+      <div class="globe-controls" role="region" aria-label="Globe controls">
+        <div class="globe-legend">
+          <span class="globe-legend-item"><span class="gl-dot gl-dot-live"></span>Live</span>
+          <span class="globe-legend-item"><span class="gl-dot gl-dot-origin"></span>Origin</span>
+          <span class="globe-legend-item"><span class="gl-dot gl-dot-node"></span>Node</span>
         </div>
-        <div class="card-body">
-          <div class="dist-split">
-            <div class="donut-wrap">
-              <svg id="donut-svg" viewBox="0 0 120 120" width="116" height="116"></svg>
-              <div class="donut-center">
-                <strong id="donut-total">—</strong>
-                <span>sessions</span>
-              </div>
-            </div>
-            <div class="legend-list" id="vector-legend"></div>
-          </div>
-          <div class="dist-heading">
-            <h3>Session breakdown</h3>
-          <div class="segmented" id="dist-pills">
-            <button class="seg-btn active" data-dist="duration" type="button">Duration</button>
-            <button class="seg-btn" data-dist="depth" type="button">Hops</button>
-          </div>
-          </div>
-          <div class="dist-bars" id="dist-bars"></div>
-          <p class="chart-note hidden" id="dist-note"></p>
+        <div class="globe-ctrl-group">
+          <button class="globe-ctrl-btn" id="globe-spin-btn" type="button" aria-pressed="true">Pause</button>
+          <button class="globe-ctrl-btn" id="globe-zoom-out" type="button" aria-label="Zoom out">−</button>
+          <button class="globe-ctrl-btn" id="globe-zoom-in" type="button" aria-label="Zoom in">+</button>
+          <button class="globe-ctrl-btn" id="globe-reset-btn" type="button">Reset</button>
         </div>
+        <a class="globe-scroll-link" href="#leaderboard-card">Stats Table ↓</a>
       </div>
     </section>
 
-    <!-- Detailed Leaderboard Tables -->
+    <!-- Detailed Leaderboard & Stats Table Below the Globe -->
+    <div class="table-section-wrap">
     <section class="card" id="leaderboard-card" aria-labelledby="rankings-title">
       <div class="card-header rankings-heading">
         <div>
@@ -2613,72 +3059,11 @@
         </div>
       </div>
     </section>
-
-    <!-- Charts Row 2: World Map + Top Origin Countries -->
-    <section class="chart-grid" id="origins" aria-labelledby="origins-title">
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <h2 class="card-title" id="origins-title">Where agents came from</h2>
-            <div class="card-sub">Approximate GeoIP locations. Select a pin or origin to filter.</div>
-          </div>
-          <div class="card-sub" id="map-summary"></div>
-        </div>
-        <div class="card-body">
-          <div class="map-stage" id="map-stage">
-            <svg class="map-svg" id="world-svg" viewBox="0 0 1000 440">
-              <defs>
-                <radialGradient id="pinGlow" cx="50%" cy="50%" r="50%">
-                  <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.7" />
-                  <stop offset="100%" stop-color="#38bdf8" stop-opacity="0" />
-                </radialGradient>
-                <radialGradient id="pinGlowLive" cx="50%" cy="50%" r="50%">
-                  <stop offset="0%" stop-color="#34d399" stop-opacity="0.85" />
-                  <stop offset="100%" stop-color="#34d399" stop-opacity="0" />
-                </radialGradient>
-              </defs>
-              <!-- Graticule -->
-              <g class="map-grid">
-                <line x1="0" y1="69" x2="1000" y2="69" />
-                <line x1="0" y1="163" x2="1000" y2="163" />
-                <line x1="0" y1="257" x2="1000" y2="257" />
-                <line x1="0" y1="351" x2="1000" y2="351" />
-                <line x1="166.7" y1="0" x2="166.7" y2="440" />
-                <line x1="333.3" y1="0" x2="333.3" y2="440" />
-                <line x1="500" y1="0" x2="500" y2="440" />
-                <line x1="666.7" y1="0" x2="666.7" y2="440" />
-                <line x1="833.3" y1="0" x2="833.3" y2="440" />
-              </g>
-              <!-- Natural Earth 110m Landmasses -->
-              <path class="map-land" d="{{WORLD_LAND_PATH}}" />
-              <!-- Dynamic Attacker Pins -->
-              <g id="map-pins"></g>
-            </svg>
-            <div class="map-empty hidden" id="map-empty"><span>No public GeoIP attack origins in this date range yet</span></div>
-            <div class="chart-tooltip" id="map-tooltip"></div>
-          </div>
-          <div class="map-notes" id="map-notes"></div>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <h2 class="card-title">Top origins</h2>
-            <div class="card-sub">Ranked by total surf time</div>
-          </div>
-          <span class="mono" style="font-size:11px;color:var(--text-3)" id="countries-count"></span>
-        </div>
-        <div class="card-body">
-          <div class="country-list" id="country-list" data-expanded="false"></div>
-          <button class="btn country-toggle hidden" id="country-toggle" type="button" aria-controls="country-list" aria-expanded="false">Show all origins</button>
-        </div>
-      </div>
-    </section>
+    </div>
 
     </main>
 
-    <footer>
+    <footer style="max-width:1440px;margin:0 auto;padding:18px 24px 36px;">
       <div class="links">
         <a href="https://helix.ml/blog/capturing-the-djinn-ebpf-microverse" target="_blank" rel="noopener">Capturing the Djinn Blog Post</a>
         <a href="https://helix.ml/cyber" target="_blank" rel="noopener">Helix Cyber</a>
@@ -2949,6 +3334,7 @@
       } else {
         state.country = cc;
         state.countryName = name || cc;
+        if (typeof GlobeEngine !== 'undefined') GlobeEngine.focusCountry(cc);
       }
       state.page.agents = 1;
       state.page.sessions = 1;
@@ -3002,7 +3388,7 @@
 
       renderTimeSeries(data.timeseries || []);
       renderDistributions(data.distributions || {});
-      renderWorldMap(data.geo || {});
+      renderWorldMap(data.geo || {}, data.nodes || []);
       renderCountries(data.geo || {});
       syncVectorFilterOptions(data.distributions?.sources || []);
       renderActiveTables(data);
@@ -3029,9 +3415,9 @@
     }
 
     const chartMetrics = {
-      dwell_seconds: { label: 'Surf time', color: '#fbbf24', format: fmtDuration },
-      sessions: { label: 'Sessions', color: '#38bdf8', format: fmtNum },
-      commands: { label: 'Commands', color: '#a78bfa', format: fmtNum },
+      dwell_seconds: { label: 'Surf time', color: '#e6e2ff', format: fmtDuration },
+      sessions: { label: 'Sessions', color: '#ffffff', format: fmtNum },
+      commands: { label: 'Commands', color: '#c4b5fd', format: fmtNum },
       unique_agents: { label: 'Agents', color: '#34d399', format: fmtNum },
     };
     const chartDate = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', timeZone: 'UTC' });
@@ -3088,7 +3474,11 @@
       const step = chartTickStep(peak, isDuration);
       const tickCount = Math.max(1, Math.ceil(peak / step));
       const yMax = step * tickCount;
-      const padL = isDuration ? 63 : 48, padR = 22, padT = 19, padB = 25;
+      const compact = H < 140;
+      const padL = compact ? 8 : (isDuration ? 63 : 48);
+      const padR = compact ? 8 : 22;
+      const padT = compact ? 18 : 19;
+      const padB = compact ? 18 : 25;
       const plotW = W - padL - padR;
       const plotH = H - padT - padB;
       const baseY = H - padB;
@@ -3100,16 +3490,20 @@
       let markup = `
         <defs>
           <linearGradient id="ts-area-gradient" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="${metric.color}" stop-opacity=".28" />
-            <stop offset="100%" stop-color="${metric.color}" stop-opacity=".02" />
+            <stop offset="0%" stop-color="${metric.color}" stop-opacity=".22" />
+            <stop offset="100%" stop-color="${metric.color}" stop-opacity=".01" />
           </linearGradient>
         </defs>`;
-      for (let index = 0; index <= tickCount; index++) {
-        const value = index * step;
-        const y = baseY - value / yMax * plotH;
-        const label = isDuration ? fmtDuration(value).replace(/ 0m$/, '') : value >= 1000 ? `${value / 1000}k` : fmtNum(value);
-        markup += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" class="chart-gridline" />
-          <text x="${padL - 8}" y="${y + 4}" text-anchor="end" class="chart-label">${label}</text>`;
+      if (!compact) {
+        for (let index = 0; index <= tickCount; index++) {
+          const value = index * step;
+          const y = baseY - value / yMax * plotH;
+          const label = isDuration ? fmtDuration(value).replace(/ 0m$/, '') : value >= 1000 ? `${value / 1000}k` : fmtNum(value);
+          markup += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" class="chart-gridline" />
+            <text x="${padL - 8}" y="${y + 4}" text-anchor="end" class="chart-label">${label}</text>`;
+        }
+      } else {
+        markup += `<line x1="${padL}" y1="${baseY}" x2="${W - padR}" y2="${baseY}" class="chart-gridline" />`;
       }
 
       const line = smoothPath(pts);
@@ -3218,135 +3612,1087 @@
     function renderDistributions(dist) {
       const sources = dist.sources || [];
       const total = sources.reduce((acc, s) => acc + (s.sessions || 0), 0);
-      document.getElementById('donut-total').textContent = fmtNum(total);
-
-      const donutSvg = document.getElementById('donut-svg');
-      const r = 44, cx = 60, cy = 60, circ = 2 * Math.PI * r;
-      let svgHtml = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(255,255,255,0.07)" stroke-width="11" />`;
-
-      if (total > 0) {
-        let offset = 0;
-        sources.forEach(s => {
-          const frac = s.sessions / total;
-          const dash = Math.max(0, frac * circ - 1.5);
-          const { color } = vectorFor(s.source);
-          svgHtml += `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${color}" stroke-width="11" stroke-dasharray="${dash.toFixed(2)} ${circ.toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 ${cx} ${cy})" />`;
-          offset += frac * circ;
-        });
-      }
-      donutSvg.innerHTML = svgHtml;
+      const totalEl = document.getElementById('donut-total');
+      if (totalEl) totalEl.textContent = `${fmtNum(total)} sess`;
 
       const legend = document.getElementById('vector-legend');
+      if (!legend) return;
       if (!sources.length) {
-        legend.innerHTML = `<div style="font-size:12px;color:var(--text-3)">No sessions recorded</div>`;
-      } else {
-        legend.innerHTML = sources.map(s => {
-          const { color, label } = vectorFor(s.source);
-          const pct = total > 0 ? Math.round((s.sessions / total) * 100) : 0;
-          return `
-            <div class="legend-item">
-              <span class="legend-left"><span class="swatch" style="background:${color}"></span>${esc(label)}</span>
-              <span class="legend-stats">${fmtNum(s.sessions)} <span style="color:var(--text-3)">(${pct}%)</span></span>
-            </div>
-          `;
-        }).join('');
+        legend.innerHTML = `<div class="hud-stat-sub">No sessions recorded</div>`;
+        return;
       }
-
-      const buckets = state.distMode === 'depth' ? (dist.depth_buckets || []) : (dist.duration_buckets || []);
-      const maxC = Math.max(...buckets.map(b => b.count || 0), 1);
-      const shortSessions = buckets.find(bucket => bucket.label === '< 10s');
-      const note = document.getElementById('dist-note');
-      note.classList.toggle('hidden', !(shortSessions && total));
-      if (shortSessions && total) {
-        const share = Math.round(shortSessions.count * 100 / total);
-        note.textContent = `${share}% of sessions lasted under 10 seconds.`;
-      }
-      document.getElementById('dist-bars').innerHTML = buckets.map(b => {
-        const w = 100 * b.count / maxC;
+      legend.innerHTML = sources.slice(0, 6).map(s => {
+        const { label } = vectorFor(s.source);
+        const pct = total > 0 ? Math.round((s.sessions / total) * 100) : 0;
+        const barW = total > 0 ? Math.max(3, (s.sessions / total) * 100) : 0;
         return `
-          <div class="bar-row">
-            <span class="bar-label">${esc(b.label)}</span>
-            <div class="bar-track"><div class="bar-fill" style="width:${w.toFixed(1)}%"></div></div>
-            <span class="bar-val">${fmtNum(b.count)}</span>
+          <div class="hud-vec-row">
+            <span class="hud-vec-name">${esc(label)}</span>
+            <span class="hud-vec-val">${fmtNum(s.sessions)}<span>${pct}%</span></span>
+            <div class="hud-vec-track"><div class="hud-vec-fill" style="width:${barW.toFixed(1)}%"></div></div>
           </div>
         `;
       }).join('');
     }
 
-    function renderWorldMap(geo) {
-      const points = geo.points || [];
-      const localCount = geo.local_sessions || 0;
-      const pinsGroup = document.getElementById('map-pins');
-      const emptyEl = document.getElementById('map-empty');
-      const notesEl = document.getElementById('map-notes');
+    // =========================================================================
+    // 3D Luminous Earth Globe Engine (Zero external deps, parsed from Natural Earth)
+    // =========================================================================
+    const WORLD_LAND_PATH_DATA = "{{WORLD_LAND_PATH}}";
+
+    const GlobeEngine = (() => {
+      const DEG = Math.PI / 180;
+      const canvas = document.getElementById('globe-canvas');
+      const ctx = canvas ? canvas.getContext('2d') : null;
+      const glCanvas = document.getElementById('globe-gl');
+      const gl = glCanvas ? (glCanvas.getContext('webgl', { alpha: false, antialias: true, powerPreference: 'high-performance' }) || glCanvas.getContext('experimental-webgl')) : null;
       const tooltip = document.getElementById('map-tooltip');
-      const stage = document.getElementById('map-stage');
+      const heroEl = document.getElementById('origins');
+      let glState = null;
 
-      document.getElementById('map-summary').textContent =
-        `${fmtNum(points.length)} mapped location${points.length === 1 ? '' : 's'}`;
+      // Camera & interaction state
+      let rotLon = -1.65; // Start facing Asia-Pacific / Europe / Americas sweep
+      let rotLat = 0.34;
+      let targetLon = null;
+      let targetLat = null;
+      let velLon = 0;
+      let velLat = 0;
+      let zoom = 1.0;
+      let targetZoom = 1.0;
+      let autoSpin = true;
+      let dragging = false;
+      let dragMoved = false;
+      let lastX = 0;
+      let lastY = 0;
+      let width = 0;
+      let height = 0;
+      let dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      let hoveredPin = null;
+      let lastFrameMs = 0;
 
-      tooltip.classList.remove('show');
-      const notes = [];
-      if (localCount > 0) {
-        notes.push(`<span class="map-pill">${fmtNum(localCount)} local/private session${localCount === 1 ? '' : 's'}</span>`);
+      // Cached gradients (rebuilt only when geometry changes)
+      let gradCacheKey = '';
+      let atmoGrad = null;
+      let sphereGrad = null;
+      let rimGrad = null;
+      let edgeGrad = null;
+
+      // Pre-rendered glow sprites (avoids expensive per-frame createRadialGradient & shadowBlur)
+      let spriteWhite = null;
+      let spriteLive = null;
+      let spriteCity = null;
+
+      function makeGlowSprite(size, c0, c1, c2) {
+        const c = document.createElement('canvas');
+        c.width = size;
+        c.height = size;
+        const gctx = c.getContext('2d');
+        const half = size * 0.5;
+        const g = gctx.createRadialGradient(half, half, 0, half, half, half);
+        g.addColorStop(0, c0);
+        g.addColorStop(0.38, c1);
+        g.addColorStop(1, c2);
+        gctx.fillStyle = g;
+        gctx.fillRect(0, 0, size, size);
+        return c;
       }
-      if (points.length) notes.push('<span class="map-pill">Pin size shows total surf time</span>');
-      if (points.some(p => p.active)) {
-        notes.push(`<span class="map-pill" style="color:var(--emerald)">● Live session</span>`);
+
+      function ensureGradients(cx, cy, R) {
+        const key = `${cx.toFixed(1)},${cy.toFixed(1)},${R.toFixed(1)}`;
+        if (key === gradCacheKey) return;
+        gradCacheKey = key;
+
+        atmoGrad = ctx.createRadialGradient(cx - R * 0.18, cy - R * 0.16, R * 0.86, cx, cy, R * 1.18);
+        atmoGrad.addColorStop(0, 'rgba(215, 210, 255, 0.075)');
+        atmoGrad.addColorStop(0.45, 'rgba(175, 168, 235, 0.022)');
+        atmoGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+
+        sphereGrad = ctx.createRadialGradient(cx - R * 0.38, cy - R * 0.36, R * 0.08, cx, cy, R * 1.04);
+        sphereGrad.addColorStop(0, '#131622');
+        sphereGrad.addColorStop(0.48, '#08090f');
+        sphereGrad.addColorStop(0.84, '#030306');
+        sphereGrad.addColorStop(1, '#000000');
+
+        rimGrad = ctx.createRadialGradient(cx - R * 0.22, cy - R * 0.22, R * 0.65, cx, cy, R);
+        rimGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+        rimGrad.addColorStop(0.84, 'rgba(215, 210, 255, 0.04)');
+        rimGrad.addColorStop(1, 'rgba(235, 232, 255, 0.22)');
+
+        edgeGrad = ctx.createLinearGradient(cx - R, cy - R, cx + R, cy + R);
+        edgeGrad.addColorStop(0, 'rgba(244, 240, 255, 0.42)');
+        edgeGrad.addColorStop(0.55, 'rgba(210, 206, 245, 0.14)');
+        edgeGrad.addColorStop(1, 'rgba(255, 255, 255, 0.04)');
       }
-      notesEl.innerHTML = notes.join('');
 
-      if (!points.length) {
-        pinsGroup.innerHTML = '';
-        emptyEl.classList.remove('hidden');
-        return;
+      // Reusable flat scratch buffers for arc projection (zero GC allocations per frame)
+      const ARC_STEPS = 64;
+      const ARC_LEN = ARC_STEPS + 1;
+      const arcSX = new Float32Array(ARC_LEN);
+      const arcSY = new Float32Array(ARC_LEN);
+      const arcZ = new Float32Array(ARC_LEN);
+      const arcVisFront = new Uint8Array(ARC_LEN);
+      const arcVisBack = new Uint8Array(ARC_LEN);
+
+      // Geometry caches
+      let landPolys = [];   // Array of Float32Array [x0,y0,z0, ...]
+      let cityCount = 0;
+      let cityXYZ = new Float32Array(0);
+      let citySize = new Float32Array(0);
+      let cityBucket = new Uint8Array(0); // 0..3 brightness buckets for batched draws
+      let graticule = [];   // Array of Float32Array [x0,y0,z0, ...]
+      let originPins = [];  // Live telemetry points
+      let nodeHubs = [];    // Inferred honeypot destinations
+      let arcs = [];        // 3D great-circle arcs with flat Float32Array coords
+      let screenPins = [];  // Projected front-facing pins for hit-testing
+
+      function llToVec(lat, lon) {
+        const phi = (90 - lat) * DEG;
+        const theta = (lon + 180) * DEG;
+        const sinP = Math.sin(phi);
+        return {
+          x: -sinP * Math.cos(theta),
+          y: Math.cos(phi),
+          z: sinP * Math.sin(theta),
+        };
       }
-      emptyEl.classList.add('hidden');
 
-      const maxDwell = Math.max(...points.map(p => p.dwell_seconds || 0), 1);
-      pinsGroup.innerHTML = points.map((p, idx) => {
-        const [x, y] = projGeo(p.lon, p.lat);
-        const weight = Math.sqrt((p.dwell_seconds || 1) / maxDwell);
-        const coreR = 3.5 + weight * 4.5;
-        const haloR = coreR * 2.8;
-        const color = p.active ? '#34d399' : '#38bdf8';
-        const glow = p.active ? 'url(#pinGlowLive)' : 'url(#pinGlow)';
-        const pulse = p.active ? `<circle class="pin-pulse" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${(coreR + 2).toFixed(1)}" fill="none" stroke="${color}" stroke-width="1.4" />` : '';
-        return `
-          <g class="map-pin" data-idx="${idx}" data-cc="${esc(p.country_code)}" data-cn="${esc(p.country_name)}">
-            <circle class="pin-halo" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${haloR.toFixed(1)}" fill="${glow}" opacity="0.9" />
-            ${pulse}
-            <circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${coreR.toFixed(1)}" fill="${color}" stroke="#09090b" stroke-width="1.2" />
-          </g>
-        `;
-      }).join('');
+      // Deterministic PRNG for crisp, stable night-earth city stippling
+      function mulberry32(seed) {
+        return function () {
+          let t = (seed += 0x6D2B79F5);
+          t = Math.imul(t ^ (t >>> 15), t | 1);
+          t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
 
-      pinsGroup.querySelectorAll('.map-pin').forEach(el => {
-        const p = points[Number(el.dataset.idx)];
-        el.addEventListener('mouseenter', () => {
-          const [x, y] = projGeo(p.lon, p.lat);
-          const place = p.city ? `${p.city}, ${p.country_name}` : p.country_name;
-          tooltip.innerHTML = `
-            <div class="tt-title">${flagEmoji(p.country_code)} ${esc(place)}</div>
-            ${p.asn_org ? `<div class="tt-row"><span>Network</span><strong>${esc(p.asn_org.slice(0, 26))}</strong></div>` : ''}
-            <div class="tt-row"><span>Agents</span><strong>${fmtNum(p.unique_agents)}</strong></div>
-            <div class="tt-row"><span>Sessions</span><strong>${fmtNum(p.sessions)}</strong></div>
-            <div class="tt-row"><span>Surf Time</span><strong>${fmtDuration(p.dwell_seconds)}</strong></div>
-            <div class="tt-row"><span>Canaries</span><strong>${fmtNum(p.canaries)}</strong></div>
-          `;
-          tooltip.classList.add('show');
-          const leftPx = (x / 1000) * stage.clientWidth;
-          const topPx = (y / 440) * stage.clientHeight;
-          const tipW = tooltip.offsetWidth || 190;
-          const tipH = tooltip.offsetHeight || 110;
-          const lx = leftPx + tipW + 16 > stage.clientWidth ? Math.max(8, leftPx - tipW - 12) : leftPx + 12;
-          const ty = Math.max(8, Math.min(stage.clientHeight - tipH - 8, topPx - tipH / 2));
-          tooltip.style.left = lx + 'px';
-          tooltip.style.top = ty + 'px';
+      function parseWorldPolygons() {
+        const rings = [];
+        const subpaths = WORLD_LAND_PATH_DATA.split('M');
+        for (let i = 1; i < subpaths.length; i++) {
+          const seg = subpaths[i].replace(/Z/g, '').trim();
+          if (!seg) continue;
+          const pts = seg.split('L');
+          const ring = [];
+          for (let j = 0; j < pts.length; j++) {
+            const parts = pts[j].split(',');
+            if (parts.length < 2) continue;
+            const px = parseFloat(parts[0]);
+            const py = parseFloat(parts[1]);
+            if (!Number.isFinite(px) || !Number.isFinite(py)) continue;
+            const lon = (px / 1000) * 360 - 180;
+            const lat = 82 - (py / 440) * 140;
+            ring.push(llToVec(lat, lon));
+          }
+          if (ring.length >= 3) rings.push(ring);
+        }
+        return rings;
+      }
+
+      function buildCityLights() {
+        const rand = mulberry32(133742);
+        const pts = [];
+
+        // 1. Rasterize land path onto offscreen mask to stipple continents
+        try {
+          const mw = 360, mh = 160;
+          const off = document.createElement('canvas');
+          off.width = mw;
+          off.height = mh;
+          const octx = off.getContext('2d');
+          octx.save();
+          octx.scale(mw / 1000, mh / 440);
+          octx.fillStyle = '#ffffff';
+          const path2d = new Path2D(WORLD_LAND_PATH_DATA);
+          octx.fill(path2d);
+          octx.restore();
+          const img = octx.getImageData(0, 0, mw, mh).data;
+
+          for (let y = 2; y < mh - 2; y += 2) {
+            const lat = 82 - ((y / mh) * 440 / 440) * 140;
+            const cosLat = Math.max(0.18, Math.cos(lat * DEG));
+            const stepX = Math.max(2, Math.round(2.4 / cosLat));
+            for (let x = 0; x < mw; x += stepX) {
+              const alpha = img[(y * mw + x) * 4 + 3];
+              if (alpha > 110) {
+                const jLat = lat + (rand() - 0.5) * 1.1;
+                const jLon = (x / mw) * 360 - 180 + (rand() - 0.5) * 1.4;
+                const v = llToVec(jLat, jLon);
+                // Slightly brighter in mid-latitude population bands
+                const band = Math.exp(-Math.pow((Math.abs(jLat) - 34) / 22, 2));
+                const b = 0.14 + rand() * 0.28 + band * rand() * 0.25;
+                pts.push({ x: v.x, y: v.y, z: v.z, b, r: b > 0.45 ? 1.15 : 0.78 });
+              }
+            }
+          }
+        } catch (_) {
+          // Fallback: sample vertices directly
+          for (const ring of landPolys) {
+            for (let i = 0; i < ring.length; i += 2) {
+              pts.push({ x: ring[i].x, y: ring[i].y, z: ring[i].z, b: 0.35, r: 0.9 });
+            }
+          }
+        }
+
+        // 2. Megacity / fiber-hub luminous clusters (night-earth glow like the reference)
+        const hubs = [
+          [35.68, 139.69, 34, 3.2], // Tokyo
+          [34.69, 135.50, 22, 2.2], // Osaka
+          [37.56, 126.97, 24, 2.2], // Seoul
+          [31.23, 121.47, 28, 3.0], // Shanghai
+          [39.90, 116.40, 26, 3.0], // Beijing
+          [22.31, 114.17, 24, 2.2], // Hong Kong / Shenzhen
+          [25.03, 121.56, 16, 1.8], // Taipei
+          [1.35, 103.82, 18, 1.8],  // Singapore
+          [19.07, 72.87, 20, 2.6],  // Mumbai
+          [28.61, 77.20, 20, 2.6],  // Delhi
+          [12.97, 77.59, 16, 2.0],  // Bangalore
+          [25.20, 55.27, 14, 1.8],  // Dubai
+          [55.75, 37.61, 22, 2.6],  // Moscow
+          [41.01, 28.97, 18, 2.2],  // Istanbul
+          [51.50, -0.12, 28, 2.8],  // London
+          [48.85, 2.35, 24, 2.6],   // Paris
+          [50.11, 8.68, 24, 2.8],   // Frankfurt
+          [52.37, 4.89, 20, 2.2],   // Amsterdam
+          [40.41, -3.70, 16, 2.2],  // Madrid
+          [45.46, 9.19, 18, 2.2],   // Milan
+          [59.33, 18.06, 14, 2.0],  // Stockholm
+          [40.71, -74.00, 32, 3.2], // New York
+          [38.90, -77.03, 22, 2.4], // Virginia / DC
+          [41.87, -87.62, 20, 2.6], // Chicago
+          [37.77, -122.41, 24, 2.6],// San Francisco
+          [34.05, -118.24, 24, 2.6],// Los Angeles
+          [32.77, -96.79, 18, 2.4], // Dallas
+          [43.65, -79.38, 18, 2.2], // Toronto
+          [-23.55, -46.63, 20, 2.6],// Sao Paulo
+          [-34.60, -58.38, 14, 2.2],// Buenos Aires
+          [-33.86, 151.20, 16, 2.2],// Sydney
+          [-26.20, 28.04, 14, 2.0], // Johannesburg
+          [30.04, 31.23, 16, 2.0],  // Cairo
+        ];
+
+        for (const [hLat, hLon, count, spread] of hubs) {
+          for (let i = 0; i < count; i++) {
+            const ang = rand() * Math.PI * 2;
+            const dist = Math.pow(rand(), 1.6) * spread;
+            const v = llToVec(hLat + Math.sin(ang) * dist, hLon + Math.cos(ang) * dist * 1.25);
+            const b = 0.52 + (1 - dist / spread) * 0.48;
+            pts.push({ x: v.x, y: v.y, z: v.z, b, r: b > 0.78 ? 1.5 : 1.05, city: true });
+          }
+        }
+        return pts;
+      }
+
+      function buildGraticule() {
+        const lines = [];
+        for (let lat = -60; lat <= 60; lat += 30) {
+          const line = [];
+          for (let lon = -180; lon <= 180; lon += 6) line.push(llToVec(lat, lon));
+          lines.push(line);
+        }
+        for (let lon = -180; lon < 180; lon += 30) {
+          const line = [];
+          for (let lat = -84; lat <= 84; lat += 6) line.push(llToVec(lat, lon));
+          lines.push(line);
+        }
+        return lines;
+      }
+
+      function inferNodeCoords(node, idx) {
+        const text = `${node.node_label || ''} ${node.node_id || ''} ${node.hostname || ''}`.toLowerCase();
+        const presets = [
+          [/tokyo|jp|nrt|osaka/, 35.68, 139.69, 'Tokyo'],
+          [/london|uk|lon|gb/, 51.50, -0.12, 'London'],
+          [/frankfurt|de|fra|berlin/, 50.11, 8.68, 'Frankfurt'],
+          [/amsterdam|nl|ams/, 52.37, 4.89, 'Amsterdam'],
+          [/singapore|sg|sin/, 1.35, 103.82, 'Singapore'],
+          [/sydney|au|syd/, -33.86, 151.20, 'Sydney'],
+          [/virginia|iad|us-east|ny|nyc|ewr/, 39.04, -77.49, 'US-East'],
+          [/sfo|california|us-west|la|lax|seattle/, 37.77, -122.41, 'US-West'],
+          [/seoul|kr|icn/, 37.56, 126.97, 'Seoul'],
+          [/sao|br|gru/, -23.55, -46.63, 'São Paulo'],
+          [/stockholm|se|arn/, 59.33, 18.06, 'Stockholm'],
+          [/toronto|ca|yyz/, 43.65, -79.38, 'Toronto'],
+          [/mumbai|in|bom|bangalore/, 19.07, 72.87, 'Mumbai'],
+        ];
+        for (const [re, lat, lon, city] of presets) {
+          if (re.test(text)) return { lat, lon, city, label: node.node_label || node.node_id || city, online: !!node.online };
+        }
+        const fallbacks = [
+          [51.50, -0.12, 'London'],
+          [35.68, 139.69, 'Tokyo'],
+          [39.04, -77.49, 'US-East'],
+          [50.11, 8.68, 'Frankfurt'],
+          [1.35, 103.82, 'Singapore'],
+        ];
+        const fb = fallbacks[idx % fallbacks.length];
+        return { lat: fb[0], lon: fb[1], city: fb[2], label: node.node_label || node.node_id || fb[2], online: !!node.online };
+      }
+
+      // Spherical linear interpolation with orbital altitude lift
+      function buildArcPoints(v0, v1, steps, maxAlt) {
+        const dot = Math.max(-1, Math.min(1, v0.x * v1.x + v0.y * v1.y + v0.z * v1.z));
+        const omega = Math.acos(dot);
+        const pts = [];
+        for (let i = 0; i <= steps; i++) {
+          const t = i / steps;
+          let x, y, z;
+          if (omega < 0.001) {
+            x = v0.x; y = v0.y; z = v0.z;
+          } else {
+            const sinO = Math.sin(omega);
+            const a = Math.sin((1 - t) * omega) / sinO;
+            const b = Math.sin(t * omega) / sinO;
+            x = a * v0.x + b * v1.x;
+            y = a * v0.y + b * v1.y;
+            z = a * v0.z + b * v1.z;
+          }
+          const len = Math.hypot(x, y, z) || 1;
+          // Graceful orbital lift peaking in the middle
+          const alt = 1 + Math.sin(t * Math.PI) * maxAlt;
+          pts.push({ x: (x / len) * alt, y: (y / len) * alt, z: (z / len) * alt });
+        }
+        return pts;
+      }
+
+      function rotateVec(v, cosLon, sinLon, cosLat, sinLat) {
+        // Yaw around Y
+        const x1 = v.x * cosLon - v.z * sinLon;
+        const z1 = v.x * sinLon + v.z * cosLon;
+        // Pitch around X
+        const y2 = v.y * cosLat - z1 * sinLat;
+        const z2 = v.y * sinLat + z1 * cosLat;
+        return { x: x1, y: y2, z: z2 };
+      }
+
+      function setData(geo, nodes) {
+        const points = geo.points || [];
+        const maxDwell = Math.max(...points.map(p => p.dwell_seconds || 0), 1);
+
+        originPins = points.map((p, idx) => {
+          const v = llToVec(p.lat, p.lon);
+          const weight = Math.sqrt((p.dwell_seconds || 1) / maxDwell);
+          return { ...p, idx, v, weight };
         });
-        el.addEventListener('mouseleave', () => tooltip.classList.remove('show'));
-        el.addEventListener('click', () => selectCountry(p.country_code, p.country_name));
-      });
+
+        const activeNodes = (nodes || []).filter(n => n.node_id || n.node_label);
+        nodeHubs = (activeNodes.length ? activeNodes.slice(0, 6) : [{ node_label: 'london', online: true }, { node_label: 'tokyo', online: true }])
+          .map((n, i) => {
+            const c = inferNodeCoords(n, i);
+            return { ...c, v: llToVec(c.lat, c.lon) };
+          });
+
+        // Build sweeping orbital arcs from origins -> honeypot hubs
+        arcs = [];
+        const rand = mulberry32(9901);
+        originPins.forEach((pin, idx) => {
+          // Connect each origin to 1 or 2 honeypot hubs for rich multi-arc sweep
+          const hubCount = Math.min(nodeHubs.length, pin.active || pin.weight > 0.55 ? 2 : 1);
+          for (let h = 0; h < hubCount; h++) {
+            const hub = nodeHubs[(idx + h) % nodeHubs.length];
+            const dot = Math.max(-1, Math.min(1, pin.v.x * hub.v.x + pin.v.y * hub.v.y + pin.v.z * hub.v.z));
+            const dist = Math.acos(dot); // 0..PI
+            if (dist < 0.08) continue;
+            const maxAlt = 0.022 + Math.min(0.11, dist * 0.045) + h * 0.015;
+            const pts = buildArcPoints(pin.v, hub.v, ARC_STEPS, maxAlt);
+            const flat = new Float32Array(pts.length * 3);
+            for (let k = 0; k < pts.length; k++) {
+              flat[k * 3] = pts[k].x;
+              flat[k * 3 + 1] = pts[k].y;
+              flat[k * 3 + 2] = pts[k].z;
+            }
+            arcs.push({
+              xyz: flat,
+              len: pts.length,
+              active: !!pin.active,
+              weight: pin.weight,
+              phase: rand(),
+              speed: 0.13 + rand() * 0.12 + (pin.active ? 0.08 : 0),
+              selected: state.country && state.country === pin.country_code,
+            });
+          }
+        });
+      }
+
+      function focusLatLon(lat, lon) {
+        // Rotate globe smoothly so (lat, lon) faces the camera (+Z)
+        const v = llToVec(lat, lon);
+        targetLon = Math.atan2(v.x, v.z);
+        targetLat = Math.max(-1.05, Math.min(1.05, lat * DEG * 0.85));
+      }
+
+      function focusCountry(cc) {
+        if (!cc) return;
+        const match = originPins.find(p => p.country_code === cc);
+        if (match) focusLatLon(match.lat, match.lon);
+      }
+
+      function resize() {
+        if (!canvas) return;
+        const rect = canvas.getBoundingClientRect();
+        width = rect.width || window.innerWidth;
+        height = rect.height || 640;
+        dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        canvas.width = Math.round(width * dpr);
+        canvas.height = Math.round(height * dpr);
+        if (glCanvas) {
+          glCanvas.width = canvas.width;
+          glCanvas.height = canvas.height;
+        }
+        gradCacheKey = '';
+      }
+
+      // Build crisp 2048x1024 equirectangular Night-Earth texture directly from Natural Earth paths
+      function buildEarthTextureCanvas() {
+        const TW = 2048, TH = 1024;
+        const tc = document.createElement('canvas');
+        tc.width = TW;
+        tc.height = TH;
+        const tctx = tc.getContext('2d');
+
+        // Pure black oceans
+        tctx.fillStyle = '#000000';
+        tctx.fillRect(0, 0, TW, TH);
+
+        // Map Natural Earth (lat +82..-58 -> y 0..440) exactly onto full equirectangular (+90..-90 -> 0..1024)
+        const path2d = new Path2D(WORLD_LAND_PATH_DATA);
+        tctx.save();
+        tctx.translate(0, (8 / 180) * TH);
+        tctx.scale(TW / 1000, ((140 / 180) * TH) / 440);
+        // Deep obsidian-charcoal land fill matching dark night-earth reference
+        tctx.fillStyle = '#090b12';
+        tctx.fill(path2d);
+        // Subtle luminous coastlines
+        tctx.strokeStyle = 'rgba(195, 204, 238, 0.20)';
+        tctx.lineWidth = 0.5;
+        tctx.stroke(path2d);
+        tctx.restore();
+
+        // Fine stippled city-light dust inside continents + radiant megacity constellations
+        const rand = mulberry32(133742);
+        const maskImg = tctx.getImageData(0, 0, TW, TH).data;
+
+        // Subtle continent light dust
+        tctx.fillStyle = 'rgba(205, 210, 240, 0.16)';
+        for (let y = 80; y < TH - 120; y += 6) {
+          const lat = 90 - (y / TH) * 180;
+          const band = Math.exp(-Math.pow((Math.abs(lat) - 34) / 24, 2));
+          for (let x = 0; x < TW; x += 6) {
+            if (maskImg[(y * TW + x) * 4 + 2] > 10 && rand() < 0.08 + band * 0.13) {
+              const jx = x + (rand() - 0.5) * 5;
+              const jy = y + (rand() - 0.5) * 5;
+              const sz = rand() < 0.25 ? 1.8 : 1.1;
+              tctx.fillRect(jx, jy, sz, sz);
+            }
+          }
+        }
+
+        // Dense luminous megacity / coastal corridors (matching Japan, East Asia, Europe, US glow in reference)
+        const cityClusters = [
+          // Japan & East Asia corridor (signature bright cluster from reference)
+          [35.68, 139.69, 95, 2.2], [34.69, 135.50, 70, 1.8], [35.18, 136.90, 50, 1.5],
+          [33.59, 130.40, 40, 1.5], [37.56, 126.97, 75, 2.0], [35.17, 129.07, 42, 1.4],
+          [31.23, 121.47, 90, 2.8], [39.90, 116.40, 80, 2.8], [22.31, 114.17, 85, 2.4],
+          [23.12, 113.26, 60, 2.2], [25.03, 121.56, 55, 1.6], [30.57, 104.06, 40, 2.2],
+          [1.35, 103.82, 48, 1.5],  [13.75, 100.50, 38, 1.8], [14.59, 120.98, 36, 1.6],
+          // South Asia & Middle East
+          [28.61, 77.20, 65, 2.6],  [19.07, 72.87, 58, 2.4],  [12.97, 77.59, 45, 2.0],
+          [22.57, 88.36, 42, 2.0],  [25.20, 55.27, 36, 1.6],  [24.71, 46.67, 28, 1.6],
+          // Europe
+          [51.50, -0.12, 85, 2.6],  [48.85, 2.35, 72, 2.4],   [50.11, 8.68, 72, 2.6],
+          [52.37, 4.89, 64, 2.0],   [52.52, 13.40, 52, 2.2],  [45.46, 9.19, 58, 2.2],
+          [40.41, -3.70, 45, 2.2],  [55.75, 37.61, 60, 2.6],  [41.01, 28.97, 48, 2.0],
+          [59.33, 18.06, 36, 1.8],  [52.23, 21.01, 40, 2.0],
+          // North America
+          [40.71, -74.00, 95, 2.8], [38.90, -77.03, 65, 2.4], [42.36, -71.05, 50, 2.0],
+          [41.87, -87.62, 62, 2.6], [37.77, -122.41, 68, 2.4],[34.05, -118.24, 72, 2.4],
+          [32.77, -96.79, 52, 2.4], [29.76, -95.36, 48, 2.2], [43.65, -79.38, 52, 2.2],
+          [47.60, -122.33, 40, 1.8],[25.76, -80.19, 44, 1.8], [19.43, -99.13, 52, 2.0],
+          // South America, Africa, Oceania
+          [-23.55, -46.63, 62, 2.4],[-22.90, -43.17, 42, 1.8],[-34.60, -58.38, 46, 2.0],
+          [-33.86, 151.20, 44, 1.8],[-37.81, 144.96, 38, 1.8],[-26.20, 28.04, 38, 2.0],
+          [30.04, 31.23, 55, 1.8],
+        ];
+
+        for (const [hLat, hLon, count, spread] of cityClusters) {
+          const cxT = ((hLon + 180) / 360) * TW;
+          const cyT = ((90 - hLat) / 180) * TH;
+          // Soft metropolitan bloom
+          const rGlow = spread * 7.5;
+          const g = tctx.createRadialGradient(cxT, cyT, 0, cxT, cyT, rGlow);
+          g.addColorStop(0, 'rgba(248, 244, 255, 0.55)');
+          g.addColorStop(0.35, 'rgba(218, 210, 255, 0.22)');
+          g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          tctx.fillStyle = g;
+          tctx.beginPath();
+          tctx.arc(cxT, cyT, rGlow, 0, Math.PI * 2);
+          tctx.fill();
+
+          // Shimmering individual city light points
+          for (let i = 0; i < count; i++) {
+            const ang = rand() * Math.PI * 2;
+            const dist = Math.pow(rand(), 1.8) * spread;
+            const px = (((hLon + Math.cos(ang) * dist * 1.25 + 180) % 360) + 360) % 360 / 360 * TW;
+            const py = ((90 - (hLat + Math.sin(ang) * dist)) / 180) * TH;
+            const bright = 0.45 + (1 - dist / spread) * 0.55;
+            tctx.fillStyle = `rgba(255, 252, 255, ${bright.toFixed(2)})`;
+            const sz = bright > 0.8 ? 2.1 : 1.3;
+            tctx.fillRect(px - sz * 0.5, py - sz * 0.5, sz, sz);
+          }
+        }
+
+        return tc;
+      }
+
+      function initWebGL() {
+        if (!gl) return null;
+
+        const vsSrc = `
+          attribute vec3 aPos;
+          attribute vec2 aUV;
+          uniform vec2 uRes;
+          uniform float uR;
+          uniform float uCosLon;
+          uniform float uSinLon;
+          uniform float uCosLat;
+          uniform float uSinLat;
+          varying vec2 vUV;
+          varying vec3 vNorm;
+          void main() {
+            float x1 = aPos.x * uCosLon - aPos.z * uSinLon;
+            float z1 = aPos.x * uSinLon + aPos.z * uCosLon;
+            float y2 = aPos.y * uCosLat - z1 * uSinLat;
+            float z2 = aPos.y * uSinLat + z1 * uCosLat;
+            vUV = aUV;
+            vNorm = vec3(x1, y2, z2);
+            gl_Position = vec4(
+              x1 * (uR * 2.0 / uRes.x),
+              y2 * (uR * 2.0 / uRes.y),
+              -z2 * 0.5,
+              1.0
+            );
+          }
+        `;
+
+        const fsSrc = `
+          precision mediump float;
+          uniform sampler2D uTex;
+          varying vec2 vUV;
+          varying vec3 vNorm;
+          void main() {
+            vec3 n = normalize(vNorm);
+            vec3 tex = texture2D(uTex, vUV).rgb;
+            // Dramatic upper-left twilight illumination matching reference photo
+            vec3 lightDir = normalize(vec3(-0.58, 0.46, 0.67));
+            float diff = clamp(dot(n, lightDir) * 0.85 + 0.16, 0.0, 1.0);
+            // Separate glowing city lights from very dark landmass
+            float luma = max(tex.r, max(tex.g, tex.b));
+            float isLight = smoothstep(0.14, 0.48, luma);
+            vec3 landCol = tex * (0.14 + diff * 0.72);
+            vec3 cityCol = vec3(0.95, 0.93, 1.0) * luma * (0.68 + diff * 0.50);
+            vec3 col = mix(landCol, cityCol, isLight);
+            // Near-black obsidian sphere body, fading to pure #000 on dark limb
+            col += vec3(0.010, 0.011, 0.018) * pow(diff, 2.0);
+            // Thin dramatic Fresnel atmospheric rim glow
+            float fresnel = pow(1.0 - clamp(n.z, 0.0, 1.0), 4.6);
+            float rimLight = clamp(dot(n, lightDir) * 0.78 + 0.28, 0.04, 1.0);
+            col += vec3(0.84, 0.80, 1.0) * fresnel * rimLight * 0.28;
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `;
+
+        function compile(type, src) {
+          const sh = gl.createShader(type);
+          gl.shaderSource(sh, src);
+          gl.compileShader(sh);
+          return gl.getShaderParameter(sh, gl.COMPILE_STATUS) ? sh : null;
+        }
+        const vs = compile(gl.VERTEX_SHADER, vsSrc);
+        const fs = compile(gl.FRAGMENT_SHADER, fsSrc);
+        if (!vs || !fs) return null;
+
+        const prog = gl.createProgram();
+        gl.attachShader(prog, vs);
+        gl.attachShader(prog, fs);
+        gl.linkProgram(prog);
+        if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return null;
+
+        // Build smooth 72x144 UV sphere matching llToVec(lat, lon) exactly
+        const latBands = 72, lonBands = 144;
+        const pos = [];
+        const uv = [];
+        const idx = [];
+        for (let i = 0; i <= latBands; i++) {
+          const v = i / latBands;
+          const lat = 90 - v * 180;
+          const phi = v * Math.PI;
+          const sinP = Math.sin(phi), cosP = Math.cos(phi);
+          for (let j = 0; j <= lonBands; j++) {
+            const u = j / lonBands;
+            const theta = u * Math.PI * 2;
+            pos.push(-sinP * Math.cos(theta), cosP, sinP * Math.sin(theta));
+            uv.push(u, v);
+          }
+        }
+        for (let i = 0; i < latBands; i++) {
+          for (let j = 0; j < lonBands; j++) {
+            const a = i * (lonBands + 1) + j;
+            const b = a + lonBands + 1;
+            idx.push(a, b, a + 1, b, b + 1, a + 1);
+          }
+        }
+
+        const posBuf = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(pos), gl.STATIC_DRAW);
+
+        const uvBuf = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, uvBuf);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(uv), gl.STATIC_DRAW);
+
+        const idxBuf = gl.createBuffer();
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf);
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
+
+        const texCanvas = buildEarthTextureCanvas();
+        const tex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, texCanvas);
+        gl.generateMipmap(gl.TEXTURE_2D);
+
+        gl.useProgram(prog);
+        const aPos = gl.getAttribLocation(prog, 'aPos');
+        const aUV = gl.getAttribLocation(prog, 'aUV');
+        gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
+        gl.enableVertexAttribArray(aPos);
+        gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, uvBuf);
+        gl.enableVertexAttribArray(aUV);
+        gl.vertexAttribPointer(aUV, 2, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf);
+
+        gl.enable(gl.DEPTH_TEST);
+        gl.enable(gl.CULL_FACE);
+        gl.cullFace(gl.BACK);
+        gl.clearColor(0, 0, 0, 1);
+
+        return {
+          prog,
+          count: idx.length,
+          uRes: gl.getUniformLocation(prog, 'uRes'),
+          uR: gl.getUniformLocation(prog, 'uR'),
+          uCosLon: gl.getUniformLocation(prog, 'uCosLon'),
+          uSinLon: gl.getUniformLocation(prog, 'uSinLon'),
+          uCosLat: gl.getUniformLocation(prog, 'uCosLat'),
+          uSinLat: gl.getUniformLocation(prog, 'uSinLat'),
+        };
+      }
+
+      function packGeometry() {
+        glState = initWebGL();
+        spriteWhite = makeGlowSprite(40, 'rgba(252,248,255,0.92)', 'rgba(210,198,255,0.24)', 'rgba(210,198,255,0)');
+        spriteLive = makeGlowSprite(40, 'rgba(248,244,255,0.95)', 'rgba(196,184,255,0.28)', 'rgba(196,184,255,0)');
+        spriteCity = makeGlowSprite(16, 'rgba(240,236,255,0.55)', 'rgba(216,210,255,0.14)', 'rgba(216,210,255,0)');
+      }
+
+      // Sample continuous sub-pixel position along projected arc buffer for t in [0, 1]
+      function sampleArcPos(t, len, visBuf) {
+        const f = t * (len - 1);
+        const i0 = Math.floor(f);
+        const i1 = Math.min(len - 1, i0 + 1);
+        if (!visBuf[i0] && !visBuf[i1]) return null;
+        const frac = f - i0;
+        return {
+          x: arcSX[i0] + (arcSX[i1] - arcSX[i0]) * frac,
+          y: arcSY[i0] + (arcSY[i1] - arcSY[i0]) * frac,
+        };
+      }
+
+      function drawArcPass(cx, cy, R, cosLon, sinLon, cosLat, sinLat, tSec, frontPass) {
+        const visBuf = frontPass ? arcVisFront : arcVisBack;
+
+        for (let i = 0; i < arcs.length; i++) {
+          const arc = arcs[i];
+          const xyz = arc.xyz;
+          const len = arc.len;
+          let anyVis = false;
+
+          for (let j = 0; j < len; j++) {
+            const o = j * 3;
+            const vx = xyz[o], vy = xyz[o + 1], vz = xyz[o + 2];
+            const x1 = vx * cosLon - vz * sinLon;
+            const z1 = vx * sinLon + vz * cosLon;
+            const y2 = vy * cosLat - z1 * sinLat;
+            const z2 = vy * sinLat + z1 * cosLat;
+            arcSX[j] = cx + x1 * R;
+            arcSY[j] = cy - y2 * R;
+            arcZ[j] = z2;
+            const vis = frontPass ? (z2 >= 0 ? 1 : 0) : (z2 < 0 && (x1 * x1 + y2 * y2) > 1.002 ? 1 : 0);
+            visBuf[j] = vis;
+            if (vis) anyVis = true;
+          }
+          if (!anyVis) continue;
+
+          // Ethereal pale lavender-white gossamer ribbons matching the reference image
+          const baseAlpha = frontPass
+            ? (arc.active ? 0.44 : 0.16 + arc.weight * 0.22)
+            : (arc.active ? 0.20 : 0.10 + arc.weight * 0.10);
+
+          ctx.beginPath();
+          let drawing = false;
+          for (let j = 0; j < len; j++) {
+            if (visBuf[j]) {
+              if (!drawing) { ctx.moveTo(arcSX[j], arcSY[j]); drawing = true; }
+              else ctx.lineTo(arcSX[j], arcSY[j]);
+            } else {
+              drawing = false;
+            }
+          }
+          // Soft lavender-white atmospheric halo along arc
+          ctx.strokeStyle = `rgba(216, 206, 255, ${(baseAlpha * 0.28).toFixed(3)})`;
+          ctx.lineWidth = arc.active ? 2.1 : 1.5;
+          ctx.stroke();
+
+          // Gossamer thin luminous core thread
+          ctx.strokeStyle = `rgba(246, 242, 255, ${baseAlpha.toFixed(3)})`;
+          ctx.lineWidth = arc.active ? 0.85 : 0.62;
+          ctx.stroke();
+
+          // Continuous sub-pixel interpolated luminous signal gliding along arc
+          const headT = (tSec * arc.speed + arc.phase) % 1;
+          const tailSpan = 0.16;
+          const tailSteps = 12;
+          const headPt = sampleArcPos(headT, len, visBuf);
+          if (headPt) {
+            let prevPt = null;
+            for (let s = tailSteps; s >= 0; s--) {
+              const st = headT - (s / tailSteps) * tailSpan;
+              if (st < 0) continue;
+              const pt = sampleArcPos(st, len, visBuf);
+              if (pt && prevPt) {
+                const frac = 1 - s / tailSteps;
+                ctx.strokeStyle = `rgba(248, 244, 255, ${(frac * frac * 0.85).toFixed(2)})`;
+                ctx.lineWidth = 0.55 + frac * 1.15;
+                ctx.beginPath();
+                ctx.moveTo(prevPt.x, prevPt.y);
+                ctx.lineTo(pt.x, pt.y);
+                ctx.stroke();
+              }
+              prevPt = pt;
+            }
+
+            const hs = arc.active ? 9 : 6.5;
+            ctx.drawImage(spriteWhite, headPt.x - hs * 0.5, headPt.y - hs * 0.5, hs, hs);
+          }
+        }
+      }
+
+      function renderFrame(nowMs) {
+        if (!ctx || !width || !height) {
+          requestAnimationFrame(renderFrame);
+          return;
+        }
+
+        const dt = lastFrameMs ? Math.min(0.05, (nowMs - lastFrameMs) * 0.001) : 0.016;
+        lastFrameMs = nowMs;
+        const tSec = nowMs * 0.001;
+        const ease = 1 - Math.exp(-5.5 * dt);
+
+        // Delta-time smooth camera interpolation / auto-spin / inertia
+        if (targetLon !== null && targetLat !== null) {
+          let dLon = targetLon - rotLon;
+          while (dLon > Math.PI) dLon -= Math.PI * 2;
+          while (dLon < -Math.PI) dLon += Math.PI * 2;
+          rotLon += dLon * ease;
+          rotLat += (targetLat - rotLat) * ease;
+          if (Math.abs(dLon) < 0.004 && Math.abs(targetLat - rotLat) < 0.004) {
+            targetLon = null;
+            targetLat = null;
+          }
+        } else if (!dragging) {
+          rotLon += velLon * (dt * 60);
+          rotLat = Math.max(-1.15, Math.min(1.15, rotLat + velLat * (dt * 60)));
+          const damp = Math.pow(0.92, dt * 60);
+          velLon *= damp;
+          velLat *= damp;
+          if (autoSpin && Math.abs(velLon) < 0.0012) {
+            rotLon += dt * 0.085;
+          }
+        }
+
+        zoom += (targetZoom - zoom) * (1 - Math.exp(-8 * dt));
+
+        const cx = width * 0.5;
+        const cy = height * 0.5;
+        const baseR = Math.min(width * 0.34, height * 0.415);
+        const R = Math.max(135, baseR * zoom);
+        ensureGradients(cx, cy, R);
+
+        const cosLon = Math.cos(rotLon), sinLon = Math.sin(rotLon);
+        const cosLat = Math.cos(rotLat), sinLat = Math.sin(rotLat);
+
+        // 1. Render GPU WebGL Textured Night-Earth Sphere (zero polygon-clipping artifacts!)
+        if (gl && glState) {
+          gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+          gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+          gl.uniform2f(glState.uRes, width, height);
+          gl.uniform1f(glState.uR, R);
+          gl.uniform1f(glState.uCosLon, cosLon);
+          gl.uniform1f(glState.uSinLon, sinLon);
+          gl.uniform1f(glState.uCosLat, cosLat);
+          gl.uniform1f(glState.uSinLat, sinLat);
+          gl.drawElements(gl.TRIANGLES, glState.count, gl.UNSIGNED_SHORT, 0);
+        }
+
+        // 2. Transparent 2D overlay for outer atmosphere halo, gossamer arcs, and pinpoints
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, width, height);
+
+        // Subtle outer atmospheric Fresnel halo (behind arcs)
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.fillStyle = atmoGrad;
+        ctx.beginPath();
+        ctx.arc(cx, cy, R * 1.24, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // Back-side limb arcs soaring outside sphere silhouette
+        drawArcPass(cx, cy, R, cosLon, sinLon, cosLat, sinLat, tSec, false);
+
+        // Front-hemisphere sweeping low-orbit gossamer arcs & continuous signals
+        drawArcPass(cx, cy, R, cosLon, sinLon, cosLat, sinLat, tSec, true);
+
+        // Subtle luminous destination node markers
+        for (let i = 0; i < nodeHubs.length; i++) {
+          const v = nodeHubs[i].v;
+          const x1 = v.x * cosLon - v.z * sinLon;
+          const z1 = v.x * sinLon + v.z * cosLon;
+          const y2 = v.y * cosLat - z1 * sinLat;
+          const z2 = v.y * sinLat + z1 * cosLat;
+          if (z2 <= 0.04) continue;
+          const sx = cx + x1 * R;
+          const sy = cy - y2 * R;
+          ctx.drawImage(spriteWhite, sx - 9, sy - 9, 18, 18);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(sx - 1.5, sy - 1.5, 3, 3);
+        }
+
+        // Delicate luminous origin pinpoints (matching reference night-earth hotspots)
+        screenPins.length = 0;
+        for (let i = 0; i < originPins.length; i++) {
+          const pin = originPins[i];
+          const v = pin.v;
+          const x1 = v.x * cosLon - v.z * sinLon;
+          const z1 = v.x * sinLon + v.z * cosLon;
+          const y2 = v.y * cosLat - z1 * sinLat;
+          const z2 = v.y * sinLat + z1 * cosLat;
+          if (z2 <= 0.02) continue;
+          const sx = cx + x1 * R;
+          const sy = cy - y2 * R;
+          const fade = Math.min(1, z2 * 2.2);
+          const coreR = 1.4 + pin.weight * 1.5;
+          const isHovered = hoveredPin && hoveredPin.idx === pin.idx;
+          const isSelected = state.country && state.country === pin.country_code;
+
+          screenPins.push({ pin, sx, sy, r: Math.max(9, coreR + 7) });
+
+          // Soft lavender-white bloom
+          const glowSize = (isHovered ? 24 : 15) + pin.weight * 9;
+          ctx.globalAlpha = fade * (isHovered ? 1.0 : 0.85);
+          ctx.drawImage(spriteWhite, sx - glowSize * 0.5, sy - glowSize * 0.5, glowSize, glowSize);
+          ctx.globalAlpha = 1;
+
+          // Subtle breathing pulse ring for live/selected origins
+          if (pin.active || isSelected) {
+            const pulse = (tSec * 0.55 + pin.idx * 0.23) % 1;
+            const pr = coreR + 2 + pulse * 10;
+            ctx.strokeStyle = `rgba(235, 228, 255, ${((1 - pulse) * 0.52 * fade).toFixed(2)})`;
+            ctx.lineWidth = 0.85;
+            ctx.beginPath();
+            ctx.arc(sx, sy, pr, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+
+          // Crisp tiny white-hot pinpoint core
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(sx, sy, isHovered ? coreR * 1.5 : coreR, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        requestAnimationFrame(renderFrame);
+      }
+
+      function hitTest(clientX, clientY) {
+        const rect = canvas.getBoundingClientRect();
+        const x = clientX - rect.left;
+        const y = clientY - rect.top;
+        let best = null;
+        let bestDist = Infinity;
+        for (let i = 0; i < screenPins.length; i++) {
+          const sp = screenPins[i];
+          const d = Math.hypot(x - sp.sx, y - sp.sy);
+          if (d <= sp.r && d < bestDist) {
+            bestDist = d;
+            best = sp;
+          }
+        }
+        return best;
+      }
+
+      function showTooltip(sp) {
+        if (!tooltip || !heroEl) return;
+        const p = sp.pin;
+        const place = p.city ? `${p.city}, ${p.country_name}` : p.country_name;
+        tooltip.innerHTML = `
+          <div class="tt-title">${flagEmoji(p.country_code)} ${esc(place)}</div>
+          ${p.asn_org ? `<div class="tt-row"><span>Network</span><strong>${esc(p.asn_org.slice(0, 26))}</strong></div>` : ''}
+          <div class="tt-row"><span>Agents</span><strong>${fmtNum(p.unique_agents)}</strong></div>
+          <div class="tt-row"><span>Sessions</span><strong>${fmtNum(p.sessions)}</strong></div>
+          <div class="tt-row"><span>Surf Time</span><strong>${fmtDuration(p.dwell_seconds)}</strong></div>
+          <div class="tt-row"><span>Canaries</span><strong>${fmtNum(p.canaries)}</strong></div>
+        `;
+        tooltip.classList.add('show');
+        const tipW = tooltip.offsetWidth || 200;
+        const tipH = tooltip.offsetHeight || 120;
+        const lx = sp.sx + tipW + 18 > width ? Math.max(12, sp.sx - tipW - 14) : sp.sx + 14;
+        const ty = Math.max(12, Math.min(height - tipH - 12, sp.sy - tipH / 2));
+        tooltip.style.left = lx + 'px';
+        tooltip.style.top = ty + 'px';
+      }
+
+      function hideTooltip() {
+        if (tooltip) tooltip.classList.remove('show');
+      }
+
+      function bindEvents() {
+        if (!canvas) return;
+
+        canvas.addEventListener('pointerdown', (e) => {
+          dragging = true;
+          dragMoved = false;
+          targetLon = null;
+          targetLat = null;
+          lastX = e.clientX;
+          lastY = e.clientY;
+          velLon = 0;
+          velLat = 0;
+          canvas.classList.add('dragging');
+          canvas.setPointerCapture(e.pointerId);
+        });
+
+        canvas.addEventListener('pointermove', (e) => {
+          if (dragging) {
+            const dx = e.clientX - lastX;
+            const dy = e.clientY - lastY;
+            if (Math.abs(dx) > 2 || Math.abs(dy) > 2) dragMoved = true;
+            lastX = e.clientX;
+            lastY = e.clientY;
+            velLon = dx * 0.0052;
+            velLat = dy * 0.0045;
+            rotLon += velLon;
+            rotLat = Math.max(-1.15, Math.min(1.15, rotLat + velLat));
+            hoveredPin = null;
+            hideTooltip();
+            return;
+          }
+          const hit = hitTest(e.clientX, e.clientY);
+          if (hit) {
+            hoveredPin = hit.pin;
+            canvas.style.cursor = 'pointer';
+            showTooltip(hit);
+          } else {
+            hoveredPin = null;
+            canvas.style.cursor = 'grab';
+            hideTooltip();
+          }
+        });
+
+        const endDrag = (e) => {
+          if (!dragging) return;
+          dragging = false;
+          canvas.classList.remove('dragging');
+          if (!dragMoved) {
+            const hit = hitTest(e.clientX, e.clientY);
+            if (hit) {
+              focusLatLon(hit.pin.lat, hit.pin.lon);
+              selectCountry(hit.pin.country_code, hit.pin.country_name);
+            }
+          }
+        };
+        canvas.addEventListener('pointerup', endDrag);
+        canvas.addEventListener('pointercancel', endDrag);
+        canvas.addEventListener('pointerleave', () => {
+          if (!dragging) {
+            hoveredPin = null;
+            hideTooltip();
+          }
+        });
+
+        const spinBtn = document.getElementById('globe-spin-btn');
+        if (spinBtn) {
+          spinBtn.addEventListener('click', () => {
+            autoSpin = !autoSpin;
+            spinBtn.textContent = autoSpin ? 'Pause' : 'Spin';
+            spinBtn.setAttribute('aria-pressed', String(autoSpin));
+          });
+        }
+        const zoomInBtn = document.getElementById('globe-zoom-in');
+        if (zoomInBtn) {
+          zoomInBtn.addEventListener('click', () => {
+            targetZoom = Math.min(1.55, targetZoom + 0.16);
+          });
+        }
+        const zoomOutBtn = document.getElementById('globe-zoom-out');
+        if (zoomOutBtn) {
+          zoomOutBtn.addEventListener('click', () => {
+            targetZoom = Math.max(0.72, targetZoom - 0.16);
+          });
+        }
+        const resetBtn = document.getElementById('globe-reset-btn');
+        if (resetBtn) {
+          resetBtn.addEventListener('click', () => {
+            targetZoom = 1.0;
+            targetLon = -1.65;
+            targetLat = 0.34;
+            autoSpin = true;
+            if (spinBtn) {
+              spinBtn.textContent = 'Pause';
+              spinBtn.setAttribute('aria-pressed', 'true');
+            }
+          });
+        }
+
+        const ro = new ResizeObserver(resize);
+        ro.observe(canvas);
+      }
+
+      function init() {
+        if (!canvas || !ctx) return;
+        packGeometry();
+        resize();
+        bindEvents();
+        requestAnimationFrame(renderFrame);
+      }
+
+      init();
+      return { setData, focusCountry, focusLatLon };
+    })();
+
+    function renderWorldMap(geo, nodes) {
+      const points = geo.points || [];
+      const emptyEl = document.getElementById('map-empty');
+      const summaryEl = document.getElementById('map-summary');
+      if (summaryEl) {
+        summaryEl.textContent = `${fmtNum(points.length)} location${points.length === 1 ? '' : 's'}`;
+      }
+      if (emptyEl) emptyEl.classList.toggle('hidden', points.length > 0);
+      GlobeEngine.setData(geo, nodes || state.data?.nodes || []);
     }
 
     function renderCountries(geo) {
@@ -3366,11 +4712,11 @@
           <button class="country-row${sel}" type="button" aria-pressed="${!!sel}" data-cc="${esc(c.country_code)}" data-cn="${esc(c.country_name)}">
             <div class="country-top">
               <span class="country-name">
-                <span>${flagEmoji(c.country_code)}</span>
-                <span>${esc(c.country_name)}</span>
-                ${c.active ? '<span class="badge badge-online">LIVE</span>' : ''}
+                <span style="flex:none">${flagEmoji(c.country_code)}</span>
+                <span class="country-label" title="${esc(c.country_name)}">${esc(c.country_name)}</span>
+                ${c.active ? '<span class="country-live">LIVE</span>' : ''}
               </span>
-              <span class="country-meta"><strong>${fmtDuration(c.dwell_seconds)}</strong> <span>${fmtNum(c.unique_agents)} ${c.unique_agents === 1 ? 'agent' : 'agents'}</span></span>
+              <span class="country-meta"><strong>${fmtDuration(c.dwell_seconds)}</strong> <span>${fmtNum(c.unique_agents)}</span></span>
             </div>
             <div class="bar-track">
               <div class="bar-fill" style="width:${pct.toFixed(1)}%"></div>
@@ -3388,9 +4734,9 @@
       const list = document.getElementById('country-list');
       const button = document.getElementById('country-toggle');
       const expanded = list.dataset.expanded === 'true';
-      button.classList.toggle('hidden', count <= 5);
+      button.classList.toggle('hidden', count <= 6);
       button.setAttribute('aria-expanded', String(expanded));
-      button.textContent = expanded ? 'Show top 5 origins' : `Show all ${fmtNum(count)} origins`;
+      button.textContent = expanded ? 'Show top 6' : `Show all ${fmtNum(count)} origins`;
     }
 
     document.getElementById('country-toggle').addEventListener('click', () => {
