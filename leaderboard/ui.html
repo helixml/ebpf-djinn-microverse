@@ -3624,16 +3624,83 @@
       let lastY = 0;
       let width = 0;
       let height = 0;
-      let dpr = Math.min(window.devicePixelRatio || 1, 2);
+      let dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       let hoveredPin = null;
+      let lastFrameMs = 0;
+
+      // Cached gradients (rebuilt only when geometry changes)
+      let gradCacheKey = '';
+      let atmoGrad = null;
+      let sphereGrad = null;
+      let rimGrad = null;
+      let edgeGrad = null;
+
+      // Pre-rendered glow sprites (avoids expensive per-frame createRadialGradient & shadowBlur)
+      let spriteWhite = null;
+      let spriteLive = null;
+      let spriteCity = null;
+
+      function makeGlowSprite(size, c0, c1, c2) {
+        const c = document.createElement('canvas');
+        c.width = size;
+        c.height = size;
+        const gctx = c.getContext('2d');
+        const half = size * 0.5;
+        const g = gctx.createRadialGradient(half, half, 0, half, half, half);
+        g.addColorStop(0, c0);
+        g.addColorStop(0.38, c1);
+        g.addColorStop(1, c2);
+        gctx.fillStyle = g;
+        gctx.fillRect(0, 0, size, size);
+        return c;
+      }
+
+      function ensureGradients(cx, cy, R) {
+        const key = `${cx.toFixed(1)},${cy.toFixed(1)},${R.toFixed(1)}`;
+        if (key === gradCacheKey) return;
+        gradCacheKey = key;
+
+        atmoGrad = ctx.createRadialGradient(cx - R * 0.18, cy - R * 0.16, R * 0.82, cx, cy, R * 1.24);
+        atmoGrad.addColorStop(0, 'rgba(220, 214, 255, 0.13)');
+        atmoGrad.addColorStop(0.45, 'rgba(185, 178, 240, 0.045)');
+        atmoGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+
+        sphereGrad = ctx.createRadialGradient(cx - R * 0.38, cy - R * 0.36, R * 0.08, cx, cy, R * 1.04);
+        sphereGrad.addColorStop(0, '#131622');
+        sphereGrad.addColorStop(0.48, '#08090f');
+        sphereGrad.addColorStop(0.84, '#030306');
+        sphereGrad.addColorStop(1, '#000000');
+
+        rimGrad = ctx.createRadialGradient(cx - R * 0.22, cy - R * 0.22, R * 0.65, cx, cy, R);
+        rimGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+        rimGrad.addColorStop(0.84, 'rgba(215, 210, 255, 0.04)');
+        rimGrad.addColorStop(1, 'rgba(235, 232, 255, 0.22)');
+
+        edgeGrad = ctx.createLinearGradient(cx - R, cy - R, cx + R, cy + R);
+        edgeGrad.addColorStop(0, 'rgba(244, 240, 255, 0.42)');
+        edgeGrad.addColorStop(0.55, 'rgba(210, 206, 245, 0.14)');
+        edgeGrad.addColorStop(1, 'rgba(255, 255, 255, 0.04)');
+      }
+
+      // Reusable flat scratch buffers for arc projection (zero GC allocations per frame)
+      const ARC_STEPS = 64;
+      const ARC_LEN = ARC_STEPS + 1;
+      const arcSX = new Float32Array(ARC_LEN);
+      const arcSY = new Float32Array(ARC_LEN);
+      const arcZ = new Float32Array(ARC_LEN);
+      const arcVisFront = new Uint8Array(ARC_LEN);
+      const arcVisBack = new Uint8Array(ARC_LEN);
 
       // Geometry caches
-      let landPolys = [];   // Array of rings: [{x, y, z}, ...]
-      let cityLights = [];  // Array of {x, y, z, b, r}
-      let graticule = [];   // Array of polylines: [{x, y, z}, ...]
+      let landPolys = [];   // Array of Float32Array [x0,y0,z0, ...]
+      let cityCount = 0;
+      let cityXYZ = new Float32Array(0);
+      let citySize = new Float32Array(0);
+      let cityBucket = new Uint8Array(0); // 0..3 brightness buckets for batched draws
+      let graticule = [];   // Array of Float32Array [x0,y0,z0, ...]
       let originPins = [];  // Live telemetry points
       let nodeHubs = [];    // Inferred honeypot destinations
-      let arcs = [];        // 3D great-circle arcs with animated comets
+      let arcs = [];        // 3D great-circle arcs with flat Float32Array coords
       let screenPins = [];  // Projected front-facing pins for hit-testing
 
       function llToVec(lat, lon) {
@@ -3885,13 +3952,20 @@
             const dist = Math.acos(dot); // 0..PI
             if (dist < 0.08) continue;
             const maxAlt = 0.09 + Math.min(0.42, dist * 0.16) + h * 0.05;
-            const pts = buildArcPoints(pin.v, hub.v, 44, maxAlt);
+            const pts = buildArcPoints(pin.v, hub.v, ARC_STEPS, maxAlt);
+            const flat = new Float32Array(pts.length * 3);
+            for (let k = 0; k < pts.length; k++) {
+              flat[k * 3] = pts[k].x;
+              flat[k * 3 + 1] = pts[k].y;
+              flat[k * 3 + 2] = pts[k].z;
+            }
             arcs.push({
-              pts,
+              xyz: flat,
+              len: pts.length,
               active: !!pin.active,
               weight: pin.weight,
               phase: rand(),
-              speed: 0.14 + rand() * 0.14 + (pin.active ? 0.09 : 0),
+              speed: 0.13 + rand() * 0.12 + (pin.active ? 0.08 : 0),
               selected: state.country && state.country === pin.country_code,
             });
           }
@@ -3916,9 +3990,168 @@
         const rect = canvas.getBoundingClientRect();
         width = rect.width || window.innerWidth;
         height = rect.height || 640;
-        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        dpr = Math.min(window.devicePixelRatio || 1, 1.5);
         canvas.width = Math.round(width * dpr);
         canvas.height = Math.round(height * dpr);
+        gradCacheKey = '';
+      }
+
+      function packGeometry() {
+        // Pack landPolys into flat Float32Arrays (decimating micro-segments for fast drawing)
+        const rawRings = parseWorldPolygons();
+        landPolys = [];
+        for (let i = 0; i < rawRings.length; i++) {
+          const ring = rawRings[i];
+          const kept = [ring[0]];
+          let prev = ring[0];
+          for (let j = 1; j < ring.length; j++) {
+            const cur = ring[j];
+            const dx = cur.x - prev.x, dy = cur.y - prev.y, dz = cur.z - prev.z;
+            if (dx * dx + dy * dy + dz * dz > 0.00018 || j === ring.length - 1) {
+              kept.push(cur);
+              prev = cur;
+            }
+          }
+          if (kept.length >= 3) {
+            const arr = new Float32Array(kept.length * 3);
+            for (let k = 0; k < kept.length; k++) {
+              arr[k * 3] = kept[k].x;
+              arr[k * 3 + 1] = kept[k].y;
+              arr[k * 3 + 2] = kept[k].z;
+            }
+            landPolys.push(arr);
+          }
+        }
+
+        // Pack cityLights into flat TypedArrays with 4 pre-quantized brightness buckets
+        const rawCities = buildCityLights();
+        cityCount = rawCities.length;
+        cityXYZ = new Float32Array(cityCount * 3);
+        citySize = new Float32Array(cityCount);
+        cityBucket = new Uint8Array(cityCount);
+        for (let i = 0; i < cityCount; i++) {
+          const c = rawCities[i];
+          cityXYZ[i * 3] = c.x;
+          cityXYZ[i * 3 + 1] = c.y;
+          cityXYZ[i * 3 + 2] = c.z;
+          citySize[i] = c.r;
+          cityBucket[i] = c.city ? (c.b > 0.76 ? 3 : 2) : (c.b > 0.36 ? 1 : 0);
+        }
+
+        // Pack graticule into flat Float32Arrays
+        const rawGrat = buildGraticule();
+        graticule = rawGrat.map(line => {
+          const arr = new Float32Array(line.length * 3);
+          for (let k = 0; k < line.length; k++) {
+            arr[k * 3] = line[k].x;
+            arr[k * 3 + 1] = line[k].y;
+            arr[k * 3 + 2] = line[k].z;
+          }
+          return arr;
+        });
+
+        spriteWhite = makeGlowSprite(48, 'rgba(250,248,255,0.95)', 'rgba(212,204,255,0.28)', 'rgba(212,204,255,0)');
+        spriteLive = makeGlowSprite(48, 'rgba(110,245,195,0.95)', 'rgba(52,211,153,0.26)', 'rgba(52,211,153,0)');
+        spriteCity = makeGlowSprite(16, 'rgba(240,236,255,0.55)', 'rgba(216,210,255,0.14)', 'rgba(216,210,255,0)');
+      }
+
+      // Sample continuous sub-pixel position along projected arc buffer for t in [0, 1]
+      function sampleArcPos(t, len, visBuf) {
+        const f = t * (len - 1);
+        const i0 = Math.floor(f);
+        const i1 = Math.min(len - 1, i0 + 1);
+        if (!visBuf[i0] && !visBuf[i1]) return null;
+        const frac = f - i0;
+        return {
+          x: arcSX[i0] + (arcSX[i1] - arcSX[i0]) * frac,
+          y: arcSY[i0] + (arcSY[i1] - arcSY[i0]) * frac,
+        };
+      }
+
+      function drawArcPass(cx, cy, R, cosLon, sinLon, cosLat, sinLat, tSec, frontPass) {
+        const visBuf = frontPass ? arcVisFront : arcVisBack;
+
+        for (let i = 0; i < arcs.length; i++) {
+          const arc = arcs[i];
+          const xyz = arc.xyz;
+          const len = arc.len;
+          let anyVis = false;
+
+          for (let j = 0; j < len; j++) {
+            const o = j * 3;
+            const vx = xyz[o], vy = xyz[o + 1], vz = xyz[o + 2];
+            const x1 = vx * cosLon - vz * sinLon;
+            const z1 = vx * sinLon + vz * cosLon;
+            const y2 = vy * cosLat - z1 * sinLat;
+            const z2 = vy * sinLat + z1 * cosLat;
+            arcSX[j] = cx + x1 * R;
+            arcSY[j] = cy - y2 * R;
+            arcZ[j] = z2;
+            const vis = frontPass ? (z2 >= 0 ? 1 : 0) : (z2 < 0 && (x1 * x1 + y2 * y2) > 0.99 ? 1 : 0);
+            visBuf[j] = vis;
+            if (vis) anyVis = true;
+          }
+          if (!anyVis) continue;
+
+          const baseAlpha = frontPass
+            ? (arc.active ? 0.52 : 0.20 + arc.weight * 0.26)
+            : (arc.active ? 0.22 : 0.11 + arc.weight * 0.11);
+
+          // Build arc path once, stroke outer bloom then crisp filament
+          ctx.beginPath();
+          let drawing = false;
+          for (let j = 0; j < len; j++) {
+            if (visBuf[j]) {
+              if (!drawing) { ctx.moveTo(arcSX[j], arcSY[j]); drawing = true; }
+              else ctx.lineTo(arcSX[j], arcSY[j]);
+            } else {
+              drawing = false;
+            }
+          }
+          ctx.strokeStyle = arc.active
+            ? `rgba(175, 245, 220, ${(baseAlpha * 0.30).toFixed(3)})`
+            : `rgba(218, 210, 255, ${(baseAlpha * 0.28).toFixed(3)})`;
+          ctx.lineWidth = arc.active ? 2.4 : 1.75;
+          ctx.stroke();
+
+          ctx.strokeStyle = arc.active
+            ? `rgba(235, 255, 248, ${(baseAlpha * 1.1).toFixed(3)})`
+            : `rgba(244, 240, 255, ${baseAlpha.toFixed(3)})`;
+          ctx.lineWidth = arc.active ? 0.95 : 0.72;
+          ctx.stroke();
+
+          // Continuous sub-pixel interpolated comet signal (zero discrete stepping!)
+          const headT = (tSec * arc.speed + arc.phase) % 1;
+          const tailSpan = 0.13;
+          const tailSteps = 10;
+          const headPt = sampleArcPos(headT, len, visBuf);
+          if (headPt) {
+            let prevPt = null;
+            for (let s = tailSteps; s >= 0; s--) {
+              const st = headT - (s / tailSteps) * tailSpan;
+              if (st < 0) continue;
+              const pt = sampleArcPos(st, len, visBuf);
+              if (pt && prevPt) {
+                const frac = 1 - s / tailSteps;
+                ctx.strokeStyle = arc.active
+                  ? `rgba(167, 243, 208, ${(frac * 0.92).toFixed(2)})`
+                  : `rgba(255, 255, 255, ${(frac * 0.90).toFixed(2)})`;
+                ctx.lineWidth = 0.7 + frac * 1.55;
+                ctx.beginPath();
+                ctx.moveTo(prevPt.x, prevPt.y);
+                ctx.lineTo(pt.x, pt.y);
+                ctx.stroke();
+              }
+              prevPt = pt;
+            }
+
+            // Soft glowing comet head via sprite stamp
+            const hs = arc.active ? 11 : 8;
+            ctx.drawImage(arc.active ? spriteLive : spriteWhite, headPt.x - hs * 0.5, headPt.y - hs * 0.5, hs, hs);
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(headPt.x - 1.1, headPt.y - 1.1, 2.2, 2.2);
+          }
+        }
       }
 
       function renderFrame(nowMs) {
@@ -3927,33 +4160,36 @@
           return;
         }
 
+        const dt = lastFrameMs ? Math.min(0.05, (nowMs - lastFrameMs) * 0.001) : 0.016;
+        lastFrameMs = nowMs;
         const tSec = nowMs * 0.001;
+        const ease = 1 - Math.exp(-5.5 * dt);
 
-        // Smooth camera interpolation / auto-spin / inertia
+        // Delta-time smooth camera interpolation / auto-spin / inertia
         if (targetLon !== null && targetLat !== null) {
           let dLon = targetLon - rotLon;
           while (dLon > Math.PI) dLon -= Math.PI * 2;
           while (dLon < -Math.PI) dLon += Math.PI * 2;
-          rotLon += dLon * 0.075;
-          rotLat += (targetLat - rotLat) * 0.075;
+          rotLon += dLon * ease;
+          rotLat += (targetLat - rotLat) * ease;
           if (Math.abs(dLon) < 0.004 && Math.abs(targetLat - rotLat) < 0.004) {
             targetLon = null;
             targetLat = null;
           }
         } else if (!dragging) {
-          rotLon += velLon;
-          rotLat = Math.max(-1.15, Math.min(1.15, rotLat + velLat));
-          velLon *= 0.93;
-          velLat *= 0.90;
+          rotLon += velLon * (dt * 60);
+          rotLat = Math.max(-1.15, Math.min(1.15, rotLat + velLat * (dt * 60)));
+          const damp = Math.pow(0.92, dt * 60);
+          velLon *= damp;
+          velLat *= damp;
           if (autoSpin && Math.abs(velLon) < 0.0012) {
-            rotLon += 0.0016;
+            rotLon += dt * 0.095;
           }
         }
 
-        zoom += (targetZoom - zoom) * 0.1;
+        zoom += (targetZoom - zoom) * (1 - Math.exp(-8 * dt));
 
-        ctx.save();
-        ctx.scale(dpr, dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
         // Pure Macroplane #000000 black void
         ctx.fillStyle = '#000000';
@@ -3963,35 +4199,21 @@
         const cy = height * 0.5;
         const baseR = Math.min(width * 0.34, height * 0.415);
         const R = Math.max(135, baseR * zoom);
+        ensureGradients(cx, cy, R);
 
         const cosLon = Math.cos(rotLon), sinLon = Math.sin(rotLon);
         const cosLat = Math.cos(rotLat), sinLat = Math.sin(rotLat);
 
-        // 1. Subtle outer atmospheric Fresnel bloom (pale silver-lavender-white)
-        const atmoGrad = ctx.createRadialGradient(
-          cx - R * 0.18, cy - R * 0.16, R * 0.82,
-          cx, cy, R * 1.24
-        );
-        atmoGrad.addColorStop(0, 'rgba(220, 214, 255, 0.13)');
-        atmoGrad.addColorStop(0.45, 'rgba(185, 178, 240, 0.045)');
-        atmoGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        // 1. Cached outer atmospheric Fresnel bloom
         ctx.fillStyle = atmoGrad;
         ctx.beginPath();
         ctx.arc(cx, cy, R * 1.24, 0, Math.PI * 2);
         ctx.fill();
 
         // 2. Back-side orbital arcs that soar OUTSIDE the sphere silhouette
-        drawArcsLayer(cx, cy, R, cosLon, sinLon, cosLat, sinLat, tSec, false);
+        drawArcPass(cx, cy, R, cosLon, sinLon, cosLat, sinLat, tSec, false);
 
-        // 3. Dark obsidian sphere body with dramatic upper-left hemisphere lighting
-        const sphereGrad = ctx.createRadialGradient(
-          cx - R * 0.38, cy - R * 0.36, R * 0.08,
-          cx, cy, R * 1.04
-        );
-        sphereGrad.addColorStop(0, '#131622');
-        sphereGrad.addColorStop(0.48, '#08090f');
-        sphereGrad.addColorStop(0.84, '#030306');
-        sphereGrad.addColorStop(1, '#000000');
+        // 3. Dark obsidian sphere body
         ctx.fillStyle = sphereGrad;
         ctx.beginPath();
         ctx.arc(cx, cy, R, 0, Math.PI * 2);
@@ -4003,28 +4225,32 @@
         ctx.arc(cx, cy, R, 0, Math.PI * 2);
         ctx.clip();
 
-        // 4. Subtle lat/lon graticule
+        // 4. Single-batched lat/lon graticule (1 stroke call total)
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.032)';
         ctx.lineWidth = 0.6;
+        ctx.beginPath();
         for (let i = 0; i < graticule.length; i++) {
           const line = graticule[i];
-          ctx.beginPath();
           let started = false;
-          for (let j = 0; j < line.length; j++) {
-            const p = rotateVec(line[j], cosLon, sinLon, cosLat, sinLat);
-            if (p.z > 0) {
-              const sx = cx + p.x * R;
-              const sy = cy - p.y * R;
+          for (let j = 0; j < line.length; j += 3) {
+            const vx = line[j], vy = line[j + 1], vz = line[j + 2];
+            const x1 = vx * cosLon - vz * sinLon;
+            const z1 = vx * sinLon + vz * cosLon;
+            const y2 = vy * cosLat - z1 * sinLat;
+            const z2 = vy * sinLat + z1 * cosLat;
+            if (z2 > 0) {
+              const sx = cx + x1 * R;
+              const sy = cy - y2 * R;
               if (!started) { ctx.moveTo(sx, sy); started = true; }
               else ctx.lineTo(sx, sy);
             } else {
               started = false;
             }
           }
-          ctx.stroke();
         }
+        ctx.stroke();
 
-        // 5. Landmass silhouettes & luminous coastlines
+        // 5. Landmass silhouettes & luminous coastlines (zero object allocations)
         ctx.fillStyle = 'rgba(195, 204, 232, 0.082)';
         ctx.strokeStyle = 'rgba(235, 232, 255, 0.24)';
         ctx.lineWidth = 0.72;
@@ -4033,13 +4259,16 @@
           let visibleCount = 0;
           ctx.beginPath();
           let started = false;
-          for (let j = 0; j < ring.length; j++) {
-            const p = rotateVec(ring[j], cosLon, sinLon, cosLat, sinLat);
-            if (p.z > -0.06) {
+          for (let j = 0; j < ring.length; j += 3) {
+            const vx = ring[j], vy = ring[j + 1], vz = ring[j + 2];
+            const x1 = vx * cosLon - vz * sinLon;
+            const z1 = vx * sinLon + vz * cosLon;
+            const y2 = vy * cosLat - z1 * sinLat;
+            const z2 = vy * sinLat + z1 * cosLat;
+            if (z2 > -0.06) {
               visibleCount++;
-              // Clamp horizon vertices to the limb cleanly
-              let px = p.x, py = p.y;
-              if (p.z < 0) {
+              let px = x1, py = y2;
+              if (z2 < 0) {
                 const inv = 1 / (Math.hypot(px, py) || 1);
                 px *= inv;
                 py *= inv;
@@ -4059,35 +4288,35 @@
           }
         }
 
-        // 6. Night-earth city lights & continent shimmer
-        for (let i = 0; i < cityLights.length; i++) {
-          const c = cityLights[i];
-          const p = rotateVec(c, cosLon, sinLon, cosLat, sinLat);
-          if (p.z <= 0.02) continue;
-          const sx = cx + p.x * R;
-          const sy = cy - p.y * R;
-          const depthFade = Math.pow(p.z, 0.45);
-          const alpha = Math.min(0.95, c.b * depthFade);
-          if (c.city && alpha > 0.32) {
-            ctx.fillStyle = `rgba(226, 220, 255, ${(alpha * 0.28).toFixed(3)})`;
-            ctx.beginPath();
-            ctx.arc(sx, sy, c.r * 2.4, 0, Math.PI * 2);
-            ctx.fill();
+        // 6. Batched Night-Earth city lights (4 fillStyle buckets -> zero string allocs per frame!)
+        const bucketStyles = [
+          'rgba(206, 212, 240, 0.24)',
+          'rgba(222, 224, 248, 0.48)',
+          'rgba(242, 238, 255, 0.74)',
+          'rgba(255, 253, 255, 0.94)',
+        ];
+        for (let b = 0; b < 4; b++) {
+          ctx.fillStyle = bucketStyles[b];
+          for (let i = 0; i < cityCount; i++) {
+            if (cityBucket[i] !== b) continue;
+            const o = i * 3;
+            const vx = cityXYZ[o], vy = cityXYZ[o + 1], vz = cityXYZ[o + 2];
+            const x1 = vx * cosLon - vz * sinLon;
+            const z1 = vx * sinLon + vz * cosLon;
+            const y2 = vy * cosLat - z1 * sinLat;
+            const z2 = vy * sinLat + z1 * cosLat;
+            if (z2 <= 0.04) continue;
+            const sx = cx + x1 * R;
+            const sy = cy - y2 * R;
+            const sz = citySize[i];
+            if (b === 3) {
+              ctx.drawImage(spriteCity, sx - 4.5, sy - 4.5, 9, 9);
+            }
+            ctx.fillRect(sx - sz * 0.5, sy - sz * 0.5, sz, sz);
           }
-          ctx.fillStyle = c.city
-            ? `rgba(255, 252, 255, ${alpha.toFixed(3)})`
-            : `rgba(218, 222, 248, ${(alpha * 0.85).toFixed(3)})`;
-          ctx.fillRect(sx - c.r * 0.5, sy - c.r * 0.5, c.r, c.r);
         }
 
-        // Subtle inner rim vignette for spherical depth
-        const rimGrad = ctx.createRadialGradient(
-          cx - R * 0.22, cy - R * 0.22, R * 0.65,
-          cx, cy, R
-        );
-        rimGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
-        rimGrad.addColorStop(0.84, 'rgba(215, 210, 255, 0.04)');
-        rimGrad.addColorStop(1, 'rgba(235, 232, 255, 0.22)');
+        // Cached inner rim vignette
         ctx.fillStyle = rimGrad;
         ctx.beginPath();
         ctx.arc(cx, cy, R, 0, Math.PI * 2);
@@ -4095,77 +4324,73 @@
 
         ctx.restore(); // End sphere interior clip
 
-        // 7. Crisp luminous limb edge (brighter on upper-left, fading to black on shadow side)
-        const edgeGrad = ctx.createLinearGradient(cx - R, cy - R, cx + R, cy + R);
-        edgeGrad.addColorStop(0, 'rgba(244, 240, 255, 0.42)');
-        edgeGrad.addColorStop(0.55, 'rgba(210, 206, 245, 0.14)');
-        edgeGrad.addColorStop(1, 'rgba(255, 255, 255, 0.04)');
+        // 7. Cached luminous limb edge
         ctx.strokeStyle = edgeGrad;
         ctx.lineWidth = 1.1;
         ctx.beginPath();
         ctx.arc(cx, cy, R, 0, Math.PI * 2);
         ctx.stroke();
 
-        // 8. Front-hemisphere sweeping 3D orbital arcs & animated light comets
-        drawArcsLayer(cx, cy, R, cosLon, sinLon, cosLat, sinLat, tSec, true);
+        // 8. Front-hemisphere sweeping 3D orbital arcs & smooth sub-pixel comets
+        drawArcPass(cx, cy, R, cosLon, sinLon, cosLat, sinLat, tSec, true);
 
-        // 9. Honeypot destination node diamonds
+        // 9. Honeypot destination node diamonds (sprite glow instead of shadowBlur)
         for (let i = 0; i < nodeHubs.length; i++) {
-          const hub = nodeHubs[i];
-          const p = rotateVec(hub.v, cosLon, sinLon, cosLat, sinLat);
-          if (p.z <= 0.04) continue;
-          const sx = cx + p.x * R;
-          const sy = cy - p.y * R;
-          const fade = Math.min(1, p.z * 2.2);
+          const v = nodeHubs[i].v;
+          const x1 = v.x * cosLon - v.z * sinLon;
+          const z1 = v.x * sinLon + v.z * cosLon;
+          const y2 = v.y * cosLat - z1 * sinLat;
+          const z2 = v.y * sinLat + z1 * cosLat;
+          if (z2 <= 0.04) continue;
+          const sx = cx + x1 * R;
+          const sy = cy - y2 * R;
+          ctx.drawImage(spriteWhite, sx - 11, sy - 11, 22, 22);
           ctx.save();
           ctx.translate(sx, sy);
-          ctx.rotate(Math.PI / 4);
-          ctx.fillStyle = `rgba(255, 255, 255, ${(0.9 * fade).toFixed(3)})`;
-          ctx.shadowColor = 'rgba(230, 226, 255, 0.85)';
-          ctx.shadowBlur = 10;
-          ctx.fillRect(-3, -3, 6, 6);
+          ctx.rotate(Math.PI * 0.25);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(-2.8, -2.8, 5.6, 5.6);
           ctx.restore();
         }
 
-        // 10. Attacker origin hotspots + live pulse rings (and record for hover/click)
-        screenPins = [];
+        // 10. Attacker origin hotspots + live pulse rings (sprite-blitted blooms!)
+        screenPins.length = 0;
         for (let i = 0; i < originPins.length; i++) {
           const pin = originPins[i];
-          const p = rotateVec(pin.v, cosLon, sinLon, cosLat, sinLat);
-          if (p.z <= 0.02) continue;
-          const sx = cx + p.x * R;
-          const sy = cy - p.y * R;
-          const fade = Math.min(1, p.z * 2.4);
-          const coreR = 2.6 + pin.weight * 3.4;
+          const v = pin.v;
+          const x1 = v.x * cosLon - v.z * sinLon;
+          const z1 = v.x * sinLon + v.z * cosLon;
+          const y2 = v.y * cosLat - z1 * sinLat;
+          const z2 = v.y * sinLat + z1 * cosLat;
+          if (z2 <= 0.02) continue;
+          const sx = cx + x1 * R;
+          const sy = cy - y2 * R;
+          const fade = Math.min(1, z2 * 2.4);
+          const coreR = 2.6 + pin.weight * 3.2;
           const isHovered = hoveredPin && hoveredPin.idx === pin.idx;
           const isSelected = state.country && state.country === pin.country_code;
 
           screenPins.push({ pin, sx, sy, r: Math.max(9, coreR + 6) });
 
-          // Soft luminous bloom
-          const glowR = coreR * (isHovered ? 5.2 : 3.8);
-          const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, glowR);
-          if (pin.active) {
-            g.addColorStop(0, `rgba(52, 211, 153, ${(0.85 * fade).toFixed(3)})`);
-            g.addColorStop(0.45, `rgba(52, 211, 153, ${(0.22 * fade).toFixed(3)})`);
-            g.addColorStop(1, 'rgba(52, 211, 153, 0)');
-          } else {
-            g.addColorStop(0, `rgba(244, 240, 255, ${(0.92 * fade).toFixed(3)})`);
-            g.addColorStop(0.45, `rgba(210, 202, 255, ${(0.24 * fade).toFixed(3)})`);
-            g.addColorStop(1, 'rgba(210, 202, 255, 0)');
-          }
-          ctx.fillStyle = g;
-          ctx.beginPath();
-          ctx.arc(sx, sy, glowR, 0, Math.PI * 2);
-          ctx.fill();
+          // Fast pre-rendered glow sprite stamp
+          const glowSize = coreR * (isHovered ? 9.5 : 7.0);
+          ctx.globalAlpha = fade;
+          ctx.drawImage(
+            pin.active ? spriteLive : spriteWhite,
+            sx - glowSize * 0.5,
+            sy - glowSize * 0.5,
+            glowSize,
+            glowSize
+          );
+          ctx.globalAlpha = 1;
 
           // Expanding live pulse ring
           if (pin.active || isSelected) {
-            const pulse = (tSec * 0.7 + pin.idx * 0.23) % 1;
+            const pulse = (tSec * 0.65 + pin.idx * 0.23) % 1;
             const pr = coreR + pulse * 14;
             ctx.strokeStyle = pin.active
-              ? `rgba(52, 211, 153, ${((1 - pulse) * 0.7 * fade).toFixed(3)})`
-              : `rgba(255, 255, 255, ${((1 - pulse) * 0.65 * fade).toFixed(3)})`;
+              ? `rgba(52, 211, 153, ${((1 - pulse) * 0.72 * fade).toFixed(2)})`
+              : `rgba(255, 255, 255, ${((1 - pulse) * 0.65 * fade).toFixed(2)})`;
             ctx.lineWidth = 1.1;
             ctx.beginPath();
             ctx.arc(sx, sy, pr, 0, Math.PI * 2);
@@ -4179,83 +4404,7 @@
           ctx.fill();
         }
 
-        ctx.restore();
         requestAnimationFrame(renderFrame);
-      }
-
-      function drawArcsLayer(cx, cy, R, cosLon, sinLon, cosLat, sinLat, tSec, frontPass) {
-        for (let i = 0; i < arcs.length; i++) {
-          const arc = arcs[i];
-          const pts = arc.pts;
-          const proj = new Array(pts.length);
-          for (let j = 0; j < pts.length; j++) {
-            const p = rotateVec(pts[j], cosLon, sinLon, cosLat, sinLat);
-            const sx = cx + p.x * R;
-            const sy = cy - p.y * R;
-            const r2d = Math.hypot(p.x, p.y);
-            // Visible on front pass if z >= 0; visible on back pass if z < 0 AND outside sphere limb (r2d > 1)
-            const vis = frontPass ? (p.z >= 0) : (p.z < 0 && r2d > 0.995);
-            proj[j] = { sx, sy, z: p.z, vis };
-          }
-
-          const baseAlpha = frontPass
-            ? (arc.active ? 0.56 : 0.22 + arc.weight * 0.28)
-            : (arc.active ? 0.24 : 0.12 + arc.weight * 0.12);
-
-          // Soft outer violet-white glow filament
-          ctx.strokeStyle = arc.active
-            ? `rgba(190, 245, 225, ${(baseAlpha * 0.35).toFixed(3)})`
-            : `rgba(218, 210, 255, ${(baseAlpha * 0.32).toFixed(3)})`;
-          ctx.lineWidth = arc.active ? 2.6 : 1.9;
-          traceVisibleSegments(proj);
-
-          // Crisp luminous inner filament
-          ctx.strokeStyle = arc.active
-            ? `rgba(235, 255, 248, ${(baseAlpha * 1.15).toFixed(3)})`
-            : `rgba(244, 240, 255, ${baseAlpha.toFixed(3)})`;
-          ctx.lineWidth = arc.active ? 1.05 : 0.78;
-          traceVisibleSegments(proj);
-
-          // Animated luminous light packet (comet) streaming along the arc
-          const headT = (tSec * arc.speed + arc.phase) % 1;
-          const headIdx = Math.floor(headT * (pts.length - 1));
-          const tailLen = 7;
-          const startIdx = Math.max(0, headIdx - tailLen);
-          if (proj[headIdx] && proj[headIdx].vis) {
-            for (let k = startIdx; k < headIdx; k++) {
-              if (!proj[k].vis || !proj[k + 1].vis) continue;
-              const frac = (k - startIdx + 1) / tailLen;
-              ctx.strokeStyle = arc.active
-                ? `rgba(167, 243, 208, ${(frac * 0.9).toFixed(3)})`
-                : `rgba(255, 255, 255, ${(frac * 0.88).toFixed(3)})`;
-              ctx.lineWidth = 0.8 + frac * 1.5;
-              ctx.beginPath();
-              ctx.moveTo(proj[k].sx, proj[k].sy);
-              ctx.lineTo(proj[k + 1].sx, proj[k + 1].sy);
-              ctx.stroke();
-            }
-            // Bright comet head
-            ctx.fillStyle = '#ffffff';
-            ctx.beginPath();
-            ctx.arc(proj[headIdx].sx, proj[headIdx].sy, arc.active ? 2.2 : 1.65, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
-      }
-
-      function traceVisibleSegments(proj) {
-        ctx.beginPath();
-        let drawing = false;
-        for (let j = 0; j < proj.length; j++) {
-          const p = proj[j];
-          if (p.vis) {
-            if (!drawing) { ctx.moveTo(p.sx, p.sy); drawing = true; }
-            else ctx.lineTo(p.sx, p.sy);
-          } else {
-            drawing = false;
-          }
-        }
-        ctx.stroke();
       }
 
       function hitTest(clientX, clientY) {
@@ -4404,9 +4553,7 @@
 
       function init() {
         if (!canvas || !ctx) return;
-        landPolys = parseWorldPolygons();
-        cityLights = buildCityLights();
-        graticule = buildGraticule();
+        packGeometry();
         resize();
         bindEvents();
         requestAnimationFrame(renderFrame);
