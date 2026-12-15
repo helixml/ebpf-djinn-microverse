@@ -181,12 +181,22 @@
       border-bottom: 1px solid var(--border);
     }
 
+    #globe-gl,
     #globe-canvas {
       position: absolute;
       inset: 0;
       width: 100%;
       height: 100%;
       display: block;
+    }
+
+    #globe-gl {
+      pointer-events: none;
+      z-index: 1;
+    }
+
+    #globe-canvas {
+      z-index: 2;
       cursor: grab;
       touch-action: pan-y;
     }
@@ -1047,6 +1057,13 @@
         max-height: none;
         display: flex;
         flex-direction: column;
+      }
+      #globe-gl {
+        position: absolute;
+        top: 0;
+        left: 0;
+        height: 440px;
+        width: 100%;
       }
       #globe-canvas {
         position: relative;
@@ -2735,6 +2752,7 @@
     <main>
     <!-- Full-Bleed Interactive 3D Luminous Globe + Minimal Left & Right HUDs -->
     <section class="globe-hero" id="origins" aria-labelledby="origins-title">
+      <canvas id="globe-gl" aria-hidden="true"></canvas>
       <canvas id="globe-canvas" aria-label="Interactive 3D global attack origin globe"></canvas>
       <div class="map-empty hidden" id="map-empty"><span>No public GeoIP attack origins in this date range yet</span></div>
       <div class="chart-tooltip" id="map-tooltip" aria-hidden="true"></div>
@@ -3605,8 +3623,11 @@
       const DEG = Math.PI / 180;
       const canvas = document.getElementById('globe-canvas');
       const ctx = canvas ? canvas.getContext('2d') : null;
+      const glCanvas = document.getElementById('globe-gl');
+      const gl = glCanvas ? (glCanvas.getContext('webgl', { alpha: false, antialias: true, powerPreference: 'high-performance' }) || glCanvas.getContext('experimental-webgl')) : null;
       const tooltip = document.getElementById('map-tooltip');
       const heroEl = document.getElementById('origins');
+      let glState = null;
 
       // Camera & interaction state
       let rotLon = -1.65; // Start facing Asia-Pacific / Europe / Americas sweep
@@ -3993,65 +4014,267 @@
         dpr = Math.min(window.devicePixelRatio || 1, 1.5);
         canvas.width = Math.round(width * dpr);
         canvas.height = Math.round(height * dpr);
+        if (glCanvas) {
+          glCanvas.width = canvas.width;
+          glCanvas.height = canvas.height;
+        }
         gradCacheKey = '';
       }
 
+      // Build crisp 2048x1024 equirectangular Night-Earth texture directly from Natural Earth paths
+      function buildEarthTextureCanvas() {
+        const TW = 2048, TH = 1024;
+        const tc = document.createElement('canvas');
+        tc.width = TW;
+        tc.height = TH;
+        const tctx = tc.getContext('2d');
+
+        // Pure black oceans
+        tctx.fillStyle = '#000000';
+        tctx.fillRect(0, 0, TW, TH);
+
+        // Map Natural Earth (lat +82..-58 -> y 0..440) exactly onto full equirectangular (+90..-90 -> 0..1024)
+        const path2d = new Path2D(WORLD_LAND_PATH_DATA);
+        tctx.save();
+        tctx.translate(0, (8 / 180) * TH);
+        tctx.scale(TW / 1000, ((140 / 180) * TH) / 440);
+        // Subtle dark blue-charcoal land fill matching reference
+        tctx.fillStyle = '#151926';
+        tctx.fill(path2d);
+        // Crisp luminous coastlines
+        tctx.strokeStyle = 'rgba(215, 222, 250, 0.34)';
+        tctx.lineWidth = 0.55;
+        tctx.stroke(path2d);
+        tctx.restore();
+
+        // Fine stippled city-light dust inside continents + radiant megacity constellations
+        const rand = mulberry32(133742);
+        const maskImg = tctx.getImageData(0, 0, TW, TH).data;
+
+        // Subtle continent light dust
+        tctx.fillStyle = 'rgba(220, 222, 250, 0.30)';
+        for (let y = 80; y < TH - 120; y += 6) {
+          const lat = 90 - (y / TH) * 180;
+          const band = Math.exp(-Math.pow((Math.abs(lat) - 34) / 24, 2));
+          for (let x = 0; x < TW; x += 6) {
+            if (maskImg[(y * TW + x) * 4 + 2] > 20 && rand() < 0.09 + band * 0.14) {
+              const jx = x + (rand() - 0.5) * 5;
+              const jy = y + (rand() - 0.5) * 5;
+              const sz = rand() < 0.25 ? 1.8 : 1.1;
+              tctx.fillRect(jx, jy, sz, sz);
+            }
+          }
+        }
+
+        // Dense luminous megacity / coastal corridors (matching Japan, East Asia, Europe, US glow in reference)
+        const cityClusters = [
+          // Japan & East Asia corridor (signature bright cluster from reference)
+          [35.68, 139.69, 95, 2.2], [34.69, 135.50, 70, 1.8], [35.18, 136.90, 50, 1.5],
+          [33.59, 130.40, 40, 1.5], [37.56, 126.97, 75, 2.0], [35.17, 129.07, 42, 1.4],
+          [31.23, 121.47, 90, 2.8], [39.90, 116.40, 80, 2.8], [22.31, 114.17, 85, 2.4],
+          [23.12, 113.26, 60, 2.2], [25.03, 121.56, 55, 1.6], [30.57, 104.06, 40, 2.2],
+          [1.35, 103.82, 48, 1.5],  [13.75, 100.50, 38, 1.8], [14.59, 120.98, 36, 1.6],
+          // South Asia & Middle East
+          [28.61, 77.20, 65, 2.6],  [19.07, 72.87, 58, 2.4],  [12.97, 77.59, 45, 2.0],
+          [22.57, 88.36, 42, 2.0],  [25.20, 55.27, 36, 1.6],  [24.71, 46.67, 28, 1.6],
+          // Europe
+          [51.50, -0.12, 85, 2.6],  [48.85, 2.35, 72, 2.4],   [50.11, 8.68, 72, 2.6],
+          [52.37, 4.89, 64, 2.0],   [52.52, 13.40, 52, 2.2],  [45.46, 9.19, 58, 2.2],
+          [40.41, -3.70, 45, 2.2],  [55.75, 37.61, 60, 2.6],  [41.01, 28.97, 48, 2.0],
+          [59.33, 18.06, 36, 1.8],  [52.23, 21.01, 40, 2.0],
+          // North America
+          [40.71, -74.00, 95, 2.8], [38.90, -77.03, 65, 2.4], [42.36, -71.05, 50, 2.0],
+          [41.87, -87.62, 62, 2.6], [37.77, -122.41, 68, 2.4],[34.05, -118.24, 72, 2.4],
+          [32.77, -96.79, 52, 2.4], [29.76, -95.36, 48, 2.2], [43.65, -79.38, 52, 2.2],
+          [47.60, -122.33, 40, 1.8],[25.76, -80.19, 44, 1.8], [19.43, -99.13, 52, 2.0],
+          // South America, Africa, Oceania
+          [-23.55, -46.63, 62, 2.4],[-22.90, -43.17, 42, 1.8],[-34.60, -58.38, 46, 2.0],
+          [-33.86, 151.20, 44, 1.8],[-37.81, 144.96, 38, 1.8],[-26.20, 28.04, 38, 2.0],
+          [30.04, 31.23, 55, 1.8],
+        ];
+
+        for (const [hLat, hLon, count, spread] of cityClusters) {
+          const cxT = ((hLon + 180) / 360) * TW;
+          const cyT = ((90 - hLat) / 180) * TH;
+          // Soft metropolitan bloom
+          const rGlow = spread * 7.5;
+          const g = tctx.createRadialGradient(cxT, cyT, 0, cxT, cyT, rGlow);
+          g.addColorStop(0, 'rgba(248, 244, 255, 0.55)');
+          g.addColorStop(0.35, 'rgba(218, 210, 255, 0.22)');
+          g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          tctx.fillStyle = g;
+          tctx.beginPath();
+          tctx.arc(cxT, cyT, rGlow, 0, Math.PI * 2);
+          tctx.fill();
+
+          // Shimmering individual city light points
+          for (let i = 0; i < count; i++) {
+            const ang = rand() * Math.PI * 2;
+            const dist = Math.pow(rand(), 1.8) * spread;
+            const px = (((hLon + Math.cos(ang) * dist * 1.25 + 180) % 360) + 360) % 360 / 360 * TW;
+            const py = ((90 - (hLat + Math.sin(ang) * dist)) / 180) * TH;
+            const bright = 0.45 + (1 - dist / spread) * 0.55;
+            tctx.fillStyle = `rgba(255, 252, 255, ${bright.toFixed(2)})`;
+            const sz = bright > 0.8 ? 2.1 : 1.3;
+            tctx.fillRect(px - sz * 0.5, py - sz * 0.5, sz, sz);
+          }
+        }
+
+        return tc;
+      }
+
+      function initWebGL() {
+        if (!gl) return null;
+
+        const vsSrc = `
+          attribute vec3 aPos;
+          attribute vec2 aUV;
+          uniform vec2 uRes;
+          uniform float uR;
+          uniform float uCosLon;
+          uniform float uSinLon;
+          uniform float uCosLat;
+          uniform float uSinLat;
+          varying vec2 vUV;
+          varying vec3 vNorm;
+          void main() {
+            float x1 = aPos.x * uCosLon - aPos.z * uSinLon;
+            float z1 = aPos.x * uSinLon + aPos.z * uCosLon;
+            float y2 = aPos.y * uCosLat - z1 * uSinLat;
+            float z2 = aPos.y * uSinLat + z1 * uCosLat;
+            vUV = aUV;
+            vNorm = vec3(x1, y2, z2);
+            gl_Position = vec4(
+              x1 * (uR * 2.0 / uRes.x),
+              y2 * (uR * 2.0 / uRes.y),
+              -z2 * 0.5,
+              1.0
+            );
+          }
+        `;
+
+        const fsSrc = `
+          precision mediump float;
+          uniform sampler2D uTex;
+          varying vec2 vUV;
+          varying vec3 vNorm;
+          void main() {
+            vec3 n = normalize(vNorm);
+            vec3 tex = texture2D(uTex, vUV).rgb;
+            // Dramatic upper-left twilight illumination matching reference photo
+            vec3 lightDir = normalize(vec3(-0.55, 0.48, 0.68));
+            float diff = clamp(dot(n, lightDir) * 0.85 + 0.28, 0.0, 1.0);
+            // Separate glowing city lights from subtle dark landmass
+            float luma = max(tex.r, max(tex.g, tex.b));
+            float isLight = smoothstep(0.18, 0.55, luma);
+            vec3 landCol = tex * (0.35 + diff * 1.15);
+            vec3 cityCol = vec3(0.96, 0.94, 1.0) * luma * (0.72 + diff * 0.55);
+            vec3 col = mix(landCol, cityCol, isLight);
+            // Subtle cool obsidian base on lit hemisphere, fading to pure #000 on dark limb
+            col += vec3(0.035, 0.038, 0.058) * pow(diff, 1.6);
+            // Fresnel atmospheric rim glow (stronger on lit upper-left rim)
+            float fresnel = pow(1.0 - clamp(n.z, 0.0, 1.0), 3.4);
+            float rimLight = clamp(dot(n, lightDir) * 0.75 + 0.38, 0.08, 1.0);
+            col += vec3(0.84, 0.80, 1.0) * fresnel * rimLight * 0.42;
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `;
+
+        function compile(type, src) {
+          const sh = gl.createShader(type);
+          gl.shaderSource(sh, src);
+          gl.compileShader(sh);
+          return gl.getShaderParameter(sh, gl.COMPILE_STATUS) ? sh : null;
+        }
+        const vs = compile(gl.VERTEX_SHADER, vsSrc);
+        const fs = compile(gl.FRAGMENT_SHADER, fsSrc);
+        if (!vs || !fs) return null;
+
+        const prog = gl.createProgram();
+        gl.attachShader(prog, vs);
+        gl.attachShader(prog, fs);
+        gl.linkProgram(prog);
+        if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return null;
+
+        // Build smooth 72x144 UV sphere matching llToVec(lat, lon) exactly
+        const latBands = 72, lonBands = 144;
+        const pos = [];
+        const uv = [];
+        const idx = [];
+        for (let i = 0; i <= latBands; i++) {
+          const v = i / latBands;
+          const lat = 90 - v * 180;
+          const phi = v * Math.PI;
+          const sinP = Math.sin(phi), cosP = Math.cos(phi);
+          for (let j = 0; j <= lonBands; j++) {
+            const u = j / lonBands;
+            const theta = u * Math.PI * 2;
+            pos.push(-sinP * Math.cos(theta), cosP, sinP * Math.sin(theta));
+            uv.push(u, v);
+          }
+        }
+        for (let i = 0; i < latBands; i++) {
+          for (let j = 0; j < lonBands; j++) {
+            const a = i * (lonBands + 1) + j;
+            const b = a + lonBands + 1;
+            idx.push(a, b, a + 1, b, b + 1, a + 1);
+          }
+        }
+
+        const posBuf = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(pos), gl.STATIC_DRAW);
+
+        const uvBuf = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, uvBuf);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(uv), gl.STATIC_DRAW);
+
+        const idxBuf = gl.createBuffer();
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf);
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
+
+        const texCanvas = buildEarthTextureCanvas();
+        const tex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, texCanvas);
+        gl.generateMipmap(gl.TEXTURE_2D);
+
+        gl.useProgram(prog);
+        const aPos = gl.getAttribLocation(prog, 'aPos');
+        const aUV = gl.getAttribLocation(prog, 'aUV');
+        gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
+        gl.enableVertexAttribArray(aPos);
+        gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, uvBuf);
+        gl.enableVertexAttribArray(aUV);
+        gl.vertexAttribPointer(aUV, 2, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf);
+
+        gl.enable(gl.DEPTH_TEST);
+        gl.enable(gl.CULL_FACE);
+        gl.cullFace(gl.BACK);
+        gl.clearColor(0, 0, 0, 1);
+
+        return {
+          prog,
+          count: idx.length,
+          uRes: gl.getUniformLocation(prog, 'uRes'),
+          uR: gl.getUniformLocation(prog, 'uR'),
+          uCosLon: gl.getUniformLocation(prog, 'uCosLon'),
+          uSinLon: gl.getUniformLocation(prog, 'uSinLon'),
+          uCosLat: gl.getUniformLocation(prog, 'uCosLat'),
+          uSinLat: gl.getUniformLocation(prog, 'uSinLat'),
+        };
+      }
+
       function packGeometry() {
-        // Pack landPolys into flat Float32Arrays (decimating micro-segments for fast drawing)
-        const rawRings = parseWorldPolygons();
-        landPolys = [];
-        for (let i = 0; i < rawRings.length; i++) {
-          const ring = rawRings[i];
-          const kept = [ring[0]];
-          let prev = ring[0];
-          for (let j = 1; j < ring.length; j++) {
-            const cur = ring[j];
-            const dx = cur.x - prev.x, dy = cur.y - prev.y, dz = cur.z - prev.z;
-            if (dx * dx + dy * dy + dz * dz > 0.00018 || j === ring.length - 1) {
-              kept.push(cur);
-              prev = cur;
-            }
-          }
-          if (kept.length >= 3) {
-            const arr = new Float32Array(kept.length * 3);
-            for (let k = 0; k < kept.length; k++) {
-              arr[k * 3] = kept[k].x;
-              arr[k * 3 + 1] = kept[k].y;
-              arr[k * 3 + 2] = kept[k].z;
-            }
-            landPolys.push(arr);
-          }
-        }
-
-        // Pack cityLights into flat TypedArrays with 4 pre-quantized brightness buckets
-        const rawCities = buildCityLights();
-        cityCount = rawCities.length;
-        cityXYZ = new Float32Array(cityCount * 3);
-        citySize = new Float32Array(cityCount);
-        cityBucket = new Uint8Array(cityCount);
-        for (let i = 0; i < cityCount; i++) {
-          const c = rawCities[i];
-          cityXYZ[i * 3] = c.x;
-          cityXYZ[i * 3 + 1] = c.y;
-          cityXYZ[i * 3 + 2] = c.z;
-          citySize[i] = c.r;
-          cityBucket[i] = c.city ? (c.b > 0.76 ? 3 : 2) : (c.b > 0.36 ? 1 : 0);
-        }
-
-        // Pack graticule into flat Float32Arrays
-        const rawGrat = buildGraticule();
-        graticule = rawGrat.map(line => {
-          const arr = new Float32Array(line.length * 3);
-          for (let k = 0; k < line.length; k++) {
-            arr[k * 3] = line[k].x;
-            arr[k * 3 + 1] = line[k].y;
-            arr[k * 3 + 2] = line[k].z;
-          }
-          return arr;
-        });
-
-        spriteWhite = makeGlowSprite(48, 'rgba(250,248,255,0.95)', 'rgba(212,204,255,0.28)', 'rgba(212,204,255,0)');
-        spriteLive = makeGlowSprite(48, 'rgba(110,245,195,0.95)', 'rgba(52,211,153,0.26)', 'rgba(52,211,153,0)');
+        glState = initWebGL();
+        spriteWhite = makeGlowSprite(40, 'rgba(252,248,255,0.92)', 'rgba(210,198,255,0.24)', 'rgba(210,198,255,0)');
+        spriteLive = makeGlowSprite(40, 'rgba(248,244,255,0.95)', 'rgba(196,184,255,0.28)', 'rgba(196,184,255,0)');
         spriteCity = makeGlowSprite(16, 'rgba(240,236,255,0.55)', 'rgba(216,210,255,0.14)', 'rgba(216,210,255,0)');
       }
 
@@ -4087,17 +4310,17 @@
             arcSX[j] = cx + x1 * R;
             arcSY[j] = cy - y2 * R;
             arcZ[j] = z2;
-            const vis = frontPass ? (z2 >= 0 ? 1 : 0) : (z2 < 0 && (x1 * x1 + y2 * y2) > 0.99 ? 1 : 0);
+            const vis = frontPass ? (z2 >= 0 ? 1 : 0) : (z2 < 0 && (x1 * x1 + y2 * y2) > 1.002 ? 1 : 0);
             visBuf[j] = vis;
             if (vis) anyVis = true;
           }
           if (!anyVis) continue;
 
+          // Ethereal pale lavender-white gossamer ribbons matching the reference image
           const baseAlpha = frontPass
-            ? (arc.active ? 0.52 : 0.20 + arc.weight * 0.26)
-            : (arc.active ? 0.22 : 0.11 + arc.weight * 0.11);
+            ? (arc.active ? 0.44 : 0.16 + arc.weight * 0.22)
+            : (arc.active ? 0.20 : 0.10 + arc.weight * 0.10);
 
-          // Build arc path once, stroke outer bloom then crisp filament
           ctx.beginPath();
           let drawing = false;
           for (let j = 0; j < len; j++) {
@@ -4108,22 +4331,20 @@
               drawing = false;
             }
           }
-          ctx.strokeStyle = arc.active
-            ? `rgba(175, 245, 220, ${(baseAlpha * 0.30).toFixed(3)})`
-            : `rgba(218, 210, 255, ${(baseAlpha * 0.28).toFixed(3)})`;
-          ctx.lineWidth = arc.active ? 2.4 : 1.75;
+          // Soft lavender-white atmospheric halo along arc
+          ctx.strokeStyle = `rgba(216, 206, 255, ${(baseAlpha * 0.28).toFixed(3)})`;
+          ctx.lineWidth = arc.active ? 2.1 : 1.5;
           ctx.stroke();
 
-          ctx.strokeStyle = arc.active
-            ? `rgba(235, 255, 248, ${(baseAlpha * 1.1).toFixed(3)})`
-            : `rgba(244, 240, 255, ${baseAlpha.toFixed(3)})`;
-          ctx.lineWidth = arc.active ? 0.95 : 0.72;
+          // Gossamer thin luminous core thread
+          ctx.strokeStyle = `rgba(246, 242, 255, ${baseAlpha.toFixed(3)})`;
+          ctx.lineWidth = arc.active ? 0.85 : 0.62;
           ctx.stroke();
 
-          // Continuous sub-pixel interpolated comet signal (zero discrete stepping!)
+          // Continuous sub-pixel interpolated luminous signal gliding along arc
           const headT = (tSec * arc.speed + arc.phase) % 1;
-          const tailSpan = 0.13;
-          const tailSteps = 10;
+          const tailSpan = 0.16;
+          const tailSteps = 12;
           const headPt = sampleArcPos(headT, len, visBuf);
           if (headPt) {
             let prevPt = null;
@@ -4133,10 +4354,8 @@
               const pt = sampleArcPos(st, len, visBuf);
               if (pt && prevPt) {
                 const frac = 1 - s / tailSteps;
-                ctx.strokeStyle = arc.active
-                  ? `rgba(167, 243, 208, ${(frac * 0.92).toFixed(2)})`
-                  : `rgba(255, 255, 255, ${(frac * 0.90).toFixed(2)})`;
-                ctx.lineWidth = 0.7 + frac * 1.55;
+                ctx.strokeStyle = `rgba(248, 244, 255, ${(frac * frac * 0.85).toFixed(2)})`;
+                ctx.lineWidth = 0.55 + frac * 1.15;
                 ctx.beginPath();
                 ctx.moveTo(prevPt.x, prevPt.y);
                 ctx.lineTo(pt.x, pt.y);
@@ -4145,11 +4364,8 @@
               prevPt = pt;
             }
 
-            // Soft glowing comet head via sprite stamp
-            const hs = arc.active ? 11 : 8;
-            ctx.drawImage(arc.active ? spriteLive : spriteWhite, headPt.x - hs * 0.5, headPt.y - hs * 0.5, hs, hs);
-            ctx.fillStyle = '#ffffff';
-            ctx.fillRect(headPt.x - 1.1, headPt.y - 1.1, 2.2, 2.2);
+            const hs = arc.active ? 9 : 6.5;
+            ctx.drawImage(spriteWhite, headPt.x - hs * 0.5, headPt.y - hs * 0.5, hs, hs);
           }
         }
       }
@@ -4183,17 +4399,11 @@
           velLon *= damp;
           velLat *= damp;
           if (autoSpin && Math.abs(velLon) < 0.0012) {
-            rotLon += dt * 0.095;
+            rotLon += dt * 0.085;
           }
         }
 
         zoom += (targetZoom - zoom) * (1 - Math.exp(-8 * dt));
-
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-        // Pure Macroplane #000000 black void
-        ctx.fillStyle = '#000000';
-        ctx.fillRect(0, 0, width, height);
 
         const cx = width * 0.5;
         const cy = height * 0.5;
@@ -4204,137 +4414,39 @@
         const cosLon = Math.cos(rotLon), sinLon = Math.sin(rotLon);
         const cosLat = Math.cos(rotLat), sinLat = Math.sin(rotLat);
 
-        // 1. Cached outer atmospheric Fresnel bloom
+        // 1. Render GPU WebGL Textured Night-Earth Sphere (zero polygon-clipping artifacts!)
+        if (gl && glState) {
+          gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+          gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+          gl.uniform2f(glState.uRes, width, height);
+          gl.uniform1f(glState.uR, R);
+          gl.uniform1f(glState.uCosLon, cosLon);
+          gl.uniform1f(glState.uSinLon, sinLon);
+          gl.uniform1f(glState.uCosLat, cosLat);
+          gl.uniform1f(glState.uSinLat, sinLat);
+          gl.drawElements(gl.TRIANGLES, glState.count, gl.UNSIGNED_SHORT, 0);
+        }
+
+        // 2. Transparent 2D overlay for outer atmosphere halo, gossamer arcs, and pinpoints
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, width, height);
+
+        // Subtle outer atmospheric Fresnel halo (behind arcs)
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
         ctx.fillStyle = atmoGrad;
         ctx.beginPath();
         ctx.arc(cx, cy, R * 1.24, 0, Math.PI * 2);
         ctx.fill();
+        ctx.restore();
 
-        // 2. Back-side orbital arcs that soar OUTSIDE the sphere silhouette
+        // Back-side limb arcs soaring outside sphere silhouette
         drawArcPass(cx, cy, R, cosLon, sinLon, cosLat, sinLat, tSec, false);
 
-        // 3. Dark obsidian sphere body
-        ctx.fillStyle = sphereGrad;
-        ctx.beginPath();
-        ctx.arc(cx, cy, R, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Clip interior surface layers to sphere disk
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(cx, cy, R, 0, Math.PI * 2);
-        ctx.clip();
-
-        // 4. Single-batched lat/lon graticule (1 stroke call total)
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.032)';
-        ctx.lineWidth = 0.6;
-        ctx.beginPath();
-        for (let i = 0; i < graticule.length; i++) {
-          const line = graticule[i];
-          let started = false;
-          for (let j = 0; j < line.length; j += 3) {
-            const vx = line[j], vy = line[j + 1], vz = line[j + 2];
-            const x1 = vx * cosLon - vz * sinLon;
-            const z1 = vx * sinLon + vz * cosLon;
-            const y2 = vy * cosLat - z1 * sinLat;
-            const z2 = vy * sinLat + z1 * cosLat;
-            if (z2 > 0) {
-              const sx = cx + x1 * R;
-              const sy = cy - y2 * R;
-              if (!started) { ctx.moveTo(sx, sy); started = true; }
-              else ctx.lineTo(sx, sy);
-            } else {
-              started = false;
-            }
-          }
-        }
-        ctx.stroke();
-
-        // 5. Landmass silhouettes & luminous coastlines (zero object allocations)
-        ctx.fillStyle = 'rgba(195, 204, 232, 0.082)';
-        ctx.strokeStyle = 'rgba(235, 232, 255, 0.24)';
-        ctx.lineWidth = 0.72;
-        for (let i = 0; i < landPolys.length; i++) {
-          const ring = landPolys[i];
-          let visibleCount = 0;
-          ctx.beginPath();
-          let started = false;
-          for (let j = 0; j < ring.length; j += 3) {
-            const vx = ring[j], vy = ring[j + 1], vz = ring[j + 2];
-            const x1 = vx * cosLon - vz * sinLon;
-            const z1 = vx * sinLon + vz * cosLon;
-            const y2 = vy * cosLat - z1 * sinLat;
-            const z2 = vy * sinLat + z1 * cosLat;
-            if (z2 > -0.06) {
-              visibleCount++;
-              let px = x1, py = y2;
-              if (z2 < 0) {
-                const inv = 1 / (Math.hypot(px, py) || 1);
-                px *= inv;
-                py *= inv;
-              }
-              const sx = cx + px * R;
-              const sy = cy - py * R;
-              if (!started) { ctx.moveTo(sx, sy); started = true; }
-              else ctx.lineTo(sx, sy);
-            } else {
-              started = false;
-            }
-          }
-          if (visibleCount >= 3) {
-            ctx.closePath();
-            ctx.fill();
-            ctx.stroke();
-          }
-        }
-
-        // 6. Batched Night-Earth city lights (4 fillStyle buckets -> zero string allocs per frame!)
-        const bucketStyles = [
-          'rgba(206, 212, 240, 0.24)',
-          'rgba(222, 224, 248, 0.48)',
-          'rgba(242, 238, 255, 0.74)',
-          'rgba(255, 253, 255, 0.94)',
-        ];
-        for (let b = 0; b < 4; b++) {
-          ctx.fillStyle = bucketStyles[b];
-          for (let i = 0; i < cityCount; i++) {
-            if (cityBucket[i] !== b) continue;
-            const o = i * 3;
-            const vx = cityXYZ[o], vy = cityXYZ[o + 1], vz = cityXYZ[o + 2];
-            const x1 = vx * cosLon - vz * sinLon;
-            const z1 = vx * sinLon + vz * cosLon;
-            const y2 = vy * cosLat - z1 * sinLat;
-            const z2 = vy * sinLat + z1 * cosLat;
-            if (z2 <= 0.04) continue;
-            const sx = cx + x1 * R;
-            const sy = cy - y2 * R;
-            const sz = citySize[i];
-            if (b === 3) {
-              ctx.drawImage(spriteCity, sx - 4.5, sy - 4.5, 9, 9);
-            }
-            ctx.fillRect(sx - sz * 0.5, sy - sz * 0.5, sz, sz);
-          }
-        }
-
-        // Cached inner rim vignette
-        ctx.fillStyle = rimGrad;
-        ctx.beginPath();
-        ctx.arc(cx, cy, R, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.restore(); // End sphere interior clip
-
-        // 7. Cached luminous limb edge
-        ctx.strokeStyle = edgeGrad;
-        ctx.lineWidth = 1.1;
-        ctx.beginPath();
-        ctx.arc(cx, cy, R, 0, Math.PI * 2);
-        ctx.stroke();
-
-        // 8. Front-hemisphere sweeping 3D orbital arcs & smooth sub-pixel comets
+        // Front-hemisphere sweeping low-orbit gossamer arcs & continuous signals
         drawArcPass(cx, cy, R, cosLon, sinLon, cosLat, sinLat, tSec, true);
 
-        // 9. Honeypot destination node diamonds (sprite glow instead of shadowBlur)
+        // Subtle luminous destination node markers
         for (let i = 0; i < nodeHubs.length; i++) {
           const v = nodeHubs[i].v;
           const x1 = v.x * cosLon - v.z * sinLon;
@@ -4344,16 +4456,12 @@
           if (z2 <= 0.04) continue;
           const sx = cx + x1 * R;
           const sy = cy - y2 * R;
-          ctx.drawImage(spriteWhite, sx - 11, sy - 11, 22, 22);
-          ctx.save();
-          ctx.translate(sx, sy);
-          ctx.rotate(Math.PI * 0.25);
+          ctx.drawImage(spriteWhite, sx - 9, sy - 9, 18, 18);
           ctx.fillStyle = '#ffffff';
-          ctx.fillRect(-2.8, -2.8, 5.6, 5.6);
-          ctx.restore();
+          ctx.fillRect(sx - 1.5, sy - 1.5, 3, 3);
         }
 
-        // 10. Attacker origin hotspots + live pulse rings (sprite-blitted blooms!)
+        // Delicate luminous origin pinpoints (matching reference night-earth hotspots)
         screenPins.length = 0;
         for (let i = 0; i < originPins.length; i++) {
           const pin = originPins[i];
@@ -4365,42 +4473,34 @@
           if (z2 <= 0.02) continue;
           const sx = cx + x1 * R;
           const sy = cy - y2 * R;
-          const fade = Math.min(1, z2 * 2.4);
-          const coreR = 2.6 + pin.weight * 3.2;
+          const fade = Math.min(1, z2 * 2.2);
+          const coreR = 1.4 + pin.weight * 1.5;
           const isHovered = hoveredPin && hoveredPin.idx === pin.idx;
           const isSelected = state.country && state.country === pin.country_code;
 
-          screenPins.push({ pin, sx, sy, r: Math.max(9, coreR + 6) });
+          screenPins.push({ pin, sx, sy, r: Math.max(9, coreR + 7) });
 
-          // Fast pre-rendered glow sprite stamp
-          const glowSize = coreR * (isHovered ? 9.5 : 7.0);
-          ctx.globalAlpha = fade;
-          ctx.drawImage(
-            pin.active ? spriteLive : spriteWhite,
-            sx - glowSize * 0.5,
-            sy - glowSize * 0.5,
-            glowSize,
-            glowSize
-          );
+          // Soft lavender-white bloom
+          const glowSize = (isHovered ? 24 : 15) + pin.weight * 9;
+          ctx.globalAlpha = fade * (isHovered ? 1.0 : 0.85);
+          ctx.drawImage(spriteWhite, sx - glowSize * 0.5, sy - glowSize * 0.5, glowSize, glowSize);
           ctx.globalAlpha = 1;
 
-          // Expanding live pulse ring
+          // Subtle breathing pulse ring for live/selected origins
           if (pin.active || isSelected) {
-            const pulse = (tSec * 0.65 + pin.idx * 0.23) % 1;
-            const pr = coreR + pulse * 14;
-            ctx.strokeStyle = pin.active
-              ? `rgba(52, 211, 153, ${((1 - pulse) * 0.72 * fade).toFixed(2)})`
-              : `rgba(255, 255, 255, ${((1 - pulse) * 0.65 * fade).toFixed(2)})`;
-            ctx.lineWidth = 1.1;
+            const pulse = (tSec * 0.55 + pin.idx * 0.23) % 1;
+            const pr = coreR + 2 + pulse * 10;
+            ctx.strokeStyle = `rgba(235, 228, 255, ${((1 - pulse) * 0.52 * fade).toFixed(2)})`;
+            ctx.lineWidth = 0.85;
             ctx.beginPath();
             ctx.arc(sx, sy, pr, 0, Math.PI * 2);
             ctx.stroke();
           }
 
-          // Crisp white-hot pin core
-          ctx.fillStyle = pin.active ? '#a7f3d0' : '#ffffff';
+          // Crisp tiny white-hot pinpoint core
+          ctx.fillStyle = '#ffffff';
           ctx.beginPath();
-          ctx.arc(sx, sy, isHovered ? coreR * 1.35 : coreR, 0, Math.PI * 2);
+          ctx.arc(sx, sy, isHovered ? coreR * 1.5 : coreR, 0, Math.PI * 2);
           ctx.fill();
         }
 
