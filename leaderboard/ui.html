@@ -2763,7 +2763,7 @@
       </div>
 
       <div class="topbar-right">
-        <button class="btn" id="live-toggle" type="button" aria-label="Auto-refresh every 5 seconds" aria-pressed="true">Auto: 5s</button>
+        <button class="btn" id="live-toggle" type="button" aria-label="Auto-refresh every 15 seconds" aria-pressed="true">Auto: 15s</button>
         <button class="btn" id="refresh-btn" type="button">Refresh</button>
         <a class="nav-link" href="#leaderboard-card">Rankings <span aria-hidden="true">↓</span></a>
         <a class="nav-link" href="https://helix.ml/cyber" target="_blank" rel="noopener">Helix Cyber <span aria-hidden="true">↗</span></a>
@@ -4376,8 +4376,16 @@
         };
       }
 
-      function drawArcPass(cx, cy, R, cosLon, sinLon, cosLat, sinLat, tSec, frontPass) {
-        const visBuf = frontPass ? arcVisFront : arcVisBack;
+      // Single-pass batched renderer: 3 strokes for all arcs + 3 strokes for all comet tails
+      // (~6 draw calls total instead of ~600 -> locked 60-120fps)
+      function drawArcsBatched(cx, cy, R, cosLon, sinLon, cosLat, sinLat, tSec) {
+        const pTier0 = new Path2D();
+        const pTier1 = new Path2D();
+        const pTier2 = new Path2D();
+        const pTailFar = new Path2D();
+        const pTailMid = new Path2D();
+        const pTailNear = new Path2D();
+        const cometHeads = [];
 
         for (let i = 0; i < arcs.length; i++) {
           const arc = arcs[i];
@@ -4394,83 +4402,106 @@
             const z2 = vy * sinLat + z1 * cosLat;
             arcSX[j] = cx + x1 * R;
             arcSY[j] = cy - y2 * R;
-            arcZ[j] = z2;
-            const vis = frontPass ? (z2 >= 0 ? 1 : 0) : (z2 < 0 && (x1 * x1 + y2 * y2) > 1.002 ? 1 : 0);
-            visBuf[j] = vis;
+            const vis = (z2 >= 0 || (x1 * x1 + y2 * y2) > 1.002) ? 1 : 0;
+            arcVisFront[j] = vis;
             if (vis) anyVis = true;
           }
           if (!anyVis) continue;
 
-          // 3-tier activity styling:
-          // Tier 0 (pings/scans): whisper-thin hairlines, no bloom, no comet
-          // Tier 1 (moderate): delicate thin filament, subtle bloom
-          // Tier 2 (heavy cmds/sessions/canaries or active): bright luminous focal arc + comet
           const tier = arc.tier || 0;
-          const intensity = arc.intensity || 0;
-          const backScale = frontPass ? 1.0 : 0.45;
+          const targetPath = (tier === 0 && !arc.active)
+            ? pTier0
+            : (tier === 1 && !arc.active ? pTier1 : pTier2);
 
-          ctx.beginPath();
           let drawing = false;
           for (let j = 0; j < len; j++) {
-            if (visBuf[j]) {
-              if (!drawing) { ctx.moveTo(arcSX[j], arcSY[j]); drawing = true; }
-              else ctx.lineTo(arcSX[j], arcSY[j]);
+            if (arcVisFront[j]) {
+              if (!drawing) { targetPath.moveTo(arcSX[j], arcSY[j]); drawing = true; }
+              else targetPath.lineTo(arcSX[j], arcSY[j]);
             } else {
               drawing = false;
             }
           }
 
-          if (tier === 0 && !arc.active) {
-            ctx.strokeStyle = `rgba(218, 212, 245, ${(0.065 * backScale).toFixed(3)})`;
-            ctx.lineWidth = 0.38;
-            ctx.stroke();
-          } else if (tier === 1 && !arc.active) {
-            const a = (0.14 + intensity * 0.16) * backScale;
-            ctx.strokeStyle = `rgba(216, 206, 255, ${(a * 0.28).toFixed(3)})`;
-            ctx.lineWidth = 1.4;
-            ctx.stroke();
-            ctx.strokeStyle = `rgba(242, 238, 255, ${a.toFixed(3)})`;
-            ctx.lineWidth = 0.62;
-            ctx.stroke();
-          } else {
-            const a = Math.min(0.84, (0.34 + intensity * 0.48 + (arc.active ? 0.14 : 0)) * backScale);
-            ctx.strokeStyle = `rgba(218, 208, 255, ${(a * 0.32).toFixed(3)})`;
-            ctx.lineWidth = 2.4 + intensity * 1.2;
-            ctx.stroke();
-            ctx.strokeStyle = `rgba(255, 252, 255, ${a.toFixed(3)})`;
-            ctx.lineWidth = 0.9 + intensity * 0.55;
-            ctx.stroke();
-          }
-
-          // Continuous sub-pixel interpolated luminous signal only on top/active arcs
+          // Smooth continuous sub-pixel signals on top/active arcs
           if (!arc.hasComet) continue;
           const headT = (tSec * arc.speed + arc.phase) % 1;
-          const tailSpan = tier === 2 || arc.active ? 0.17 : 0.12;
-          const tailSteps = 12;
-          const headPt = sampleArcPos(headT, len, visBuf);
-          if (headPt) {
-            const cometBoost = tier === 2 || arc.active ? 0.95 : 0.55;
-            let prevPt = null;
-            for (let s = tailSteps; s >= 0; s--) {
-              const st = headT - (s / tailSteps) * tailSpan;
-              if (st < 0) continue;
-              const pt = sampleArcPos(st, len, visBuf);
-              if (pt && prevPt) {
-                const frac = 1 - s / tailSteps;
-                ctx.strokeStyle = `rgba(252, 248, 255, ${(frac * frac * cometBoost).toFixed(2)})`;
-                ctx.lineWidth = 0.55 + frac * (tier === 2 || arc.active ? 1.45 : 0.85);
-                ctx.beginPath();
-                ctx.moveTo(prevPt.x, prevPt.y);
-                ctx.lineTo(pt.x, pt.y);
-                ctx.stroke();
-              }
-              prevPt = pt;
-            }
+          const headPt = sampleArcPos(headT, len, arcVisFront);
+          if (!headPt) continue;
 
-            const hs = tier === 2 || arc.active ? 10.5 : 6.5;
-            ctx.drawImage(spriteWhite, headPt.x - hs * 0.5, headPt.y - hs * 0.5, hs, hs);
-          }
+          const isHeavy = tier === 2 || arc.active;
+          const span = isHeavy ? 0.16 : 0.11;
+          // 3 smooth sub-sampled tail bands: far (100%..60%), mid (60%..28%), near (28%..0%)
+          const t0 = Math.max(0, headT - span);
+          const t1 = Math.max(0, headT - span * 0.60);
+          const t2 = Math.max(0, headT - span * 0.28);
+
+          const addBand = (path, a, b) => {
+            if (b <= a + 0.001) return;
+            let started = false;
+            for (let s = 0; s <= 4; s++) {
+              const pt = sampleArcPos(a + (b - a) * (s * 0.25), len, arcVisFront);
+              if (pt) {
+                if (!started) { path.moveTo(pt.x, pt.y); started = true; }
+                else path.lineTo(pt.x, pt.y);
+              } else {
+                started = false;
+              }
+            }
+          };
+
+          addBand(pTailFar, t0, t1);
+          addBand(pTailMid, t1, t2);
+          addBand(pTailNear, t2, headT);
+
+          cometHeads.push({
+            x: headPt.x,
+            y: headPt.y,
+            glow: isHeavy ? 20 : 12,
+            core: isHeavy ? 2.5 : 1.6,
+          });
         }
+
+        // 1. Razor-thin delicate tracks (3 batched strokes total)
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = 'rgba(215, 210, 245, 0.055)';
+        ctx.lineWidth = 0.35;
+        ctx.stroke(pTier0);
+
+        ctx.strokeStyle = 'rgba(228, 224, 255, 0.14)';
+        ctx.lineWidth = 0.50;
+        ctx.stroke(pTier1);
+
+        ctx.strokeStyle = 'rgba(244, 240, 255, 0.32)';
+        ctx.lineWidth = 0.72;
+        ctx.stroke(pTier2);
+
+        // 2. Prominent luminous traveling signal tails (3 batched strokes total)
+        ctx.strokeStyle = 'rgba(218, 210, 255, 0.28)';
+        ctx.lineWidth = 1.1;
+        ctx.stroke(pTailFar);
+
+        ctx.strokeStyle = 'rgba(240, 236, 255, 0.62)';
+        ctx.lineWidth = 1.8;
+        ctx.stroke(pTailMid);
+
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.94)';
+        ctx.lineWidth = 2.5;
+        ctx.stroke(pTailNear);
+
+        // 3. Radiant signal heads (sprite bloom + crisp white core)
+        for (let i = 0; i < cometHeads.length; i++) {
+          const h = cometHeads[i];
+          ctx.drawImage(spriteWhite, h.x - h.glow * 0.5, h.y - h.glow * 0.5, h.glow, h.glow);
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        for (let i = 0; i < cometHeads.length; i++) {
+          const h = cometHeads[i];
+          ctx.moveTo(h.x + h.core, h.y);
+          ctx.arc(h.x, h.y, h.core, 0, Math.PI * 2);
+        }
+        ctx.fill();
       }
 
       function renderFrame(nowMs) {
@@ -4512,12 +4543,11 @@
         const cy = height * 0.5;
         const baseR = Math.min(width * 0.34, height * 0.415);
         const R = Math.max(135, baseR * zoom);
-        ensureGradients(cx, cy, R);
 
         const cosLon = Math.cos(rotLon), sinLon = Math.sin(rotLon);
         const cosLat = Math.cos(rotLat), sinLat = Math.sin(rotLat);
 
-        // 1. Render GPU WebGL Textured Night-Earth Sphere (zero polygon-clipping artifacts!)
+        // 1. Render GPU WebGL Textured Night-Earth Sphere
         if (gl && glState) {
           gl.viewport(0, 0, glCanvas.width, glCanvas.height);
           gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -4530,26 +4560,14 @@
           gl.drawElements(gl.TRIANGLES, glState.count, gl.UNSIGNED_SHORT, 0);
         }
 
-        // 2. Transparent 2D overlay for outer atmosphere halo, gossamer arcs, and pinpoints
+        // 2. Lightweight batched 2D overlay (6 strokes total -> locked 60-120fps)
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.clearRect(0, 0, width, height);
 
-        // Subtle outer atmospheric Fresnel halo (behind arcs)
-        ctx.save();
-        ctx.globalCompositeOperation = 'lighter';
-        ctx.fillStyle = atmoGrad;
-        ctx.beginPath();
-        ctx.arc(cx, cy, R * 1.24, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-
-        // Back-side limb arcs soaring outside sphere silhouette
-        drawArcPass(cx, cy, R, cosLon, sinLon, cosLat, sinLat, tSec, false);
-
-        // Front-hemisphere sweeping low-orbit gossamer arcs & continuous signals
-        drawArcPass(cx, cy, R, cosLon, sinLon, cosLat, sinLat, tSec, true);
+        drawArcsBatched(cx, cy, R, cosLon, sinLon, cosLat, sinLat, tSec);
 
         // Subtle luminous destination node markers
+        ctx.fillStyle = '#ffffff';
         for (let i = 0; i < nodeHubs.length; i++) {
           const v = nodeHubs[i].v;
           const x1 = v.x * cosLon - v.z * sinLon;
@@ -4560,12 +4578,13 @@
           const sx = cx + x1 * R;
           const sy = cy - y2 * R;
           ctx.drawImage(spriteWhite, sx - 9, sy - 9, 18, 18);
-          ctx.fillStyle = '#ffffff';
           ctx.fillRect(sx - 1.5, sy - 1.5, 3, 3);
         }
 
-        // Delicate luminous origin pinpoints (matching reference night-earth hotspots)
+        // Origin pinpoints: batch Tier 0 scan dots in one pass, draw blooms only for active/heavy
         screenPins.length = 0;
+        const brightPins = [];
+        ctx.fillStyle = 'rgba(218, 214, 240, 0.34)';
         for (let i = 0; i < originPins.length; i++) {
           const pin = originPins[i];
           const v = pin.v;
@@ -4576,42 +4595,42 @@
           if (z2 <= 0.02) continue;
           const sx = cx + x1 * R;
           const sy = cy - y2 * R;
-          const fade = Math.min(1, z2 * 2.2);
-          const intensity = pin.intensity || 0;
-          const tier = pin.tier || 0;
-          const coreR = tier === 0 && !pin.active
-            ? 0.85
-            : (1.2 + intensity * 1.85);
           const isHovered = hoveredPin && hoveredPin.idx === pin.idx;
           const isSelected = state.country && state.country === pin.country_code;
+          const tier = pin.tier || 0;
+          const coreR = tier === 0 && !pin.active ? 0.9 : (1.2 + (pin.intensity || 0) * 1.6);
 
           screenPins.push({ pin, sx, sy, r: Math.max(8, coreR + 6) });
 
-          // Activity-scaled luminous bloom (faint dust for pings, radiant for heavy attackers)
-          if (tier >= 1 || pin.active || isHovered || isSelected) {
-            const glowSize = (isHovered ? 26 : (tier === 2 || pin.active ? 18 : 11)) + intensity * 12;
-            ctx.globalAlpha = fade * (isHovered ? 1.0 : (tier === 2 || pin.active ? 0.92 : 0.52));
-            ctx.drawImage(spriteWhite, sx - glowSize * 0.5, sy - glowSize * 0.5, glowSize, glowSize);
-            ctx.globalAlpha = 1;
+          if (tier === 0 && !pin.active && !isHovered && !isSelected) {
+            ctx.fillRect(sx - 0.8, sy - 0.8, 1.6, 1.6);
+          } else {
+            brightPins.push({ pin, sx, sy, z2, coreR, isHovered, isSelected });
           }
+        }
 
-          // Subtle breathing pulse ring for live/selected origins
-          if (pin.active || isSelected) {
-            const pulse = (tSec * 0.55 + pin.idx * 0.23) % 1;
-            const pr = coreR + 2 + pulse * 10;
-            ctx.strokeStyle = `rgba(235, 228, 255, ${((1 - pulse) * 0.52 * fade).toFixed(2)})`;
-            ctx.lineWidth = 0.85;
+        for (let i = 0; i < brightPins.length; i++) {
+          const bp = brightPins[i];
+          const fade = Math.min(1, bp.z2 * 2.2);
+          const tier = bp.pin.tier || 0;
+          const glowSize = (bp.isHovered ? 24 : (tier === 2 || bp.pin.active ? 16 : 10)) + (bp.pin.intensity || 0) * 10;
+          ctx.globalAlpha = fade * (bp.isHovered ? 1.0 : (tier === 2 || bp.pin.active ? 0.9 : 0.5));
+          ctx.drawImage(spriteWhite, bp.sx - glowSize * 0.5, bp.sy - glowSize * 0.5, glowSize, glowSize);
+          ctx.globalAlpha = 1;
+
+          if (bp.pin.active || bp.isSelected) {
+            const pulse = (tSec * 0.55 + bp.pin.idx * 0.23) % 1;
+            const pr = bp.coreR + 2 + pulse * 10;
+            ctx.strokeStyle = `rgba(235, 228, 255, ${((1 - pulse) * 0.50 * fade).toFixed(2)})`;
+            ctx.lineWidth = 0.8;
             ctx.beginPath();
-            ctx.arc(sx, sy, pr, 0, Math.PI * 2);
+            ctx.arc(bp.sx, bp.sy, pr, 0, Math.PI * 2);
             ctx.stroke();
           }
 
-          // Crisp pinpoint core (dim for pings, white-hot for heavy attacks)
-          ctx.fillStyle = tier === 0 && !pin.active && !isHovered
-            ? `rgba(218, 214, 240, ${(0.38 * fade).toFixed(2)})`
-            : '#ffffff';
+          ctx.fillStyle = '#ffffff';
           ctx.beginPath();
-          ctx.arc(sx, sy, isHovered ? coreR * 1.6 : coreR, 0, Math.PI * 2);
+          ctx.arc(bp.sx, bp.sy, bp.isHovered ? bp.coreR * 1.5 : bp.coreR, 0, Math.PI * 2);
           ctx.fill();
         }
 
@@ -6862,7 +6881,7 @@
 
     document.getElementById('live-toggle').addEventListener('click', (e) => {
       state.autoRefresh = !state.autoRefresh;
-      e.currentTarget.textContent = state.autoRefresh ? 'Auto: 5s' : 'Auto: off';
+      e.currentTarget.textContent = state.autoRefresh ? 'Auto: 15s' : 'Auto: off';
       e.currentTarget.setAttribute('aria-pressed', String(state.autoRefresh));
     });
 
@@ -6872,7 +6891,7 @@
     load();
     setInterval(() => {
       if (state.autoRefresh && !dashboardRequest && !document.activeElement?.closest('tbody, #country-list, #pg-buttons')) load();
-    }, 5000);
+    }, 15000);
   </script>
 </body>
 </html>
