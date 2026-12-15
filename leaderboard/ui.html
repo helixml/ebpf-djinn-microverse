@@ -3702,9 +3702,9 @@
         if (key === gradCacheKey) return;
         gradCacheKey = key;
 
-        atmoGrad = ctx.createRadialGradient(cx - R * 0.18, cy - R * 0.16, R * 0.82, cx, cy, R * 1.24);
-        atmoGrad.addColorStop(0, 'rgba(220, 214, 255, 0.13)');
-        atmoGrad.addColorStop(0.45, 'rgba(185, 178, 240, 0.045)');
+        atmoGrad = ctx.createRadialGradient(cx - R * 0.18, cy - R * 0.16, R * 0.86, cx, cy, R * 1.18);
+        atmoGrad.addColorStop(0, 'rgba(215, 210, 255, 0.075)');
+        atmoGrad.addColorStop(0.45, 'rgba(175, 168, 235, 0.022)');
         atmoGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
 
         sphereGrad = ctx.createRadialGradient(cx - R * 0.38, cy - R * 0.36, R * 0.08, cx, cy, R * 1.04);
@@ -4059,12 +4059,12 @@
         tctx.save();
         tctx.translate(0, (8 / 180) * TH);
         tctx.scale(TW / 1000, ((140 / 180) * TH) / 440);
-        // Subtle dark blue-charcoal land fill matching reference
-        tctx.fillStyle = '#151926';
+        // Deep obsidian-charcoal land fill matching dark night-earth reference
+        tctx.fillStyle = '#090b12';
         tctx.fill(path2d);
-        // Crisp luminous coastlines
-        tctx.strokeStyle = 'rgba(215, 222, 250, 0.34)';
-        tctx.lineWidth = 0.55;
+        // Subtle luminous coastlines
+        tctx.strokeStyle = 'rgba(195, 204, 238, 0.20)';
+        tctx.lineWidth = 0.5;
         tctx.stroke(path2d);
         tctx.restore();
 
@@ -4073,12 +4073,12 @@
         const maskImg = tctx.getImageData(0, 0, TW, TH).data;
 
         // Subtle continent light dust
-        tctx.fillStyle = 'rgba(220, 222, 250, 0.30)';
+        tctx.fillStyle = 'rgba(205, 210, 240, 0.16)';
         for (let y = 80; y < TH - 120; y += 6) {
           const lat = 90 - (y / TH) * 180;
           const band = Math.exp(-Math.pow((Math.abs(lat) - 34) / 24, 2));
           for (let x = 0; x < TW; x += 6) {
-            if (maskImg[(y * TW + x) * 4 + 2] > 20 && rand() < 0.09 + band * 0.14) {
+            if (maskImg[(y * TW + x) * 4 + 2] > 10 && rand() < 0.08 + band * 0.13) {
               const jx = x + (rand() - 0.5) * 5;
               const jy = y + (rand() - 0.5) * 5;
               const sz = rand() < 0.25 ? 1.8 : 1.1;
@@ -4183,20 +4183,20 @@
             vec3 n = normalize(vNorm);
             vec3 tex = texture2D(uTex, vUV).rgb;
             // Dramatic upper-left twilight illumination matching reference photo
-            vec3 lightDir = normalize(vec3(-0.55, 0.48, 0.68));
-            float diff = clamp(dot(n, lightDir) * 0.85 + 0.28, 0.0, 1.0);
-            // Separate glowing city lights from subtle dark landmass
+            vec3 lightDir = normalize(vec3(-0.58, 0.46, 0.67));
+            float diff = clamp(dot(n, lightDir) * 0.85 + 0.16, 0.0, 1.0);
+            // Separate glowing city lights from very dark landmass
             float luma = max(tex.r, max(tex.g, tex.b));
-            float isLight = smoothstep(0.18, 0.55, luma);
-            vec3 landCol = tex * (0.35 + diff * 1.15);
-            vec3 cityCol = vec3(0.96, 0.94, 1.0) * luma * (0.72 + diff * 0.55);
+            float isLight = smoothstep(0.14, 0.48, luma);
+            vec3 landCol = tex * (0.14 + diff * 0.72);
+            vec3 cityCol = vec3(0.95, 0.93, 1.0) * luma * (0.68 + diff * 0.50);
             vec3 col = mix(landCol, cityCol, isLight);
-            // Subtle cool obsidian base on lit hemisphere, fading to pure #000 on dark limb
-            col += vec3(0.035, 0.038, 0.058) * pow(diff, 1.6);
-            // Fresnel atmospheric rim glow (stronger on lit upper-left rim)
-            float fresnel = pow(1.0 - clamp(n.z, 0.0, 1.0), 3.4);
-            float rimLight = clamp(dot(n, lightDir) * 0.75 + 0.38, 0.08, 1.0);
-            col += vec3(0.84, 0.80, 1.0) * fresnel * rimLight * 0.42;
+            // Near-black obsidian sphere body, fading to pure #000 on dark limb
+            col += vec3(0.010, 0.011, 0.018) * pow(diff, 2.0);
+            // Thin dramatic Fresnel atmospheric rim glow
+            float fresnel = pow(1.0 - clamp(n.z, 0.0, 1.0), 4.6);
+            float rimLight = clamp(dot(n, lightDir) * 0.78 + 0.28, 0.04, 1.0);
+            col += vec3(0.84, 0.80, 1.0) * fresnel * rimLight * 0.28;
             gl_FragColor = vec4(col, 1.0);
           }
         `;
