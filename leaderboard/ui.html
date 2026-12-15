@@ -4054,23 +4054,17 @@
               }
               const h2 = hashStr(arcKey + ':spd');
               const speed = 0.125 + h2 * 0.024;
-              // On initial page load, stagger arc launches cleanly from their origins over ~1.9s;
-              // newly arrived live origins launch immediately from their origin.
-              const seqIdx = selectedArcs.length;
+              // Stagger initial launches calmly over ~5.5s using golden-ratio spacing so
+              // lines emerge evenly at the exact same slow speed as normal pulses.
               const launchDelay = isFirstWave
-                ? (seqIdx / MAX_ARCS) * 1.85 + h * 0.18
+                ? ((arcCache.size * 0.61803398875) % 1) * 5.5
                 : 0;
-              const growDur = 1.35 + h2 * 0.45;
-              // Evenly spaced post-landing pause so steady pulses desynchronize cleanly from t=0
-              const postDelay = ((arcCache.size * 0.61803398875) % 1) / speed;
               arc = {
                 key: arcKey,
                 xyz: flat,
                 len: pts.length,
                 speed,
                 bornAt: nowSec + launchDelay,
-                growDur,
-                postDelay,
               };
               arcCache.set(arcKey, arc);
             }
@@ -4419,13 +4413,12 @@
           }
           if (!anyVis) continue;
 
-          // Wait until this arc's staggered launch time, then grow smoothly out of its origin (0 -> 1)
+          // Grow smoothly out of the origin at the exact same calm speed as steady pulses
           const elapsed = tSec - (arc.bornAt || 0);
           if (elapsed <= 0) continue;
 
-          const growDur = arc.growDur || 1.5;
-          const growRaw = Math.min(1, elapsed / growDur);
-          const maxT = growRaw >= 1 ? 1 : (1 - Math.pow(1 - growRaw, 3));
+          const travel = elapsed * arc.speed;
+          const maxT = Math.min(1, travel);
 
           const tier = arc.tier || 0;
           const targetPath = (tier === 0 && !arc.active)
@@ -4444,23 +4437,17 @@
               drawing = false;
             }
           }
-          if (growRaw < 1 && maxFloatIdx > maxFullIdx) {
+          if (travel < 1 && maxFloatIdx > maxFullIdx) {
             const tipPt = sampleArcPos(maxT, len, arcVisFront);
             if (tipPt && drawing) targetPath.lineTo(tipPt.x, tipPt.y);
           }
 
-          // Tapered cone pulse:
-          // - During initial launch (growRaw < 1): leads the growing arc out of its origin!
-          // - After landing: waits evenly spaced postDelay, then launches steady pulses from t=0.
+          // Tapered cone pulse travels at the exact same speed during initial launch & steady cycles
           let headT = -1;
-          const isLaunching = growRaw < 1;
-          if (isLaunching) {
-            if (arc.hasComet || tier >= 1 || arc.active) headT = maxT;
+          if (travel < 1) {
+            if (arc.hasComet || tier >= 1 || arc.active) headT = travel;
           } else if (arc.hasComet) {
-            const cycleElapsed = elapsed - growDur - (arc.postDelay || 0);
-            if (cycleElapsed >= 0) {
-              headT = (cycleElapsed * arc.speed) % 1;
-            }
+            headT = travel % 1;
           }
           if (headT <= 0.004) continue;
 
