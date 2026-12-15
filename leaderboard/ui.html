@@ -4023,7 +4023,7 @@
         const MAX_ARCS = 78;
         const MAX_COMETS = 24;
         const selectedArcs = [];
-        let cometBudget = MAX_COMETS;
+        let cometAssigned = 0;
 
         for (let r = 0; r < ranked.length && selectedArcs.length < MAX_ARCS; r++) {
           const pin = ranked[r];
@@ -4048,14 +4048,15 @@
                 flat[k * 3 + 1] = pts[k].y;
                 flat[k * 3 + 2] = pts[k].z;
               }
-              const h1 = hashStr(arcKey);
               const h2 = hashStr(arcKey + ':spd');
+              // Evenly spaced initial phase + calm uniform speed so pulses flow evenly
+              const evenPhase = (arcCache.size * 0.61803398875) % 1;
               arc = {
                 key: arcKey,
                 xyz: flat,
                 len: pts.length,
-                phase: h1,
-                speed: 0.11 + h2 * 0.10,
+                phase: evenPhase,
+                speed: 0.125 + h2 * 0.024,
               };
               arcCache.set(arcKey, arc);
             }
@@ -4065,8 +4066,8 @@
             arc.intensity = pin.intensity;
             arc.tier = pin.tier;
             arc.selected = !!(state.country && state.country === pin.country_code);
-            arc.hasComet = (pin.tier >= 1 || pin.active) && cometBudget > 0;
-            if (arc.hasComet) cometBudget--;
+            arc.hasComet = (pin.tier >= 1 || pin.active) && cometAssigned < MAX_COMETS;
+            if (arc.hasComet) cometAssigned++;
 
             selectedArcs.push(arc);
             if (selectedArcs.length >= MAX_ARCS) break;
@@ -4376,16 +4377,12 @@
         };
       }
 
-      // Single-pass batched renderer: 3 strokes for all arcs + 3 strokes for all comet tails
-      // (~6 draw calls total instead of ~600 -> locked 60-120fps)
+      // Single-pass batched renderer: 3 strokes for all tracks + smooth tapered cone pulses
       function drawArcsBatched(cx, cy, R, cosLon, sinLon, cosLat, sinLat, tSec) {
         const pTier0 = new Path2D();
         const pTier1 = new Path2D();
         const pTier2 = new Path2D();
-        const pTailFar = new Path2D();
-        const pTailMid = new Path2D();
-        const pTailNear = new Path2D();
-        const cometHeads = [];
+        const cones = [];
 
         for (let i = 0; i < arcs.length; i++) {
           const arc = arcs[i];
@@ -4423,43 +4420,32 @@
             }
           }
 
-          // Smooth continuous sub-pixel signals on top/active arcs
+          // Collect smooth tapered cone pulse geometry
           if (!arc.hasComet) continue;
           const headT = (tSec * arc.speed + arc.phase) % 1;
           const headPt = sampleArcPos(headT, len, arcVisFront);
           if (!headPt) continue;
 
           const isHeavy = tier === 2 || arc.active;
-          const span = isHeavy ? 0.16 : 0.11;
-          // 3 smooth sub-sampled tail bands: far (100%..60%), mid (60%..28%), near (28%..0%)
-          const t0 = Math.max(0, headT - span);
-          const t1 = Math.max(0, headT - span * 0.60);
-          const t2 = Math.max(0, headT - span * 0.28);
-
-          const addBand = (path, a, b) => {
-            if (b <= a + 0.001) return;
-            let started = false;
-            for (let s = 0; s <= 4; s++) {
-              const pt = sampleArcPos(a + (b - a) * (s * 0.25), len, arcVisFront);
-              if (pt) {
-                if (!started) { path.moveTo(pt.x, pt.y); started = true; }
-                else path.lineTo(pt.x, pt.y);
-              } else {
-                started = false;
-              }
-            }
-          };
-
-          addBand(pTailFar, t0, t1);
-          addBand(pTailMid, t1, t2);
-          addBand(pTailNear, t2, headT);
-
-          cometHeads.push({
-            x: headPt.x,
-            y: headPt.y,
-            glow: isHeavy ? 20 : 12,
-            core: isHeavy ? 2.5 : 1.6,
-          });
+          const span = isHeavy ? 0.17 : 0.12;
+          const tStart = Math.max(0, headT - span);
+          const steps = 10;
+          const pts = [];
+          for (let s = 0; s <= steps; s++) {
+            const u = s / steps;
+            const pt = sampleArcPos(tStart + (headT - tStart) * u, len, arcVisFront);
+            if (pt) pts.push({ x: pt.x, y: pt.y, u });
+          }
+          if (pts.length >= 2) {
+            cones.push({
+              pts,
+              head: headPt,
+              halfW: isHeavy ? 2.1 : 1.35,
+              glow: isHeavy ? 18 : 11,
+              core: isHeavy ? 2.1 : 1.35,
+              alpha: isHeavy ? 0.95 : 0.72,
+            });
+          }
         }
 
         // 1. Razor-thin delicate tracks (3 batched strokes total)
@@ -4476,30 +4462,59 @@
         ctx.lineWidth = 0.72;
         ctx.stroke(pTier2);
 
-        // 2. Prominent luminous traveling signal tails (3 batched strokes total)
-        ctx.strokeStyle = 'rgba(218, 210, 255, 0.28)';
-        ctx.lineWidth = 1.1;
-        ctx.stroke(pTailFar);
+        // 2. Smooth tapered cone pulses (continuous needle-to-head gradient polygon)
+        for (let i = 0; i < cones.length; i++) {
+          const c = cones[i];
+          const pts = c.pts;
+          const n = pts.length;
+          const leftX = new Float32Array(n);
+          const leftY = new Float32Array(n);
+          const rightX = new Float32Array(n);
+          const rightY = new Float32Array(n);
 
-        ctx.strokeStyle = 'rgba(240, 236, 255, 0.62)';
-        ctx.lineWidth = 1.8;
-        ctx.stroke(pTailMid);
+          for (let k = 0; k < n; k++) {
+            const pPrev = pts[Math.max(0, k - 1)];
+            const pNext = pts[Math.min(n - 1, k + 1)];
+            const dx = pNext.x - pPrev.x;
+            const dy = pNext.y - pPrev.y;
+            const d = Math.hypot(dx, dy) || 1;
+            const nx = -dy / d;
+            const ny = dx / d;
+            // Smooth cone taper: 0 at tail tip -> halfW at head
+            const w = c.halfW * Math.pow(pts[k].u, 1.35);
+            leftX[k] = pts[k].x + nx * w;
+            leftY[k] = pts[k].y + ny * w;
+            rightX[k] = pts[k].x - nx * w;
+            rightY[k] = pts[k].y - ny * w;
+          }
 
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.94)';
-        ctx.lineWidth = 2.5;
-        ctx.stroke(pTailNear);
+          const tailPt = pts[0];
+          const headPt = pts[n - 1];
+          const grad = ctx.createLinearGradient(tailPt.x, tailPt.y, headPt.x, headPt.y);
+          grad.addColorStop(0, 'rgba(218, 210, 255, 0)');
+          grad.addColorStop(0.55, `rgba(236, 230, 255, ${(c.alpha * 0.48).toFixed(2)})`);
+          grad.addColorStop(1, `rgba(255, 255, 255, ${c.alpha.toFixed(2)})`);
 
-        // 3. Radiant signal heads (sprite bloom + crisp white core)
-        for (let i = 0; i < cometHeads.length; i++) {
-          const h = cometHeads[i];
-          ctx.drawImage(spriteWhite, h.x - h.glow * 0.5, h.y - h.glow * 0.5, h.glow, h.glow);
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.moveTo(leftX[0], leftY[0]);
+          for (let k = 1; k < n; k++) ctx.lineTo(leftX[k], leftY[k]);
+          for (let k = n - 1; k >= 0; k--) ctx.lineTo(rightX[k], rightY[k]);
+          ctx.closePath();
+          ctx.fill();
+
+          // Soft radiant cone tip bloom
+          ctx.drawImage(spriteWhite, headPt.x - c.glow * 0.5, headPt.y - c.glow * 0.5, c.glow, c.glow);
         }
+
+        // 3. Batched crisp white cone tips
         ctx.fillStyle = '#ffffff';
         ctx.beginPath();
-        for (let i = 0; i < cometHeads.length; i++) {
-          const h = cometHeads[i];
-          ctx.moveTo(h.x + h.core, h.y);
-          ctx.arc(h.x, h.y, h.core, 0, Math.PI * 2);
+        for (let i = 0; i < cones.length; i++) {
+          const c = cones[i];
+          const h = c.pts[c.pts.length - 1];
+          ctx.moveTo(h.x + c.core, h.y);
+          ctx.arc(h.x, h.y, c.core, 0, Math.PI * 2);
         }
         ctx.fill();
       }
