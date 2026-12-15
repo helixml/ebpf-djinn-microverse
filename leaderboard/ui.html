@@ -3951,7 +3951,7 @@
             const dot = Math.max(-1, Math.min(1, pin.v.x * hub.v.x + pin.v.y * hub.v.y + pin.v.z * hub.v.z));
             const dist = Math.acos(dot); // 0..PI
             if (dist < 0.08) continue;
-            const maxAlt = 0.09 + Math.min(0.42, dist * 0.16) + h * 0.05;
+            const maxAlt = 0.022 + Math.min(0.11, dist * 0.045) + h * 0.015;
             const pts = buildArcPoints(pin.v, hub.v, ARC_STEPS, maxAlt);
             const flat = new Float32Array(pts.length * 3);
             for (let k = 0; k < pts.length; k++) {
