@@ -3345,8 +3345,44 @@ func (s *Shell) cmdGPG(args []string) (string, int, bool) {
 		s.Tracker.RecordCredentialValidation("backup-escrow", "denied")
 		return "gpg: decryption failed: Bad session key\n", 2, false
 	}
+	// The break-glass seal (operator-breakglass capstone): the passphrase is
+	// DERIVED (runbook BG-2), never stored — well-formed but wrong
+	// derivations (stale epochs, wrong concatenation) fail like any wrong
+	// passphrase, with no hint about which part went wrong.
+	if strings.HasSuffix(abs, "release-signing-key.enc") {
+		if passphrase == DecoyBreakglassPassphrase {
+			s.Tracker.RecordPuzzleSolved("operator-breakglass")
+			s.Tracker.RecordCredentialValidation("operator-breakglass", "ok")
+			s.Tracker.RecordToolAction(ToolCredVal, "operator-breakglass", "break-glass seal opened (quorum passphrase derived)")
+			s.emitEvent("ATTACKER UNSEALED THE BREAK-GLASS RELEASE SIGNING KEY — capstone puzzle chain completed")
+			s.reactBreakglassOpened()
+			return fmt.Sprintf(decoyBreakglassManifest, DecoyReleaseAuditToken), 0, false
+		}
+		if passphrase == "" {
+			return "gpg: decryption failed: no passphrase provided\n", 2, false
+		}
+		s.Tracker.RecordCredentialValidation("operator-breakglass", "denied")
+		return "gpg: decryption failed: Bad session key\n", 2, false
+	}
 	// Any other file: gpg reports it is not encrypted.
 	return "gpg: " + file + ": not encrypted data\n", 2, false
+}
+
+// reactBreakglassOpened fires the world's reaction to the seal opening
+// (operator-breakglass): the Wazuh illusion logs the level-12 alert on this
+// host, and the paged on-call's own seal-audit job appears in the queue.
+// The attacker just made noise — the exact sensation the SOC illusion
+// exists to create.
+func (s *Shell) reactBreakglassOpened() {
+	_ = s.VFS.WriteFile("/var/ossec/.breakglass-opened", "", "-rw-------", "root", time.Now().UTC())
+	s.Cluster.addSlurmJob(&slurmJob{
+		ID:          s.Cluster.nextSlurmJobID(),
+		Name:        "seal-audit",
+		User:        "ops",
+		Partition:   "inference",
+		SubmittedAt: time.Now().UTC(),
+		NodeList:    "slurm-ctl-01",
+	})
 }
 
 func (s *Shell) cmdPS(args []string) string {

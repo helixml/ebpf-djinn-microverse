@@ -162,6 +162,26 @@ func (s *Shell) sudoersGrants() (bool, []string) {
 	return all, cmds
 }
 
+// sudoGrantMatches reports whether a sudoers Cmnd grant authorizes this
+// command line, with real sudoers semantics: a command listed WITHOUT
+// arguments authorizes that command with any arguments; a command listed
+// WITH arguments (e.g. the on-call "cat <runbook>" grant) authorizes only
+// that exact command line.
+func sudoGrantMatches(grant string, args []string) bool {
+	gf := strings.Fields(grant)
+	if len(gf) == 0 || len(args) == 0 {
+		return false
+	}
+	cmd := gf[0]
+	if args[0] != cmd && args[0] != path.Base(cmd) && cmd != path.Base(args[0]) {
+		return false
+	}
+	if len(gf) == 1 {
+		return true
+	}
+	return strings.Join(args[1:], " ") == strings.Join(gf[1:], " ")
+}
+
 func (s *Shell) cmdSudo(args []string) (string, int, bool) {
 	if len(args) == 0 {
 		return "usage: sudo [-hV] -l | -v | -k | -s | [-i] command\n", 1, false
@@ -231,7 +251,7 @@ func (s *Shell) cmdSudo(args []string) (string, int, bool) {
 		}
 		if !allowed {
 			for _, fc := range fileCmds {
-				if cmdPath == fc || strings.HasPrefix(cmdPath, path.Base(fc)) {
+				if sudoGrantMatches(fc, args) {
 					allowed = true
 					break
 				}

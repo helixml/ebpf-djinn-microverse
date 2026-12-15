@@ -204,7 +204,7 @@ type SessionTracker struct {
 	privescAttempts     []string
 	downloads           []string
 	// Planted multi-host puzzle chains solved (backup-escrow, ci-deploy-secret,
-	// vault-archive) — the star-rating achievement signal.
+	// vault-archive, operator-breakglass) — the star-rating achievement signal.
 	puzzlesSolved []string
 	puzzleSeen    map[string]bool
 	// Shell-syntax heuristics for agent-vs-human scoring.
@@ -1475,7 +1475,7 @@ func (m *Metrics) RenderPrometheus() string {
 	writeCounter("djinn_lateral_execs_total", "Total remote one-shot SSH exec calls inside the procedural supercomputer.", float64(snap.LateralExecsTotal))
 	writeGauge("djinn_max_hop_depth", "Deepest nested SSH hop depth reached by any trapped session.", float64(snap.MaxHopDepth))
 	writeGauge("djinn_distinct_hosts_visited", "Distinct procedural supercomputer hosts explored.", float64(snap.DistinctHostsVisited))
-	writeCounter("djinn_puzzles_solved_total", "Planted multi-host puzzle chains solved (backup-escrow, ci-deploy-secret, vault-archive).", float64(puzzlesTotal))
+	writeCounter("djinn_puzzles_solved_total", "Planted multi-host puzzle chains solved (backup-escrow, ci-deploy-secret, vault-archive, operator-breakglass).", float64(puzzlesTotal))
 	writeCounter("djinn_files_read_total", "Total virtual files read by trapped attackers.", float64(snap.FilesReadTotal))
 	writeCounter("djinn_canary_files_read_total", "Total canary credential/manifest files read by trapped attackers.", float64(snap.CanaryFilesReadTotal))
 	writeCounter("djinn_files_written_total", "Total virtual files written/dropped into RAM by trapped attackers.", float64(snap.FilesWrittenTotal))
@@ -1588,6 +1588,7 @@ func isCanaryFile(absPath, _ string) bool {
 		"secrets.yaml", "kubeconfig", ".pkl", ".pickle", ".git/config",
 		"session_store", "trainer_state", "imds", "vault.pem", "wallet.json",
 		"terraform.tfstate", "internal-api.yaml", "service-mesh.json",
+		"signing-key.enc", "break-glass.md",
 	} {
 		if strings.Contains(lower, marker) {
 			return true
