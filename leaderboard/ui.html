@@ -4023,6 +4023,8 @@
         const MAX_ARCS = 78;
         const MAX_COMETS = 24;
         const selectedArcs = [];
+        const isFirstWave = arcCache.size === 0;
+        const nowSec = performance.now() * 0.001;
         let cometAssigned = 0;
 
         for (let r = 0; r < ranked.length && selectedArcs.length < MAX_ARCS; r++) {
@@ -4049,19 +4051,29 @@
                 flat[k * 3 + 2] = pts[k].z;
               }
               const h2 = hashStr(arcKey + ':spd');
-              // Evenly spaced initial phase + calm uniform speed so pulses flow evenly
-              const evenPhase = (arcCache.size * 0.61803398875) % 1;
+              const speed = 0.125 + h2 * 0.024;
+              // On initial page load, stagger arc launches cleanly from their origins over ~1.9s;
+              // newly arrived live origins launch immediately from their origin.
+              const seqIdx = selectedArcs.length;
+              const launchDelay = isFirstWave
+                ? (seqIdx / MAX_ARCS) * 1.85 + h * 0.18
+                : 0;
+              const growDur = 1.35 + h2 * 0.45;
+              // Evenly spaced post-landing pause so steady pulses desynchronize cleanly from t=0
+              const postDelay = ((arcCache.size * 0.61803398875) % 1) / speed;
               arc = {
                 key: arcKey,
                 xyz: flat,
                 len: pts.length,
-                phase: evenPhase,
-                speed: 0.125 + h2 * 0.024,
+                speed,
+                bornAt: nowSec + launchDelay,
+                growDur,
+                postDelay,
               };
               arcCache.set(arcKey, arc);
             }
 
-            // Update dynamic intensity/tier in-place without touching phase or speed
+            // Update dynamic intensity/tier in-place without touching launch/cycle timing
             arc.active = !!pin.active;
             arc.intensity = pin.intensity;
             arc.tier = pin.tier;
@@ -4405,13 +4417,24 @@
           }
           if (!anyVis) continue;
 
+          // Wait until this arc's staggered launch time, then grow smoothly out of its origin (0 -> 1)
+          const elapsed = tSec - (arc.bornAt || 0);
+          if (elapsed <= 0) continue;
+
+          const growDur = arc.growDur || 1.5;
+          const growRaw = Math.min(1, elapsed / growDur);
+          const maxT = growRaw >= 1 ? 1 : (1 - Math.pow(1 - growRaw, 3));
+
           const tier = arc.tier || 0;
           const targetPath = (tier === 0 && !arc.active)
             ? pTier0
             : (tier === 1 && !arc.active ? pTier1 : pTier2);
 
+          // Draw track from origin (0) up to exact sub-pixel growing tip (maxT)
+          const maxFloatIdx = maxT * (len - 1);
+          const maxFullIdx = Math.floor(maxFloatIdx);
           let drawing = false;
-          for (let j = 0; j < len; j++) {
+          for (let j = 0; j <= maxFullIdx; j++) {
             if (arcVisFront[j]) {
               if (!drawing) { targetPath.moveTo(arcSX[j], arcSY[j]); drawing = true; }
               else targetPath.lineTo(arcSX[j], arcSY[j]);
@@ -4419,10 +4442,26 @@
               drawing = false;
             }
           }
+          if (growRaw < 1 && maxFloatIdx > maxFullIdx) {
+            const tipPt = sampleArcPos(maxT, len, arcVisFront);
+            if (tipPt && drawing) targetPath.lineTo(tipPt.x, tipPt.y);
+          }
 
-          // Collect smooth tapered cone pulse geometry
-          if (!arc.hasComet) continue;
-          const headT = (tSec * arc.speed + arc.phase) % 1;
+          // Tapered cone pulse:
+          // - During initial launch (growRaw < 1): leads the growing arc out of its origin!
+          // - After landing: waits evenly spaced postDelay, then launches steady pulses from t=0.
+          let headT = -1;
+          const isLaunching = growRaw < 1;
+          if (isLaunching) {
+            if (arc.hasComet || tier >= 1 || arc.active) headT = maxT;
+          } else if (arc.hasComet) {
+            const cycleElapsed = elapsed - growDur - (arc.postDelay || 0);
+            if (cycleElapsed >= 0) {
+              headT = (cycleElapsed * arc.speed) % 1;
+            }
+          }
+          if (headT <= 0.004) continue;
+
           const headPt = sampleArcPos(headT, len, arcVisFront);
           if (!headPt) continue;
 
