@@ -410,14 +410,16 @@
       border-radius: 3px;
     }
 
-    .hud-spark-wrap {
+    .hud-spark-wrap,
+    .hud-spark-wrap.ts-wrap {
       position: relative;
-      height: 82px;
+      height: 116px;
       width: 100%;
     }
 
     .hud-spark-wrap .ts-svg {
-      height: 82px;
+      width: 100%;
+      height: 100%;
     }
 
     /* Bottom-center minimal globe controls & legend */
@@ -731,7 +733,7 @@
     .ts-wrap {
       position: relative;
       width: 100%;
-      height: 254px;
+      height: 116px;
     }
 
     .ts-svg {
@@ -3453,11 +3455,11 @@
       const step = chartTickStep(peak, isDuration);
       const tickCount = Math.max(1, Math.ceil(peak / step));
       const yMax = step * tickCount;
-      const compact = H < 120;
-      const padL = compact ? 6 : (isDuration ? 63 : 48);
-      const padR = compact ? 6 : 22;
-      const padT = compact ? 14 : 19;
-      const padB = compact ? 10 : 25;
+      const compact = H < 140;
+      const padL = compact ? 8 : (isDuration ? 63 : 48);
+      const padR = compact ? 8 : 22;
+      const padT = compact ? 18 : 19;
+      const padB = compact ? 18 : 25;
       const plotW = W - padL - padR;
       const plotH = H - padT - padB;
       const baseY = H - padB;
