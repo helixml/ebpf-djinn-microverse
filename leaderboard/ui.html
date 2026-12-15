@@ -223,7 +223,7 @@
 
     .hud-right {
       right: 24px;
-      width: 280px;
+      width: 304px;
     }
 
     .hud-block {
@@ -1017,13 +1017,32 @@
     .country-name {
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
       font-size: 11.5px;
       font-weight: 500;
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+
+    .country-label {
       min-width: 0;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+    }
+
+    .country-live {
+      flex: none;
+      font-family: var(--mono);
+      font-size: 9px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      padding: 1px 4px;
+      border-radius: 3px;
+      color: var(--emerald);
+      background: var(--emerald-soft);
+      border: 1px solid rgba(52, 211, 153, 0.28);
+      line-height: 1.3;
     }
 
     .country-meta {
@@ -4693,11 +4712,11 @@
           <button class="country-row${sel}" type="button" aria-pressed="${!!sel}" data-cc="${esc(c.country_code)}" data-cn="${esc(c.country_name)}">
             <div class="country-top">
               <span class="country-name">
-                <span>${flagEmoji(c.country_code)}</span>
-                <span>${esc(c.country_name)}</span>
-                ${c.active ? '<span class="badge badge-online">LIVE</span>' : ''}
+                <span style="flex:none">${flagEmoji(c.country_code)}</span>
+                <span class="country-label" title="${esc(c.country_name)}">${esc(c.country_name)}</span>
+                ${c.active ? '<span class="country-live">LIVE</span>' : ''}
               </span>
-              <span class="country-meta"><strong>${fmtDuration(c.dwell_seconds)}</strong> <span>${fmtNum(c.unique_agents)} ${c.unique_agents === 1 ? 'agent' : 'agents'}</span></span>
+              <span class="country-meta"><strong>${fmtDuration(c.dwell_seconds)}</strong> <span>${fmtNum(c.unique_agents)}</span></span>
             </div>
             <div class="bar-track">
               <div class="bar-fill" style="width:${pct.toFixed(1)}%"></div>
