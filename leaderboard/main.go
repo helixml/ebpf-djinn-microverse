@@ -408,6 +408,7 @@ func main() {
 	app := pocketbase.New()
 	cfg := loadConfig()
 	var geo *geoResolver
+	var ingestMu sync.Mutex
 
 	app.OnBootstrap().BindFunc(func(e *core.BootstrapEvent) error {
 		if err := e.Next(); err != nil {
@@ -415,6 +416,9 @@ func main() {
 		}
 		if err := ensureSchema(e.App); err != nil {
 			return err
+		}
+		if _, err := expireOfflineNodeSessions(e.App, time.Now().UTC()); err != nil {
+			log.Printf("expire offline node sessions: %v", err)
 		}
 		geo = newGeoResolver(e.App)
 		go backfillSessionGeo(e.App, geo)
@@ -426,7 +430,14 @@ func main() {
 		if geo == nil {
 			geo = newGeoResolver(se.App)
 		}
-		registerRoutes(se.App, se.Router, cfg, geo)
+		se.App.Cron().MustAdd("expire_offline_node_sessions", "* * * * *", func() {
+			ingestMu.Lock()
+			defer ingestMu.Unlock()
+			if _, err := expireOfflineNodeSessions(se.App, time.Now().UTC()); err != nil {
+				log.Printf("expire offline node sessions: %v", err)
+			}
+		})
+		registerRoutesWithLock(se.App, se.Router, cfg, geo, &ingestMu)
 		return se.Next()
 	})
 
@@ -617,8 +628,11 @@ func ensureSchema(app core.App) error {
 }
 
 func registerRoutes(app core.App, r *router.Router[*core.RequestEvent], cfg config, geo *geoResolver) {
+	registerRoutesWithLock(app, r, cfg, geo, &sync.Mutex{})
+}
+
+func registerRoutesWithLock(app core.App, r *router.Router[*core.RequestEvent], cfg config, geo *geoResolver, ingestMu *sync.Mutex) {
 	limiter := newIPLimiter(maxRatePerMinute, time.Minute)
-	var ingestMu sync.Mutex
 
 	r.GET("/", func(e *core.RequestEvent) error {
 		e.Response.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -909,7 +923,7 @@ func ingestReport(ctx context.Context, app core.App, cfg config, geo *geoResolve
 		collectionSessions,
 		"node_id = {:node_id} && active = true",
 		"",
-		500,
+		0,
 		0,
 		dbx.Params{"node_id": report.NodeID},
 	)
@@ -1045,11 +1059,92 @@ func matchesEntry(source, entry string) bool {
 	return source == entry || (entry == "jupyter" && (source == "jupyter-terminal" || source == "jupyter-kernel"))
 }
 
+func isNodeOnline(rec *core.Record, now time.Time) bool {
+	if rec == nil {
+		return false
+	}
+	lastSeen := parseTimestamp(rec.GetString("last_seen_at"))
+	return !lastSeen.IsZero() && now.Sub(lastSeen) <= nodeOnlineWindow
+}
+
+func onlineNodeSet(nodeRecs []*core.Record, now time.Time) map[string]bool {
+	online := make(map[string]bool, len(nodeRecs))
+	for _, rec := range nodeRecs {
+		if isNodeOnline(rec, now) {
+			online[rec.GetString("node_id")] = true
+		}
+	}
+	return online
+}
+
+// expireOfflineNodeSessions marks sessions belonging to offline nodes as
+// inactive in PocketBase so decommissioned or renamed nodes do not leave
+// permanently-active rows behind. It backfills ended_at from the node's last
+// heartbeat when valid so historical session timestamps stay accurate.
+func expireOfflineNodeSessions(app core.App, now time.Time) (int, error) {
+	if app == nil {
+		return 0, nil
+	}
+	nodeRecs, err := app.FindAllRecords(collectionNodes)
+	if err != nil {
+		return 0, err
+	}
+	nodesByID := make(map[string]*core.Record, len(nodeRecs))
+	online := make(map[string]bool, len(nodeRecs))
+	for _, rec := range nodeRecs {
+		nid := rec.GetString("node_id")
+		nodesByID[nid] = rec
+		if isNodeOnline(rec, now) {
+			online[nid] = true
+		}
+	}
+
+	activeRecs, err := app.FindRecordsByFilter(collectionSessions, "active = true", "", 0, 0)
+	if err != nil {
+		return 0, err
+	}
+	expired := 0
+	for _, rec := range activeRecs {
+		nid := rec.GetString("node_id")
+		if online[nid] {
+			continue
+		}
+		rec.Set("active", false)
+		if rec.GetString("ended_at") == "" {
+			endedAt := now.UTC()
+			if nodeRec := nodesByID[nid]; nodeRec != nil {
+				if lastSeen := parseTimestamp(nodeRec.GetString("last_seen_at")); !lastSeen.IsZero() {
+					startedAt := parseTimestamp(rec.GetString("started_at"))
+					if startedAt.IsZero() || !lastSeen.Before(startedAt) {
+						endedAt = lastSeen.UTC()
+					}
+				}
+			}
+			rec.Set("ended_at", endedAt.Format(time.RFC3339))
+		}
+		if err := app.Save(rec); err == nil {
+			expired++
+		}
+	}
+
+	for _, nodeRec := range nodeRecs {
+		if online[nodeRec.GetString("node_id")] {
+			continue
+		}
+		if nodeRec.GetFloat("sessions_active") > 0 {
+			nodeRec.Set("sessions_active", 0)
+			_ = app.Save(nodeRec)
+		}
+	}
+	return expired, nil
+}
+
 func buildLeaderboard(app core.App, qp queryParams, now time.Time, fullIPs bool) (leaderboardResponse, error) {
 	nodeRecs, err := app.FindAllRecords(collectionNodes)
 	if err != nil {
 		return leaderboardResponse{}, err
 	}
+	onlineNodes := onlineNodeSet(nodeRecs, now)
 	sessionRecs, err := app.FindAllRecords(collectionSessions)
 	if err != nil {
 		return leaderboardResponse{}, err
@@ -1149,9 +1244,10 @@ func buildLeaderboard(app core.App, qp queryParams, now time.Time, fullIPs bool)
 			continue
 		}
 
+		nodeID := rec.GetString("node_id")
 		se := sessionEntry{
 			SessionKey:             rec.GetString("session_key"),
-			NodeID:                 rec.GetString("node_id"),
+			NodeID:                 nodeID,
 			NodeLabel:              rec.GetString("node_label"),
 			Hostname:               rec.GetString("hostname"),
 			Source:                 rec.GetString("source"),
@@ -1162,7 +1258,7 @@ func buildLeaderboard(app core.App, qp queryParams, now time.Time, fullIPs bool)
 			City:                   rec.GetString("city"),
 			ASNOrg:                 rec.GetString("asn_org"),
 			User:                   rec.GetString("user"),
-			Active:                 rec.GetBool("active"),
+			Active:                 rec.GetBool("active") && onlineNodes[nodeID],
 			StartedAt:              startedAtStr,
 			EndedAt:                endedAtStr,
 			DurationSeconds:        round2(rec.GetFloat("duration_seconds")),
@@ -1616,8 +1712,7 @@ func buildLeaderboard(app core.App, qp queryParams, now time.Time, fullIPs bool)
 	for _, rec := range nodeRecs {
 		nodeID := rec.GetString("node_id")
 		lastSeenStr := rec.GetString("last_seen_at")
-		lastSeen := parseTimestamp(lastSeenStr)
-		online := !lastSeen.IsZero() && now.Sub(lastSeen) <= nodeOnlineWindow
+		online := onlineNodes[nodeID]
 
 		ne := nodeEntry{
 			NodeID:             nodeID,

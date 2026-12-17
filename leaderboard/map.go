@@ -276,12 +276,18 @@ func buildAgentMap(app core.App, agentID string, qp queryParams, now time.Time, 
 		return agentMapResponse{}, false, nil
 	}
 
-	resp := buildAgentDungeonFromRecords(agentID, matched, now, fullIPs)
+	nodeRecs, err := app.FindAllRecords(collectionNodes)
+	if err != nil {
+		return agentMapResponse{}, false, err
+	}
+	onlineNodes := onlineNodeSet(nodeRecs, now)
+
+	resp := buildAgentDungeonFromRecords(agentID, matched, onlineNodes, now, fullIPs)
 	resp.WindowFallback = windowFallback
 	return resp, true, nil
 }
 
-func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.Time, fullIPs bool) agentMapResponse {
+func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, onlineNodes map[string]bool, now time.Time, fullIPs bool) agentMapResponse {
 	// Sort chronologically oldest -> newest so path & discovery order match reality.
 	ordered := make([]*core.Record, len(recs))
 	copy(ordered, recs)
@@ -394,7 +400,7 @@ func buildAgentDungeonFromRecords(agentID string, recs []*core.Record, now time.
 			agent.City = rec.GetString("city")
 			agent.ASNOrg = rec.GetString("asn_org")
 		}
-		active := rec.GetBool("active")
+		active := rec.GetBool("active") && onlineNodes[rec.GetString("node_id")]
 		if active {
 			agent.Active = true
 		}

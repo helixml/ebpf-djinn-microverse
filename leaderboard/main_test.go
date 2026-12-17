@@ -924,3 +924,211 @@ func TestLeaderboardDefaultSortByCommands(t *testing.T) {
 		t.Fatalf("expected sessions sorted by commands desc, got %+v", lb.Sessions)
 	}
 }
+
+func TestOfflineNodeSessionsMarkedInactive(t *testing.T) {
+	app, _ := newTestServer(t, config{})
+	geo := newGeoResolver(app)
+	geo.disabled = false
+	geo.lookupFunc = func(_ context.Context, ip string) (geoInfo, bool) {
+		switch ip {
+		case "198.51.100.42":
+			return geoInfo{CountryCode: "IS", CountryName: "Iceland", Lat: 64.1, Lon: -21.9, HasCoords: true}, true
+		case "203.0.113.77":
+			return geoInfo{CountryCode: "TR", CountryName: "Türkiye", Lat: 38.4, Lon: 27.1, HasCoords: true}, true
+		default:
+			return geoInfo{}, false
+		}
+	}
+
+	now := time.Now().UTC().Truncate(time.Second)
+	offlineSeen := now.Add(-7 * 24 * time.Hour)
+	sixDaysAgo := now.Add(-6 * 24 * time.Hour)
+
+	// Offline/renamed node leaves an active session behind 7d ago.
+	offlineReport := telemetryReport{
+		NodeID:    "vultr-london-canary-01",
+		NodeLabel: "vultr-uk-canary",
+		Hostname:  "prod-gpu-01",
+		SentAt:    offlineSeen,
+		Metrics: metricsSnapshot{
+			SessionsTotal:  1,
+			SessionsActive: 1,
+			ActiveSessions: []sessionSnapshot{
+				{
+					ID:              356,
+					Source:          "ssh",
+					RemoteIP:        "198.51.100.42",
+					User:            "deploy",
+					Active:          true,
+					StartedAt:       offlineSeen.Add(-13 * time.Hour),
+					DurationSeconds: 46800,
+					Commands:        0,
+					CurrentHost:     "bastion-01",
+					HostsVisited:    []string{"prod-gpu-01", "bastion-01"},
+				},
+			},
+		},
+	}
+	if _, err := ingestReport(t.Context(), app, config{}, geo, "", offlineReport, offlineSeen); err != nil {
+		t.Fatalf("ingest offlineReport: %v", err)
+	}
+
+	// Online node has an ended session for the same Iceland agent 6d ago, plus a live session for another agent.
+	onlineReport := telemetryReport{
+		NodeID:   "vultr-prod-gpu-01",
+		Hostname: "prod-gpu-01",
+		SentAt:   now,
+		Metrics: metricsSnapshot{
+			SessionsTotal:  2,
+			SessionsActive: 1,
+			ActiveSessions: []sessionSnapshot{
+				{
+					ID:              10,
+					Source:          "ssh",
+					RemoteIP:        "203.0.113.77",
+					User:            "deploy",
+					Active:          true,
+					StartedAt:       now.Add(-2 * time.Minute),
+					DurationSeconds: 120,
+					Commands:        40,
+					CurrentHost:     "bastion-01",
+					HostsVisited:    []string{"prod-gpu-01", "bastion-01"},
+				},
+			},
+			RecentSessions: []sessionSnapshot{
+				{
+					ID:              9,
+					Source:          "ssh",
+					RemoteIP:        "198.51.100.42",
+					User:            "deploy",
+					Active:          false,
+					StartedAt:       sixDaysAgo.Add(-time.Minute),
+					EndedAt:         sixDaysAgo,
+					DurationSeconds: 60,
+					Commands:        100,
+					HostsVisited:    []string{"prod-gpu-01"},
+				},
+			},
+		},
+	}
+	if _, err := ingestReport(t.Context(), app, config{}, geo, "", onlineReport, now); err != nil {
+		t.Fatalf("ingest onlineReport: %v", err)
+	}
+
+	icelandID := deriveAgentID("198.51.100.42", "")
+	turkiyeID := deriveAgentID("203.0.113.77", "")
+
+	// 1. Even before DB cleanup runs, buildLeaderboard and buildAgentMap must
+	// not treat sessions from offline nodes as active.
+	lb, err := buildLeaderboard(app, queryParams{Range: "all", Limit: 100, SortBy: "commands"}, now, false)
+	if err != nil {
+		t.Fatalf("buildLeaderboard: %v", err)
+	}
+	if lb.Summary.SessionsActive != 1 {
+		t.Fatalf("expected 1 active session overall, got %d", lb.Summary.SessionsActive)
+	}
+	agentsByID := map[string]agentEntry{}
+	for _, a := range lb.Agents {
+		agentsByID[a.AgentID] = a
+	}
+	if agentsByID[icelandID].Active {
+		t.Fatalf("expected offline-node agent %s to be inactive, got active=true", icelandID)
+	}
+	if agentsByID[icelandID].LastSeenAt != sixDaysAgo.Format(time.RFC3339) {
+		t.Fatalf("expected iceland LastSeenAt=%s, got %s", sixDaysAgo.Format(time.RFC3339), agentsByID[icelandID].LastSeenAt)
+	}
+	if !agentsByID[turkiyeID].Active {
+		t.Fatalf("expected online-node agent %s to remain active", turkiyeID)
+	}
+	for _, n := range lb.Nodes {
+		if n.NodeID == "vultr-london-canary-01" && (n.Online || n.SessionsActive != 0) {
+			t.Fatalf("expected offline node sessions_active=0, got online=%v sessions_active=%d", n.Online, n.SessionsActive)
+		}
+		if n.NodeID == "vultr-prod-gpu-01" && (!n.Online || n.SessionsActive != 1) {
+			t.Fatalf("expected online node sessions_active=1, got online=%v sessions_active=%d", n.Online, n.SessionsActive)
+		}
+	}
+	for _, c := range lb.Geo.Countries {
+		if c.CountryCode == "IS" && c.Active {
+			t.Fatalf("expected IS country active=false when only session is on offline node")
+		}
+		if c.CountryCode == "TR" && !c.Active {
+			t.Fatalf("expected TR country active=true")
+		}
+	}
+
+	icelandMap, found, err := buildAgentMap(app, icelandID, queryParams{}, now, false)
+	if err != nil || !found {
+		t.Fatalf("buildAgentMap(%s): found=%v err=%v", icelandID, found, err)
+	}
+	if icelandMap.Agent.Active {
+		t.Fatalf("expected iceland agent map active=false, got true")
+	}
+	for _, rm := range icelandMap.Rooms {
+		if rm.ID == "host:bastion-01" && rm.IsCurrent {
+			t.Fatalf("expected offline node's stale active session not to pin IsCurrent on bastion-01")
+		}
+	}
+
+	turkiyeMap, found, err := buildAgentMap(app, turkiyeID, queryParams{}, now, false)
+	if err != nil || !found {
+		t.Fatalf("buildAgentMap(%s): found=%v err=%v", turkiyeID, found, err)
+	}
+	if !turkiyeMap.Agent.Active {
+		t.Fatalf("expected online-node agent map active=true")
+	}
+
+	// 2. expireOfflineNodeSessions should persist active=false and backfill
+	// ended_at with the offline node's last_seen_at (not now), while leaving
+	// the online node's session untouched.
+	expired, err := expireOfflineNodeSessions(app, now)
+	if err != nil {
+		t.Fatalf("expireOfflineNodeSessions: %v", err)
+	}
+	if expired != 1 {
+		t.Fatalf("expected 1 expired session, got %d", expired)
+	}
+
+	sessRecs, err := app.FindAllRecords(collectionSessions)
+	if err != nil {
+		t.Fatalf("FindAllRecords(sessions): %v", err)
+	}
+	for _, rec := range sessRecs {
+		switch rec.GetString("node_id") {
+		case "vultr-london-canary-01":
+			if rec.GetBool("active") {
+				t.Fatalf("expected offline session persisted as active=false")
+			}
+			if got := rec.GetString("ended_at"); got != offlineSeen.Format(time.RFC3339) {
+				t.Fatalf("expected ended_at=%s, got %q", offlineSeen.Format(time.RFC3339), got)
+			}
+		case "vultr-prod-gpu-01":
+			if rec.GetString("agent_id") == turkiyeID && !rec.GetBool("active") {
+				t.Fatalf("expected online node session to stay active=true")
+			}
+		}
+	}
+	offlineNode, err := app.FindFirstRecordByFilter(collectionNodes, "node_id = 'vultr-london-canary-01'")
+	if err != nil {
+		t.Fatalf("find offline node: %v", err)
+	}
+	if offlineNode.GetFloat("sessions_active") != 0 {
+		t.Fatalf("expected offline node stored sessions_active=0, got %v", offlineNode.GetFloat("sessions_active"))
+	}
+
+	// Re-checking leaderboard after expiry: LastSeenAt must still be 6d ago (not now).
+	lbAfter, err := buildLeaderboard(app, queryParams{Range: "all", Limit: 100, SortBy: "commands"}, now, false)
+	if err != nil {
+		t.Fatalf("buildLeaderboard after expire: %v", err)
+	}
+	for _, a := range lbAfter.Agents {
+		if a.AgentID == icelandID {
+			if a.Active {
+				t.Fatalf("expected iceland agent inactive after expire")
+			}
+			if a.LastSeenAt != sixDaysAgo.Format(time.RFC3339) {
+				t.Fatalf("expected iceland LastSeenAt to remain %s after expire, got %s", sixDaysAgo.Format(time.RFC3339), a.LastSeenAt)
+			}
+		}
+	}
+}
