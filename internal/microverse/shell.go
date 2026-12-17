@@ -1050,10 +1050,7 @@ CA 'mlx5_1' .. 'mlx5_7': Active (400Gb/s NDR InfiniBand)
 	case "tar":
 		return s.cmdTar(rest)
 	case "zcat", "gunzip":
-		if len(rest) > 0 {
-			return s.cmdCat(rest)
-		}
-		return stdin, 0, false
+		return s.cmdZcat(cmd, rest, stdin, hasStdin)
 	case "gzip":
 		if len(rest) > 0 {
 			if c, ok := s.readNodeForCommand("gzip", rest[0]); ok {
@@ -2613,7 +2610,7 @@ func (s *Shell) cmdCurl(cmd string, args []string) (string, int, bool) {
 		abs := s.resolve(outputFile)
 		if abs == "/dev/null" || strings.HasPrefix(abs, "/dev/") {
 			body = ""
-		} else if err := s.VFS.WriteFile(abs, body, "-rw-r--r--", s.User, time.Now().UTC()); err != nil {
+		} else if err := s.writeHTTPOutputFile(abs, body); err != nil {
 			return fmt.Sprintf("curl: (23) Failed writing output to %s\n", outputFile), 23, false
 		} else {
 			s.Tracker.RecordFileWrite(s.CurrentHost(), abs)
@@ -2633,6 +2630,16 @@ func (s *Shell) cmdCurl(cmd string, args []string) (string, int, bool) {
 		return body + out, 0, false
 	}
 	return body, 0, false
+}
+
+// writeHTTPOutputFile stores a curl -o response. Large decoy exports bypass
+// the attacker-write per-file ceiling (they are lure payloads, not hostile
+// writes) while ordinary responses keep the normal quota path.
+func (s *Shell) writeHTTPOutputFile(abs, body string) error {
+	if len(body) > maxFileBytes {
+		return s.VFS.WriteDownloadFile(abs, body, "-rw-r--r--", s.User, time.Now().UTC())
+	}
+	return s.VFS.WriteFile(abs, body, "-rw-r--r--", s.User, time.Now().UTC())
 }
 
 // expandCurlWriteOut renders curl -w format strings (the common variables).

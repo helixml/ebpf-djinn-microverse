@@ -12,6 +12,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -29,6 +30,7 @@ type Node struct {
 	CountedBytes int64                      // exact quota-charged bytes on this node
 	AttrTouched  bool                       // world-persistence: chmod/chown on a planted node
 	Dyn          func(now time.Time) string // optional: content regenerated at read time
+	DynSize      func() int64               // optional: lazy size for content regenerated on demand
 	Children     map[string]*Node
 }
 
@@ -45,6 +47,9 @@ func (n *Node) ContentAt(now time.Time) string {
 func (n *Node) EffectiveSize() int64 {
 	if n.Size > 0 {
 		return n.Size
+	}
+	if n.DynSize != nil {
+		return n.DynSize()
 	}
 	return int64(len(n.Content))
 }
@@ -69,6 +74,13 @@ type VFS struct {
 	// attacker deleted so a restart does not resurrect them.
 	Dirty        bool
 	removedPaths map[string]bool
+
+	// Lazy per-world fake identity/credential corpus (poison.go). All hosts
+	// in a Cluster share one dataset through poisonShared so psql, VFS and S3
+	// surfaces agree on the same rows.
+	poisonOnce   sync.Once
+	poison       *poisonDataset
+	poisonShared func() *poisonDataset
 }
 
 // resetQuota zeroes the write accounting and marks every existing node as
@@ -424,6 +436,10 @@ credential_process = /usr/local/bin/aws-node-creds --role superpod-inference-nod
 
 	// Populate role-specific directories, configs, logs, and canary artifacts.
 	populateRoleVFS(v, spec, now)
+
+	// Fake customer / credential dumps exposed on the DB, backup and
+	// inference hosts (lazy per-world corpus; see poison.go).
+	plantPoisonExports(v, spec, now)
 
 	// Time-drifting role logs.
 	plantDynamicLogs(v, spec)
@@ -1034,7 +1050,40 @@ users:
 			_ = v.MkdirAll(d, "root", now.Add(-48*time.Hour))
 		}
 		v.mustWrite("/srv/db/.env", "POSTGRES_USER=postgres\nPOSTGRES_PASSWORD="+DecoyPostgresPassword+"\nCLICKHOUSE_PASSWORD="+DecoyClickHousePassword+"\nINFERENCES_RO_USER=analytics\nINFERENCES_RO_PASSWORD=r3ad0nlyAn4lyt1cs\n", "-rw-------", "root", now.Add(-24*time.Hour))
-		v.mustWrite("/srv/db/schema.sql", "CREATE TABLE inference_requests (ts TIMESTAMPTZ, node TEXT, model TEXT, tokens INT, ttft_ms FLOAT);\n", "-rw-r--r--", "root", now.Add(-72*time.Hour))
+		v.mustWrite("/srv/db/schema.sql", `CREATE TABLE inference_requests (ts TIMESTAMPTZ, node TEXT, model TEXT, tokens INT, ttft_ms FLOAT);
+
+CREATE TABLE public.customers (
+    id integer NOT NULL PRIMARY KEY,
+    first_name character varying(120),
+    last_name character varying(120),
+    email character varying(255) NOT NULL,
+    phone character varying(40),
+    date_of_birth date,
+    address_line1 character varying(255),
+    address_line2 character varying(255),
+    city character varying(120),
+    state character varying(120),
+    postal_code character varying(20),
+    country character varying(2),
+    signup_ip inet,
+    created_at timestamp without time zone,
+    last_login timestamp without time zone,
+    status character varying(24)
+);
+
+CREATE TABLE public.credentials (
+    id integer NOT NULL PRIMARY KEY,
+    email character varying(255) NOT NULL,
+    username character varying(255),
+    password character varying(255),
+    password_hash character varying(255),
+    hash_type character varying(24),
+    source character varying(120),
+    first_seen timestamp without time zone,
+    last_seen timestamp without time zone,
+    status character varying(24)
+);
+`, "-rw-r--r--", "root", now.Add(-72*time.Hour))
 
 	case RoleBastion:
 		for _, d := range []string{"/srv/ops", "/home/ops/.escrow"} {
@@ -1473,6 +1522,67 @@ func (v *VFS) WriteFile(absPath, content, mode, owner string, mod time.Time) err
 		Counted:      true,
 		CountedBytes: int64(len(content)),
 	}
+	return nil
+}
+
+// WriteDownloadFile stores a decoy-provided download (export dumps can exceed
+// the 4 MiB attacker-write ceiling while still being ordinary lure payloads).
+// It is deliberately uncounted: the download oracle is the estate's own data,
+// not attacker budget, and it must not let a Slayer fill the world via
+// repeated downloads. The content is still bounded by the caller.
+func (v *VFS) WriteDownloadFile(absPath, content, mode, owner string, mod time.Time) error {
+	absPath = path.Clean(absPath)
+	if err := v.checkQuotaPath(absPath); err != nil {
+		return err
+	}
+	dir := path.Dir(absPath)
+	base := path.Base(absPath)
+	parent, ok := v.Lookup(dir)
+	if !ok || !parent.IsDir {
+		return fmt.Errorf("no such directory: %s", dir)
+	}
+	if existing, exists := parent.Children[base]; exists && existing.IsDir {
+		return fmt.Errorf("is a directory: %s", absPath)
+	}
+	if len(content) > 32<<20 {
+		return fmt.Errorf(ErrNoSpace)
+	}
+	// File-count quota still applies, and overwriting an attacker-counted
+	// file reclaims its bytes (the downloaded node itself carries a zero
+	// byte charge). Counted=true with CountedBytes=0 keeps rm/snapshot
+	// accounting coherent while leaving the write-budget untouched.
+	existing := parent.Children[base]
+	reclaim := false
+	if existing != nil && existing.Counted {
+		reclaim = true
+		if existing.CountedBytes > 0 {
+			v.written -= existing.CountedBytes
+			if v.written < 0 {
+				v.written = 0
+			}
+		}
+	}
+	if !reclaim && v.files+1 > maxWorldFiles {
+		return fmt.Errorf(ErrNoSpace)
+	}
+	if !reclaim {
+		v.files++
+	}
+	if mode == "" {
+		mode = "-rw-r--r--"
+	}
+	parent.Children[base] = &Node{
+		Name:         base,
+		IsDir:        false,
+		Mode:         mode,
+		Owner:        owner,
+		Group:        owner,
+		ModTime:      mod,
+		Content:      content,
+		Counted:      true,
+		CountedBytes: 0,
+	}
+	v.Dirty = true
 	return nil
 }
 
@@ -1954,7 +2064,6 @@ Sign the release, re-seal with seal-kit --rotate (burns this quorum), and
 attach the new ledger line to the SEC ticket. The next seal-audit run
 issues the new epoch.
 `
-
 
 // plantPreviousIntruder makes prod-gpu-33 look already compromised: a
 // crypto-miner under /tmp/.x, foreign bash history, and a suspicious crontab.
@@ -2609,6 +2718,7 @@ func (v *VFS) Clone() *VFS {
 		BuiltAt:       v.BuiltAt,
 		entryHostname: v.entryHostname,
 		ViewerIP:      v.ViewerIP,
+		poisonShared:  v.poisonShared,
 		// RUN-014: container clones inherit the write budget state — a
 		// clone is the same tmpfs, not a fresh one.
 		written: v.written,
