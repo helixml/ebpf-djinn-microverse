@@ -147,6 +147,11 @@ type Cluster struct {
 	// per attacker world and shared by all hosts in the cluster.
 	poisonOnce sync.Once
 	poison     *poisonDataset
+
+	// Human Verification Gateway game table for simulated HTTP clients
+	// (curl/python inside the world) — lazily created, memory-only.
+	tetrisOnce sync.Once
+	tetris     *tetrisHub
 }
 
 // poisonData returns the attacker world's fake identity/credential corpus,

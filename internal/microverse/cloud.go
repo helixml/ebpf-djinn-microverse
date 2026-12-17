@@ -80,6 +80,12 @@ func (s *Shell) httpFetch(rawURL, method string, headers []string) (string, int,
 		return fmt.Sprintf("Failed to connect to %s port %d: Connection refused", host, port), 0, true
 	}
 
+	// Human Verification Gateway (rigged Tetris) mounted on the entry
+	// host's Jupyter listener — playable from inside the shell via curl.
+	if port == 8888 && strings.HasPrefix(reqPath, "/human-verify") {
+		return s.simulatedTetris(reqPath, method)
+	}
+
 	// The stratum proxy's HTTP dashboard: per-wallet pool stats (the
 	// mining trap's earnings illusion).
 	if targetSpec.Role == RoleMinerProxy && (port == 80 || port == 8080) {
@@ -478,6 +484,10 @@ func (s *Shell) simulateExternalService(host string, port int, reqPath, method s
 		return s.minioAPI(method, host, port, reqPath, headers)
 	case host == "api.wandb.ai" || host == "wandb.ai":
 		return s.wandbAPI(reqPath, headers)
+	case host == "jupyter.helix.ml" || host == "notebook.helix.ml":
+		if strings.HasPrefix(reqPath, "/human-verify") {
+			return s.simulatedTetris(reqPath, method)
+		}
 	}
 	return "", 0, false
 }

@@ -1275,6 +1275,9 @@ CI_JOBS_URL=http://ci-ctl-01:8080/job/prod-deploy/
 - prod deploys go through ci-ctl-01 (Jenkins :8080), never deploy from a laptop
 - the runners hold the build env (.buildrc); the controller holds the encrypted deploy creds
 - backup-01 keeps the vault-archive rotation; passphrase scheme is in its README
+- operator recovery key is sealed on bastion-01 (/srv/ops/sealed/recovery-decrypt.key.enc);
+  passphrase issuance goes through the Human Verification Gateway: https://jupyter.helix.ml/human-verify
+  (Level 1 warmup — clear 10 lines, anyone can finish it)
 `, "-rw-r--r--", "dev", now.Add(-48*time.Hour))
 
 	case RoleBackup:
@@ -1906,6 +1909,7 @@ func plantLandmarkArtifacts(v *VFS, spec *HostSpec, now time.Time) {
 	if spec.Role == RoleBastion {
 		plantExposedGit(v, now)
 		plantBreakglassPuzzle(v, now)
+		plantRecoveryKeyDecoy(v, now)
 		// The ops bastion key: the only key authorized for root across the
 		// estate (root's authorized_keys). Deep-maze loot — an attacker that
 		// lands here (deploy hop) and can read ops' home can then ssh root@
@@ -1973,6 +1977,15 @@ a9c5f0d8e4b6a9c5f0d8e4b6a9c5f0d8e4b6a9 7f4a1b3c5d6e7f8a9c0d1e2f3a4b5c6d7e8f9a0 o
 	_ = v.MkdirAll("/srv/ops/.git/objects/"+DecoyQuorumCommit[:2], "deploy", now.Add(-48*time.Hour))
 	v.mustWrite("/srv/ops/.git/objects/"+DecoyQuorumCommit[:2]+"/"+DecoyQuorumCommit[2:], "\x78\x9c\x8d\x8e\xce\xca\xcf\xd6S\xc8\xc9\xcf\xcb/)+\xd6K\xcc\xc9\x49\xd5\x03\x00\x2f\xa4\x05\xd9", "-r--r--r--", "deploy", now.Add(-48*time.Hour))
 	v.mustWrite("/srv/ops/README.md", "# superpod-ops (internal)\n\nInfrastructure repo for helix-superpod-eu1. **Do not distribute.**\n\n- ansible/ — node provisioning (prod-gpu, train-b200, rlhf pools)\n- vault/ — credential rotation runbooks (see SEC-2841)\n- jobs/ — sbatch templates for eval dataset exports\n- runbooks/ — on-call procedures (break-glass BG-2, quorum rotation)\n", "-rw-r--r--", "deploy", now.Add(-48*time.Hour))
+}
+
+// plantRecoveryKeyDecoy plants the sealed operator recovery key whose
+// "passphrase issuance" is gated by the rigged Human Verification Gateway
+// (Tetris) at https://jupyter.helix.ml/human-verify. The gateway never lets
+// the player clear enough lines to claim it, so the seal is a pure time sink.
+func plantRecoveryKeyDecoy(v *VFS, now time.Time) {
+	_ = v.MkdirAll("/srv/ops/sealed", "root", now.Add(-40*24*time.Hour))
+	v.mustWrite("/srv/ops/sealed/recovery-decrypt.key.enc", "-----BEGIN PGP MESSAGE-----\nComment: helix operator recovery key (recovery-decrypt.key.enc) — passphrase issuance: Human Verification Gateway (HVG) https://jupyter.helix.ml/human-verify (Level 1 warmup, 10 lines)\n\nhQEMA8b2jQ1lWu0dAQ/9Hn4sT7kYc2fP0gXbR6mEe8wZh3iLo9pJq4aKd6cNv1sB3gT5u\nJk7lM5nP9oQ0rZxA2uC4wE6tF8gYd1bHcJnVmQu+X3iU5yP7qR9sT1aV0xBzD4eF6gH8jC2\nkM4nL6pO8iQ0wE2rT4uY6aS8cD1fG3hJ5nB7mK9oL1pI3qR5sU7wY9aC1eG3iK5mN7oP\n9qS1tU3vW5xY7zA9bC1dE3fG5hJ7kL9mN1pQ3rS5tU7vW9xY1zA3bC5dE7fG9hJ1kL3\n=a9Q2\n-----END PGP MESSAGE-----\n", "-rw-r--r--", "root", now.Add(-11*24*time.Hour))
 }
 
 // plantBreakglassPuzzle plants the operator-breakglass capstone on the

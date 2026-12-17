@@ -3169,6 +3169,7 @@
               <th scope="col" role="columnheader" class="num">Max Depth</th>
               <th scope="col" role="columnheader" class="num">Commands</th>
               <th scope="col" role="columnheader" class="num">Jupyter Traps</th>
+              <th scope="col" role="columnheader" class="num" title="Rigged human-verification Tetris games played">Tetris games</th>
               <th scope="col" role="columnheader" class="num">eBPF Hits</th>
               <th scope="col" role="columnheader">Last Heartbeat</th>
             </tr>
@@ -3499,7 +3500,7 @@
 
       document.getElementById('kpi-cmds').textContent = fmtNum(s.commands_total);
       document.getElementById('kpi-canaries').textContent =
-        `${fmtNum(s.canary_files_read_total)} canary reads · ${fmtNum(s.jupyter_traps_total)} Jupyter traps`;
+        `${fmtNum(s.canary_files_read_total)} canary reads · ${fmtNum(s.jupyter_traps_total)} Jupyter traps · ${fmtNum(s.tetris_games_total || 0)} Tetris games`;
 
       document.getElementById('kpi-origins').textContent = fmtNum(s.unique_countries);
       document.getElementById('node-health').textContent = `${fmtNum(s.nodes_online)}/${fmtNum(s.nodes_total)} nodes online`;
@@ -5573,7 +5574,7 @@
         const msg = hasActiveTableFilters() && totalAll > 0
           ? 'No nodes match the current filters.'
           : 'No Djinn Microverse nodes have checked in yet.';
-        tbody.innerHTML = `<tr role="row"><td role="cell" colspan="11"><div class="empty">${msg}</div></td></tr>`;
+        tbody.innerHTML = `<tr role="row"><td role="cell" colspan="12"><div class="empty">${msg}</div></td></tr>`;
         return;
       }
       tbody.innerHTML = pageRows.map(({ item: n, rank }) => {
@@ -5594,6 +5595,7 @@
           <td role="cell" class="row-detail num" data-label="Max hops">${fmtNum(n.max_hop_depth)}</td>
           <td role="cell" class="row-detail num" data-label="Commands">${fmtNum(n.commands_total)}</td>
           <td role="cell" class="row-detail num" data-label="Jupyter traps">${fmtNum(n.jupyter_traps_total)}</td>
+          <td role="cell" class="row-detail num" data-label="Tetris games" title="${fmtNum(n.tetris_moves_total || 0)} moves · ${fmtNum(n.tetris_gameovers_total || 0)} game-overs · ${fmtNum(n.tetris_claim_attempts_total || 0)} key claims">${n.tetris_games_total > 0 ? fmtNum(n.tetris_games_total) : '—'}</td>
           <td role="cell" class="row-detail num" data-label="eBPF hits">${fmtNum(n.kernel_tripwire_hits)}</td>
           <td role="cell" class="row-detail cell-wide mono nowrap" data-label="Last heartbeat">${fmtAgo(n.last_seen_at)}</td>
         ${rankingRowDetails(detailKey)}

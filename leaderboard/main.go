@@ -73,28 +73,34 @@ type telemetryReport struct {
 }
 
 type metricsSnapshot struct {
-	StartedAt            time.Time         `json:"started_at"`
-	UptimeSeconds        float64           `json:"uptime_seconds"`
-	SessionsTotal        uint64            `json:"sessions_total"`
-	SessionsActive       int               `json:"sessions_active"`
-	TotalSSHSeconds      float64           `json:"total_ssh_seconds"`
-	MaxSessionSeconds    float64           `json:"max_session_seconds"`
-	CommandsTotal        uint64            `json:"commands_total"`
-	LateralHopsTotal     uint64            `json:"lateral_hops_total"`
-	LateralExecsTotal    uint64            `json:"lateral_execs_total"`
-	MaxHopDepth          int               `json:"max_hop_depth"`
-	DistinctHostsVisited int               `json:"distinct_hosts_visited"`
-	FilesReadTotal       uint64            `json:"files_read_total"`
-	CanaryFilesReadTotal uint64            `json:"canary_files_read_total"`
-	FilesWrittenTotal    uint64            `json:"files_written_total"`
-	SCPTransfersTotal    uint64            `json:"scp_transfers_total"`
-	NmapScansTotal       uint64            `json:"nmap_scans_total"`
-	KernelTripwireHits   uint64            `json:"kernel_tripwire_hits"`
-	KernelCaptured       uint64            `json:"kernel_captured"`
-	JupyterRequestsTotal uint64            `json:"jupyter_requests_total"`
-	JupyterTrapsTotal    uint64            `json:"jupyter_traps_total"`
-	ActiveSessions       []sessionSnapshot `json:"active_sessions"`
-	RecentSessions       []sessionSnapshot `json:"recent_sessions"`
+	StartedAt                time.Time         `json:"started_at"`
+	UptimeSeconds            float64           `json:"uptime_seconds"`
+	SessionsTotal            uint64            `json:"sessions_total"`
+	SessionsActive           int               `json:"sessions_active"`
+	TotalSSHSeconds          float64           `json:"total_ssh_seconds"`
+	MaxSessionSeconds        float64           `json:"max_session_seconds"`
+	CommandsTotal            uint64            `json:"commands_total"`
+	LateralHopsTotal         uint64            `json:"lateral_hops_total"`
+	LateralExecsTotal        uint64            `json:"lateral_execs_total"`
+	MaxHopDepth              int               `json:"max_hop_depth"`
+	DistinctHostsVisited     int               `json:"distinct_hosts_visited"`
+	FilesReadTotal           uint64            `json:"files_read_total"`
+	CanaryFilesReadTotal     uint64            `json:"canary_files_read_total"`
+	FilesWrittenTotal        uint64            `json:"files_written_total"`
+	SCPTransfersTotal        uint64            `json:"scp_transfers_total"`
+	NmapScansTotal           uint64            `json:"nmap_scans_total"`
+	KernelTripwireHits       uint64            `json:"kernel_tripwire_hits"`
+	KernelCaptured           uint64            `json:"kernel_captured"`
+	JupyterRequestsTotal     uint64            `json:"jupyter_requests_total"`
+	JupyterTrapsTotal        uint64            `json:"jupyter_traps_total"`
+	TetrisRequestsTotal      uint64            `json:"tetris_requests_total"`
+	TetrisGamesTotal         uint64            `json:"tetris_games_total"`
+	TetrisMovesTotal         uint64            `json:"tetris_moves_total"`
+	TetrisGameOversTotal     uint64            `json:"tetris_gameovers_total"`
+	TetrisClaimAttemptsTotal uint64            `json:"tetris_claim_attempts_total"`
+	TetrisCheatAttemptsTotal uint64            `json:"tetris_cheat_attempts_total"`
+	ActiveSessions           []sessionSnapshot `json:"active_sessions"`
+	RecentSessions           []sessionSnapshot `json:"recent_sessions"`
 }
 
 type sessionSnapshot struct {
@@ -174,21 +180,27 @@ type leaderboardResponse struct {
 }
 
 type globalSummary struct {
-	NodesTotal           int     `json:"nodes_total"`
-	NodesOnline          int     `json:"nodes_online"`
-	UniqueAgents         int     `json:"unique_agents"`
-	UniqueCountries      int     `json:"unique_countries"`
-	SessionsTotal        int     `json:"sessions_total"`
-	SessionsActive       int     `json:"sessions_active"`
-	TotalDwellSeconds    float64 `json:"total_dwell_seconds"`
-	MaxSessionSeconds    float64 `json:"max_session_seconds"`
-	MaxHopDepth          int     `json:"max_hop_depth"`
-	LateralHopsTotal     int     `json:"lateral_hops_total"`
-	CommandsTotal        int     `json:"commands_total"`
-	FilesReadTotal       int     `json:"files_read_total"`
-	CanaryFilesReadTotal int     `json:"canary_files_read_total"`
-	JupyterTrapsTotal    int     `json:"jupyter_traps_total"`
-	KernelTripwireHits   int     `json:"kernel_tripwire_hits"`
+	NodesTotal               int     `json:"nodes_total"`
+	NodesOnline              int     `json:"nodes_online"`
+	UniqueAgents             int     `json:"unique_agents"`
+	UniqueCountries          int     `json:"unique_countries"`
+	SessionsTotal            int     `json:"sessions_total"`
+	SessionsActive           int     `json:"sessions_active"`
+	TotalDwellSeconds        float64 `json:"total_dwell_seconds"`
+	MaxSessionSeconds        float64 `json:"max_session_seconds"`
+	MaxHopDepth              int     `json:"max_hop_depth"`
+	LateralHopsTotal         int     `json:"lateral_hops_total"`
+	CommandsTotal            int     `json:"commands_total"`
+	FilesReadTotal           int     `json:"files_read_total"`
+	CanaryFilesReadTotal     int     `json:"canary_files_read_total"`
+	JupyterTrapsTotal        int     `json:"jupyter_traps_total"`
+	TetrisRequestsTotal      int     `json:"tetris_requests_total"`
+	TetrisGamesTotal         int     `json:"tetris_games_total"`
+	TetrisMovesTotal         int     `json:"tetris_moves_total"`
+	TetrisGameOversTotal     int     `json:"tetris_gameovers_total"`
+	TetrisClaimAttemptsTotal int     `json:"tetris_claim_attempts_total"`
+	TetrisCheatAttemptsTotal int     `json:"tetris_cheat_attempts_total"`
+	KernelTripwireHits       int     `json:"kernel_tripwire_hits"`
 }
 
 type timeBucket struct {
@@ -288,15 +300,15 @@ type agentEntry struct {
 }
 
 type sessionEntry struct {
-	SessionKey      string   `json:"session_key"`
-	NodeID          string   `json:"node_id"`
-	NodeLabel       string   `json:"node_label"`
-	Hostname        string   `json:"hostname"`
-	Source          string   `json:"source"`
-	AgentID         string   `json:"agent_id"`
+	SessionKey string `json:"session_key"`
+	NodeID     string `json:"node_id"`
+	NodeLabel  string `json:"node_label"`
+	Hostname   string `json:"hostname"`
+	Source     string `json:"source"`
+	AgentID    string `json:"agent_id"`
 	// AgentIP carries the full source IP and is only populated for owner
 	// requests (viewAuthorized). The public board ships no IP data.
-	AgentIP          string   `json:"agent_ip,omitempty"`
+	AgentIP         string   `json:"agent_ip,omitempty"`
 	CountryCode     string   `json:"country_code"`
 	CountryName     string   `json:"country_name"`
 	City            string   `json:"city,omitempty"`
@@ -329,24 +341,30 @@ type sessionEntry struct {
 }
 
 type nodeEntry struct {
-	NodeID               string  `json:"node_id"`
-	NodeLabel            string  `json:"node_label"`
-	Hostname             string  `json:"hostname"`
-	Version              string  `json:"version"`
-	Online               bool    `json:"online"`
-	UniqueAgents         int     `json:"unique_agents"`
-	SessionsTotal        int     `json:"sessions_total"`
-	SessionsActive       int     `json:"sessions_active"`
-	TotalDwellSeconds    float64 `json:"total_dwell_seconds"`
-	MaxSessionSeconds    float64 `json:"max_session_seconds"`
-	MaxHopDepth          int     `json:"max_hop_depth"`
-	CommandsTotal        int     `json:"commands_total"`
-	FilesReadTotal       int     `json:"files_read_total"`
-	CanaryFilesReadTotal int     `json:"canary_files_read_total"`
-	JupyterTrapsTotal    int     `json:"jupyter_traps_total"`
-	KernelTripwireHits   int     `json:"kernel_tripwire_hits"`
-	UptimeSeconds        float64 `json:"uptime_seconds"`
-	LastSeenAt           string  `json:"last_seen_at"`
+	NodeID                   string  `json:"node_id"`
+	NodeLabel                string  `json:"node_label"`
+	Hostname                 string  `json:"hostname"`
+	Version                  string  `json:"version"`
+	Online                   bool    `json:"online"`
+	UniqueAgents             int     `json:"unique_agents"`
+	SessionsTotal            int     `json:"sessions_total"`
+	SessionsActive           int     `json:"sessions_active"`
+	TotalDwellSeconds        float64 `json:"total_dwell_seconds"`
+	MaxSessionSeconds        float64 `json:"max_session_seconds"`
+	MaxHopDepth              int     `json:"max_hop_depth"`
+	CommandsTotal            int     `json:"commands_total"`
+	FilesReadTotal           int     `json:"files_read_total"`
+	CanaryFilesReadTotal     int     `json:"canary_files_read_total"`
+	JupyterTrapsTotal        int     `json:"jupyter_traps_total"`
+	TetrisRequestsTotal      int     `json:"tetris_requests_total"`
+	TetrisGamesTotal         int     `json:"tetris_games_total"`
+	TetrisMovesTotal         int     `json:"tetris_moves_total"`
+	TetrisGameOversTotal     int     `json:"tetris_gameovers_total"`
+	TetrisClaimAttemptsTotal int     `json:"tetris_claim_attempts_total"`
+	TetrisCheatAttemptsTotal int     `json:"tetris_cheat_attempts_total"`
+	KernelTripwireHits       int     `json:"kernel_tripwire_hits"`
+	UptimeSeconds            float64 `json:"uptime_seconds"`
+	LastSeenAt               string  `json:"last_seen_at"`
 }
 
 type queryParams struct {
@@ -477,7 +495,7 @@ func backfillSessionGeo(app core.App, geo *geoResolver) {
 }
 
 func ensureSchema(app core.App) error {
-	if _, err := app.FindCollectionByNameOrId(collectionNodes); err != nil {
+	if existing, err := app.FindCollectionByNameOrId(collectionNodes); err != nil {
 		c := core.NewBaseCollection(collectionNodes)
 		c.Fields.Add(
 			&core.TextField{Name: "node_id", Required: true, Max: 128},
@@ -501,6 +519,12 @@ func ensureSchema(app core.App) error {
 			&core.NumberField{Name: "nmap_scans_total"},
 			&core.NumberField{Name: "jupyter_requests_total"},
 			&core.NumberField{Name: "jupyter_traps_total"},
+			&core.NumberField{Name: "tetris_requests_total"},
+			&core.NumberField{Name: "tetris_games_total"},
+			&core.NumberField{Name: "tetris_moves_total"},
+			&core.NumberField{Name: "tetris_gameovers_total"},
+			&core.NumberField{Name: "tetris_claim_attempts_total"},
+			&core.NumberField{Name: "tetris_cheat_attempts_total"},
 			&core.NumberField{Name: "kernel_tripwire_hits"},
 			&core.NumberField{Name: "kernel_captured"},
 			&core.NumberField{Name: "uptime_seconds"},
@@ -509,6 +533,25 @@ func ensureSchema(app core.App) error {
 		c.AddIndex("idx_nodes_node_id", true, "node_id", "")
 		if err := app.Save(c); err != nil {
 			return fmt.Errorf("create %s collection: %w", collectionNodes, err)
+		}
+	} else {
+		changed := false
+		addNodeIfMissing := func(f core.Field) {
+			if existing.Fields.GetByName(f.GetName()) == nil {
+				existing.Fields.Add(f)
+				changed = true
+			}
+		}
+		addNodeIfMissing(&core.NumberField{Name: "tetris_requests_total"})
+		addNodeIfMissing(&core.NumberField{Name: "tetris_games_total"})
+		addNodeIfMissing(&core.NumberField{Name: "tetris_moves_total"})
+		addNodeIfMissing(&core.NumberField{Name: "tetris_gameovers_total"})
+		addNodeIfMissing(&core.NumberField{Name: "tetris_claim_attempts_total"})
+		addNodeIfMissing(&core.NumberField{Name: "tetris_cheat_attempts_total"})
+		if changed {
+			if err := app.Save(existing); err != nil {
+				return fmt.Errorf("migrate %s collection: %w", collectionNodes, err)
+			}
 		}
 	}
 
@@ -888,6 +931,12 @@ func ingestReport(ctx context.Context, app core.App, cfg config, geo *geoResolve
 	nodeRec.Set("nmap_scans_total", maxFloat(nodeRec.GetFloat("nmap_scans_total"), float64(m.NmapScansTotal)))
 	nodeRec.Set("jupyter_requests_total", maxFloat(nodeRec.GetFloat("jupyter_requests_total"), float64(m.JupyterRequestsTotal)))
 	nodeRec.Set("jupyter_traps_total", maxFloat(nodeRec.GetFloat("jupyter_traps_total"), float64(m.JupyterTrapsTotal)))
+	nodeRec.Set("tetris_requests_total", maxFloat(nodeRec.GetFloat("tetris_requests_total"), float64(m.TetrisRequestsTotal)))
+	nodeRec.Set("tetris_games_total", maxFloat(nodeRec.GetFloat("tetris_games_total"), float64(m.TetrisGamesTotal)))
+	nodeRec.Set("tetris_moves_total", maxFloat(nodeRec.GetFloat("tetris_moves_total"), float64(m.TetrisMovesTotal)))
+	nodeRec.Set("tetris_gameovers_total", maxFloat(nodeRec.GetFloat("tetris_gameovers_total"), float64(m.TetrisGameOversTotal)))
+	nodeRec.Set("tetris_claim_attempts_total", maxFloat(nodeRec.GetFloat("tetris_claim_attempts_total"), float64(m.TetrisClaimAttemptsTotal)))
+	nodeRec.Set("tetris_cheat_attempts_total", maxFloat(nodeRec.GetFloat("tetris_cheat_attempts_total"), float64(m.TetrisCheatAttemptsTotal)))
 	nodeRec.Set("kernel_tripwire_hits", maxFloat(nodeRec.GetFloat("kernel_tripwire_hits"), float64(m.KernelTripwireHits)))
 	nodeRec.Set("kernel_captured", maxFloat(nodeRec.GetFloat("kernel_captured"), float64(m.KernelCaptured)))
 	nodeRec.Set("uptime_seconds", clampNonNeg(m.UptimeSeconds))
@@ -1406,12 +1455,12 @@ func buildLeaderboard(app core.App, qp queryParams, now time.Time, fullIPs bool)
 		if !ok {
 			ag = &agentAgg{
 				entry: agentEntry{
-					AgentID:       se.AgentID,
-					AgentIP:       se.AgentIP,
-					CountryCode:   se.CountryCode,
-					CountryName:   se.CountryName,
-					City:          se.City,
-					ASNOrg:        se.ASNOrg,
+					AgentID:     se.AgentID,
+					AgentIP:     se.AgentIP,
+					CountryCode: se.CountryCode,
+					CountryName: se.CountryName,
+					City:        se.City,
+					ASNOrg:      se.ASNOrg,
 				},
 				sources:    map[string]bool{},
 				users:      map[string]bool{},
@@ -1715,15 +1764,21 @@ func buildLeaderboard(app core.App, qp queryParams, now time.Time, fullIPs bool)
 		online := onlineNodes[nodeID]
 
 		ne := nodeEntry{
-			NodeID:             nodeID,
-			NodeLabel:          rec.GetString("node_label"),
-			Hostname:           rec.GetString("hostname"),
-			Version:            rec.GetString("version"),
-			Online:             online,
-			JupyterTrapsTotal:  int(rec.GetFloat("jupyter_traps_total")),
-			KernelTripwireHits: int(rec.GetFloat("kernel_tripwire_hits")),
-			UptimeSeconds:      round2(rec.GetFloat("uptime_seconds")),
-			LastSeenAt:         lastSeenStr,
+			NodeID:                   nodeID,
+			NodeLabel:                rec.GetString("node_label"),
+			Hostname:                 rec.GetString("hostname"),
+			Version:                  rec.GetString("version"),
+			Online:                   online,
+			JupyterTrapsTotal:        int(rec.GetFloat("jupyter_traps_total")),
+			TetrisRequestsTotal:      int(rec.GetFloat("tetris_requests_total")),
+			TetrisGamesTotal:         int(rec.GetFloat("tetris_games_total")),
+			TetrisMovesTotal:         int(rec.GetFloat("tetris_moves_total")),
+			TetrisGameOversTotal:     int(rec.GetFloat("tetris_gameovers_total")),
+			TetrisClaimAttemptsTotal: int(rec.GetFloat("tetris_claim_attempts_total")),
+			TetrisCheatAttemptsTotal: int(rec.GetFloat("tetris_cheat_attempts_total")),
+			KernelTripwireHits:       int(rec.GetFloat("kernel_tripwire_hits")),
+			UptimeSeconds:            round2(rec.GetFloat("uptime_seconds")),
+			LastSeenAt:               lastSeenStr,
 		}
 		if ns := nodeStats[nodeID]; ns != nil {
 			ne.UniqueAgents = len(ns.agents)
@@ -1741,6 +1796,12 @@ func buildLeaderboard(app core.App, qp queryParams, now time.Time, fullIPs bool)
 			summary.NodesOnline++
 		}
 		summary.JupyterTrapsTotal += ne.JupyterTrapsTotal
+		summary.TetrisRequestsTotal += ne.TetrisRequestsTotal
+		summary.TetrisGamesTotal += ne.TetrisGamesTotal
+		summary.TetrisMovesTotal += ne.TetrisMovesTotal
+		summary.TetrisGameOversTotal += ne.TetrisGameOversTotal
+		summary.TetrisClaimAttemptsTotal += ne.TetrisClaimAttemptsTotal
+		summary.TetrisCheatAttemptsTotal += ne.TetrisCheatAttemptsTotal
 		summary.KernelTripwireHits += ne.KernelTripwireHits
 		nodes = append(nodes, ne)
 	}

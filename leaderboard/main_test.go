@@ -91,15 +91,21 @@ func TestIngestGeoDateFilteringAndLeaderboard(t *testing.T) {
 		Version:   "0.3.0",
 		SentAt:    now,
 		Metrics: metricsSnapshot{
-			UptimeSeconds:      120,
-			SessionsTotal:      1,
-			SessionsActive:     1,
-			TotalSSHSeconds:    45.5,
-			MaxSessionSeconds:  45.5,
-			CommandsTotal:      12,
-			MaxHopDepth:        2,
-			JupyterTrapsTotal:  1,
-			KernelTripwireHits: 3,
+			UptimeSeconds:            120,
+			SessionsTotal:            1,
+			SessionsActive:           1,
+			TotalSSHSeconds:          45.5,
+			MaxSessionSeconds:        45.5,
+			CommandsTotal:            12,
+			MaxHopDepth:              2,
+			JupyterTrapsTotal:        1,
+			TetrisRequestsTotal:      40,
+			TetrisGamesTotal:         5,
+			TetrisMovesTotal:         120,
+			TetrisGameOversTotal:     4,
+			TetrisClaimAttemptsTotal: 2,
+			TetrisCheatAttemptsTotal: 1,
+			KernelTripwireHits:       3,
 			ActiveSessions: []sessionSnapshot{
 				{
 					ID:              1,
@@ -231,6 +237,23 @@ func TestIngestGeoDateFilteringAndLeaderboard(t *testing.T) {
 	}
 	if lb.Geo.LocalSessions != 1 {
 		t.Fatalf("expected 1 local session, got %d", lb.Geo.LocalSessions)
+	}
+	if lb.Summary.TetrisGamesTotal != 5 || lb.Summary.TetrisMovesTotal != 120 ||
+		lb.Summary.TetrisGameOversTotal != 4 || lb.Summary.TetrisClaimAttemptsTotal != 2 ||
+		lb.Summary.TetrisCheatAttemptsTotal != 1 || lb.Summary.TetrisRequestsTotal != 40 {
+		t.Fatalf("tetris summary stats not aggregated: %+v", lb.Summary)
+	}
+	foundTetrisNode := false
+	for _, n := range lb.Nodes {
+		if n.NodeID == "force-gpu-01" {
+			foundTetrisNode = true
+			if n.TetrisGamesTotal != 5 || n.TetrisMovesTotal != 120 || n.TetrisRequestsTotal != 40 {
+				t.Fatalf("node tetris stats missing: %+v", n)
+			}
+		}
+	}
+	if !foundTetrisNode {
+		t.Fatal("force-gpu-01 node missing from leaderboard")
 	}
 	if len(lb.Geo.Points) != 2 {
 		t.Fatalf("expected 2 map points, got %d", len(lb.Geo.Points))

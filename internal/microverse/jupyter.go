@@ -46,6 +46,11 @@ type JupyterServer struct {
 
 	mu      sync.Mutex
 	clients map[string]*jupyterClient
+
+	// Human Verification Gateway (rigged Tetris decoy) mounted at
+	// /human-verify — lazily initialised so zero-value servers stay safe.
+	tetrisOnce sync.Once
+	tetris     *tetrisHub
 }
 
 type jupyterClient struct {
@@ -167,8 +172,15 @@ func (j *JupyterServer) serveHTTPInner(w http.ResponseWriter, r *http.Request) {
 	// noisy static-asset traffic; includes the kernel-channel and terminal
 	// websocket upgrade requests so failing automated clients are identifiable.
 	if strings.HasPrefix(p, "/api") || p == "/tree" || strings.HasPrefix(p, "/tree/") ||
-		strings.HasPrefix(p, "/terminals") || strings.HasPrefix(p, "/notebooks/") || strings.HasPrefix(p, "/edit/") {
+		strings.HasPrefix(p, "/terminals") || strings.HasPrefix(p, "/notebooks/") || strings.HasPrefix(p, "/edit/") ||
+		p == "/human-verify" || strings.HasPrefix(p, "/human-verify/") {
 		j.Logger.Printf("[jupyter] request remote=%s %s %s ua=%q", clientRemoteAddr(r.RemoteAddr, client.ip), r.Method, p, truncateForLog(r.Header.Get("User-Agent"), 200))
+	}
+
+	// Human Verification Gateway (rigged Tetris "human check" decoy).
+	if p == "/human-verify" || strings.HasPrefix(p, "/human-verify/") {
+		j.handleHumanVerify(w, r, client, p)
+		return
 	}
 
 	// Real static frontend (embedded Notebook 6 assets).

@@ -42,6 +42,7 @@ const (
 	ToolSSH         = "ssh"
 	ToolContainer   = "container"
 	ToolMiner       = "miner"
+	ToolTetris      = "tetris"
 	// RUN-014: the Slayer's fingerprints. Every recognized escape or crash
 	// probe lands here — the knowing attacker's playbook, laid out per kind.
 	ToolEscape = "escape"
@@ -141,6 +142,12 @@ type MetricsSnapshot struct {
 	JupyterTrapsTotal           uint64            `json:"jupyter_traps_total"`
 	DockerRequestsTotal         uint64            `json:"docker_api_requests_total"`
 	DockerTrapsTotal            uint64            `json:"docker_traps_total"`
+	TetrisRequestsTotal         uint64            `json:"tetris_requests_total"`
+	TetrisGamesTotal            uint64            `json:"tetris_games_total"`
+	TetrisMovesTotal            uint64            `json:"tetris_moves_total"`
+	TetrisGameOversTotal        uint64            `json:"tetris_gameovers_total"`
+	TetrisClaimAttemptsTotal    uint64            `json:"tetris_claim_attempts_total"`
+	TetrisCheatAttemptsTotal    uint64            `json:"tetris_cheat_attempts_total"`
 	AIAgentProbesTotal          uint64            `json:"ai_agent_probes_total"`
 	AIAgentTrapsTotal           uint64            `json:"ai_agent_traps_total"`
 	MultiStageWebProbesTotal    uint64            `json:"multi_stage_web_probes_total"`
@@ -271,6 +278,12 @@ type Metrics struct {
 	jupyterTrapsTotal           uint64
 	dockerRequestsTotal         uint64
 	dockerTrapsTotal            uint64
+	tetrisRequestsTotal         uint64
+	tetrisGamesTotal            uint64
+	tetrisMovesTotal            uint64
+	tetrisGameOversTotal        uint64
+	tetrisClaimAttemptsTotal    uint64
+	tetrisCheatAttemptsTotal    uint64
 	aiAgentProbesTotal          uint64
 	aiAgentTrapsTotal           uint64
 	multiStageWebProbesTotal    uint64
@@ -294,6 +307,7 @@ type Metrics struct {
 	active                      map[uint64]*SessionTracker
 	recent                      []SessionSnapshot
 	onSessionEnds               []func(SessionSnapshot)
+	onTetrisActivity            func()
 }
 
 func NewMetrics() *Metrics {
@@ -324,6 +338,18 @@ func (m *Metrics) SetOnSessionEnd(fn func(SessionSnapshot)) {
 func (m *Metrics) AddOnSessionEnd(fn func(SessionSnapshot)) {
 	m.mu.Lock()
 	m.onSessionEnds = append(m.onSessionEnds, fn)
+	m.mu.Unlock()
+}
+
+// SetOnTetrisActivity registers a callback fired on human-verification game
+// milestones (start, game-over, claim attempt, cheat attempt) so the
+// telemetry uploader can push updated game stats to the leaderboard promptly.
+func (m *Metrics) SetOnTetrisActivity(fn func()) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.onTetrisActivity = fn
 	m.mu.Unlock()
 }
 
@@ -530,6 +556,76 @@ func (m *Metrics) RecordDockerTrap() {
 	m.mu.Lock()
 	m.dockerTrapsTotal++
 	m.mu.Unlock()
+}
+
+func (m *Metrics) RecordTetrisRequest() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.tetrisRequestsTotal++
+	m.mu.Unlock()
+}
+
+func (m *Metrics) RecordTetrisGame() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.tetrisGamesTotal++
+	cb := m.onTetrisActivity
+	m.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
+}
+
+func (m *Metrics) RecordTetrisMove() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.tetrisMovesTotal++
+	m.mu.Unlock()
+}
+
+func (m *Metrics) RecordTetrisGameOver() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.tetrisGameOversTotal++
+	cb := m.onTetrisActivity
+	m.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
+}
+
+func (m *Metrics) RecordTetrisClaim() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.tetrisClaimAttemptsTotal++
+	cb := m.onTetrisActivity
+	m.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
+}
+
+func (m *Metrics) RecordTetrisCheat() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.tetrisCheatAttemptsTotal++
+	cb := m.onTetrisActivity
+	m.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
 }
 
 // ObserveHTTPProbe correlates one HTTP decoy request for sourceIP against
@@ -1424,6 +1520,12 @@ func (m *Metrics) Snapshot() MetricsSnapshot {
 		JupyterTrapsTotal:           m.jupyterTrapsTotal,
 		DockerRequestsTotal:         m.dockerRequestsTotal,
 		DockerTrapsTotal:            m.dockerTrapsTotal,
+		TetrisRequestsTotal:         m.tetrisRequestsTotal,
+		TetrisGamesTotal:            m.tetrisGamesTotal,
+		TetrisMovesTotal:            m.tetrisMovesTotal,
+		TetrisGameOversTotal:        m.tetrisGameOversTotal,
+		TetrisClaimAttemptsTotal:    m.tetrisClaimAttemptsTotal,
+		TetrisCheatAttemptsTotal:    m.tetrisCheatAttemptsTotal,
 		AIAgentProbesTotal:          m.aiAgentProbesTotal,
 		AIAgentTrapsTotal:           m.aiAgentTrapsTotal,
 		MultiStageWebProbesTotal:    m.multiStageWebProbesTotal,
@@ -1488,6 +1590,12 @@ func (m *Metrics) RenderPrometheus() string {
 	writeCounter("djinn_jupyter_traps_total", "Total source IPs auto-trapped into djinn_trapped_ips via the fake Jupyter API.", float64(snap.JupyterTrapsTotal))
 	writeCounter("djinn_docker_api_requests_total", "Total HTTP requests handled by the fake Docker Engine API on the tripwire port.", float64(snap.DockerRequestsTotal))
 	writeCounter("djinn_docker_traps_total", "Total source IPs auto-trapped into djinn_trapped_ips via the fake Docker Engine API.", float64(snap.DockerTrapsTotal))
+	writeCounter("djinn_tetris_requests_total", "Total HTTP requests handled by the rigged Human Verification Gateway Tetris decoy.", float64(snap.TetrisRequestsTotal))
+	writeCounter("djinn_tetris_games_total", "Total rigged Tetris verification challenges started (real + simulated shell).", float64(snap.TetrisGamesTotal))
+	writeCounter("djinn_tetris_moves_total", "Total Tetris verification moves processed by the server-authoritative engine.", float64(snap.TetrisMovesTotal))
+	writeCounter("djinn_tetris_gameovers_total", "Total rigged Tetris verification challenges that ended in game over.", float64(snap.TetrisGameOversTotal))
+	writeCounter("djinn_tetris_claim_attempts_total", "Total attempts to claim the decryption key from the rigged Tetris gateway.", float64(snap.TetrisClaimAttemptsTotal))
+	writeCounter("djinn_tetris_cheat_attempts_total", "Total tampered/impossible Tetris win claims rejected as replay mismatches.", float64(snap.TetrisCheatAttemptsTotal))
 	writeCounter("djinn_ai_agent_probes_total", "Distinct source IPs flagged as autonomous AI-agent HTTP probes.", float64(snap.AIAgentProbesTotal))
 	writeCounter("djinn_ai_agent_traps_total", "Total source IPs auto-trapped with reason ai-agent-probe.", float64(snap.AIAgentTrapsTotal))
 	writeCounter("djinn_multi_stage_web_probes_total", "Distinct source IPs exhibiting multi-stage web attack behavior across HTTP decoys.", float64(snap.MultiStageWebProbesTotal))

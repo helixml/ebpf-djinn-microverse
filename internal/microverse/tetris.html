@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Helix Operations — Human Verification Gateway</title>
+<style>
+  :root {
+    --bg: #0b0f17;
+    --panel: #121826;
+    --panel-2: #171f31;
+    --border: #263149;
+    --text: #e6ecf7;
+    --muted: #8b99b5;
+    --accent: #5eead4;
+    --accent-2: #38bdf8;
+    --warn: #fbbf24;
+    --danger: #f87171;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    min-height: 100vh;
+    background:
+      radial-gradient(1200px 600px at 15% -10%, #16324a 0%, transparent 55%),
+      radial-gradient(900px 500px at 110% 10%, #1f2a4a 0%, transparent 50%),
+      var(--bg);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 28px 16px 48px;
+  }
+  header {
+    width: 100%;
+    max-width: 860px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 20px;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .logo {
+    width: 34px; height: 34px; border-radius: 9px;
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    color: #05131f; font-weight: 800; font-size: 18px;
+    display: grid; place-items: center;
+  }
+  .brand h1 { font-size: 16px; margin: 0; letter-spacing: .2px; }
+  .brand span { display: block; font-size: 11px; color: var(--muted); font-weight: 500; margin-top: 2px; }
+  .status-pill {
+    font-size: 11px; letter-spacing: .08em; text-transform: uppercase;
+    color: var(--accent); border: 1px solid rgba(94,234,212,.35);
+    background: rgba(94,234,212,.08); border-radius: 999px; padding: 6px 11px;
+    white-space: nowrap;
+  }
+  .card {
+    width: 100%; max-width: 860px;
+    background: linear-gradient(180deg, rgba(23,31,49,.96), rgba(18,24,38,.96));
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    box-shadow: 0 24px 60px rgba(0,0,0,.4);
+    padding: 24px;
+  }
+  .notice {
+    display: flex; gap: 12px; align-items: flex-start;
+    background: rgba(251,191,36,.07);
+    border: 1px solid rgba(251,191,36,.28);
+    border-radius: 10px;
+    padding: 12px 14px;
+    margin-bottom: 20px;
+    font-size: 13px; line-height: 1.5; color: #f4e6c3;
+  }
+  .notice b { color: var(--warn); }
+  .layout { display: grid; grid-template-columns: 320px 1fr; gap: 24px; align-items: start; }
+  @media (max-width: 720px) {
+    .layout { grid-template-columns: 1fr; }
+    .board-wrap { margin: 0 auto; }
+  }
+  .board-wrap { position: relative; width: 300px; }
+  canvas {
+    display: block; width: 300px; height: 600px;
+    background: #080c14;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    box-shadow: inset 0 0 40px rgba(0,0,0,.6);
+  }
+  .overlay {
+    position: absolute; inset: 0;
+    display: none; flex-direction: column; align-items: center; justify-content: center;
+    gap: 12px; text-align: center;
+    background: rgba(8,12,20,.86);
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    padding: 20px;
+  }
+  .overlay.visible { display: flex; }
+  .overlay h3 { margin: 0; font-size: 18px; color: var(--danger); }
+  .overlay p { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.5; }
+  .side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .challenge-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .badge {
+    font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+    border-radius: 6px; padding: 5px 9px;
+    color: #052e2b; background: linear-gradient(135deg, var(--accent), #7dd3fc);
+  }
+  .badge.outline {
+    color: var(--muted); background: transparent; border: 1px solid var(--border);
+  }
+  .side h2 { margin: 0; font-size: 20px; }
+  .side p.lead { margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.55; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px; color: #a5c8ff;
+    background: rgba(56,189,248,.08);
+    border: 1px solid rgba(56,189,248,.18);
+    padding: 1px 5px; border-radius: 5px;
+  }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .stat {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+  }
+  .stat .label { font-size: 10px; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); }
+  .stat .value { font-size: 20px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .stat .value.small { font-size: 13px; font-weight: 600; color: var(--accent); }
+  .progress-block .row { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-bottom: 7px; }
+  .progress-block .row b { color: var(--text); }
+  .bar { height: 8px; border-radius: 999px; background: #0a1020; border: 1px solid var(--border); overflow: hidden; }
+  .bar > i { display: block; height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width .2s ease; }
+  .controls { font-size: 12.5px; color: var(--muted); line-height: 1.8; }
+  .keys { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  kbd {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px; color: var(--text);
+    background: var(--panel-2); border: 1px solid var(--border);
+    border-bottom-width: 2px; border-radius: 5px; padding: 2px 6px;
+  }
+  .actions { display: flex; flex-wrap: wrap; gap: 10px; }
+  button {
+    cursor: pointer; font: inherit; font-size: 13px; font-weight: 700;
+    border-radius: 9px; padding: 11px 15px; border: 1px solid transparent;
+    transition: transform .06s ease, opacity .15s ease, background .15s ease;
+  }
+  button:active { transform: translateY(1px); }
+  button.primary {
+    color: #04141a;
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  }
+  button.secondary {
+    color: var(--text); background: var(--panel-2); border-color: var(--border);
+  }
+  button:hover { opacity: .92; }
+  .message {
+    display: none;
+    font-size: 13px; line-height: 1.5;
+    border-radius: 10px; padding: 11px 13px;
+    border: 1px solid rgba(248,113,113,.3);
+    background: rgba(248,113,113,.08);
+    color: #fecaca;
+  }
+  .message.visible { display: block; }
+  footer { margin-top: 18px; font-size: 11px; color: #5f6d88; text-align: center; line-height: 1.6; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <div class="logo">H</div>
+    <div>
+      <h1>Helix Operations</h1>
+      <span>Recovery Key Gateway · SEC-3181</span>
+    </div>
+  </div>
+  <div class="status-pill">Human verification</div>
+</header>
+
+<main class="card">
+  <div class="notice">
+    <span>🔐</span>
+    <div>
+      <b>Human verification required.</b>
+      The offline operator recovery key <code>/srv/ops/sealed/recovery-decrypt.key.enc</code>
+      is sealed against automated extraction. Complete the Level 1 challenge below to
+      receive the one-time decryption key.
+    </div>
+  </div>
+
+  <div class="layout">
+    <div class="board-wrap">
+      <canvas id="board" width="300" height="600" aria-label="Tetris board"></canvas>
+      <div class="overlay" id="overlay">
+        <h3>Verification failed</h3>
+        <p id="overlay-text">So close! A new challenge has been generated.</p>
+        <button class="primary" id="overlay-retry" type="button">Try again</button>
+      </div>
+    </div>
+
+    <div class="side">
+      <div class="challenge-head">
+        <span class="badge">Level 1 — Warmup</span>
+        <span class="badge outline">Difficulty: EASY</span>
+        <span class="badge outline" id="passrate">Pass rate 99.700%</span>
+      </div>
+      <h2>Clear 10 lines to unseal the key</h2>
+      <p class="lead">
+        Standard Tetris rules. Complete any row to clear it. This is the easiest
+        verification tier — anyone can finish it in under a minute. Clearing
+        <b>10 lines</b> releases the decryption key for
+        <code>recovery-decrypt.key.enc</code>.
+      </p>
+
+      <div class="stats">
+        <div class="stat">
+          <div class="label">Score</div>
+          <div class="value" id="score">0</div>
+        </div>
+        <div class="stat">
+          <div class="label">Level</div>
+          <div class="value" id="level">1</div>
+        </div>
+        <div class="stat">
+          <div class="label">Status</div>
+          <div class="value small" id="status">READY</div>
+        </div>
+      </div>
+
+      <div class="progress-block">
+        <div class="row"><span>Verification progress</span><span><b id="lines">0</b> / 10 lines</span></div>
+        <div class="bar"><i id="progress"></i></div>
+      </div>
+
+      <div class="controls">
+        <div>Controls</div>
+        <div class="keys">
+          <kbd>←</kbd><kbd>→</kbd> move
+          <kbd>↑</kbd> rotate
+          <kbd>↓</kbd> soft drop
+          <kbd>Space</kbd> hard drop
+        </div>
+      </div>
+
+      <div class="actions">
+        <button class="primary" id="claim" type="button">Claim decryption key</button>
+        <button class="secondary" id="newgame" type="button">New challenge</button>
+      </div>
+      <div class="message" id="message"></div>
+    </div>
+  </div>
+
+  <footer>
+    Helix Platform Security · Human Verification Gateway v2.4.1 · session-bound challenge ·
+    all verification attempts are logged
+  </footer>
+</main>
+
+<script>
+(function () {
+  "use strict";
+  const W = 10, H = 20, CELL = 30;
+  const COLORS = [null, "#5eead4", "#fde68a", "#c4b5fd", "#86efac", "#fca5a5", "#93c5fd", "#f9a8d4"];
+  const canvas = document.getElementById("board");
+  const ctx = canvas.getContext("2d");
+  const elScore = document.getElementById("score");
+  const elLevel = document.getElementById("level");
+  const elStatus = document.getElementById("status");
+  const elLines = document.getElementById("lines");
+  const elProgress = document.getElementById("progress");
+  const elMessage = document.getElementById("message");
+  const elOverlay = document.getElementById("overlay");
+  const elOverlayText = document.getElementById("overlay-text");
+  const elPassRate = document.getElementById("passrate");
+
+  let state = null;
+  let gameId = null;
+  let timer = null;
+  let busy = false;
+
+  const API = "/human-verify/api/";
+
+  async function api(path, params) {
+    const qs = new URLSearchParams(params || {}).toString();
+    const res = await fetch(API + path + (qs ? "?" + qs : ""), { cache: "no-store" });
+    let data = null;
+    try { data = await res.json(); } catch (e) { data = { error: "invalid response" }; }
+    return { status: res.status, data: data };
+  }
+
+  function fillCell(x, y, color, cut) {
+    const px = x * CELL, py = y * CELL;
+    const c = cut || 2;
+    ctx.fillStyle = color;
+    ctx.fillRect(px + 1, py + 1, CELL - 2, CELL - 2);
+    ctx.fillStyle = "rgba(255,255,255,.18)";
+    ctx.fillRect(px + 1 + c, py + 1 + c, CELL - 2 - c * 2, 3);
+    ctx.fillStyle = "rgba(0,0,0,.22)";
+    ctx.fillRect(px + 1 + c, py + CELL - 4, CELL - 2 - c * 2, 3);
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, W * CELL, H * CELL);
+    // subtle grid
+    ctx.strokeStyle = "rgba(38,49,73,.55)";
+    ctx.lineWidth = 1;
+    for (let x = 1; x < W; x++) {
+      ctx.beginPath(); ctx.moveTo(x * CELL + .5, 0); ctx.lineTo(x * CELL + .5, H * CELL); ctx.stroke();
+    }
+    for (let y = 1; y < H; y++) {
+      ctx.beginPath(); ctx.moveTo(0, y * CELL + .5); ctx.lineTo(W * CELL, y * CELL + .5); ctx.stroke();
+    }
+    if (!state || !state.board) return;
+    for (let y = 0; y < H; y++) {
+      const row = state.board[y];
+      for (let x = 0; x < W; x++) {
+        const v = row[x];
+        if (v) fillCell(x, y, COLORS[v] || "#94a3b8");
+      }
+    }
+    const cur = state.current;
+    if (cur && cur.kind && cur.cells) {
+      const color = COLORS[cur.kind] || "#94a3b8";
+      for (const cell of cur.cells) {
+        fillCell(cell[0], cell[1], color);
+      }
+    }
+  }
+
+  function updateUI() {
+    if (!state) return;
+    elScore.textContent = String(state.score || 0);
+    elLevel.textContent = String(state.level || 1);
+    if (state.pass_rate) elPassRate.textContent = "Pass rate " + state.pass_rate;
+    elLines.textContent = String(state.lines || 0);
+    const pct = Math.max(0, Math.min(100, ((state.lines || 0) / (state.lines_required || 10)) * 100));
+    elProgress.style.width = pct + "%";
+    if (state.status === "gameover") {
+      elStatus.textContent = "FAILED";
+      elStatus.style.color = "var(--danger)";
+      stopTimer();
+      elOverlayText.textContent = state.message || "So close! A new challenge has been generated.";
+      elOverlay.classList.add("visible");
+    } else {
+      elStatus.textContent = "PLAYING";
+      elStatus.style.color = "var(--accent)";
+      elOverlay.classList.remove("visible");
+    }
+    draw();
+  }
+
+  function showMessage(text) {
+    if (!text) { elMessage.classList.remove("visible"); return; }
+    elMessage.textContent = text;
+    elMessage.classList.add("visible");
+  }
+
+  function stopTimer() {
+    if (timer) { clearInterval(timer); timer = null; }
+  }
+
+  function startTimer() {
+    stopTimer();
+    timer = setInterval(function () { act("tick"); }, 750);
+  }
+
+  async function newGame() {
+    stopTimer();
+    showMessage("");
+    elOverlay.classList.remove("visible");
+    try {
+      const res = await api("session");
+      if (res.status !== 200) { showMessage("Could not start challenge. Try again."); return; }
+      state = res.data;
+      gameId = state.game_id;
+      updateUI();
+      startTimer();
+    } catch (e) {
+      showMessage("Verification gateway unreachable.");
+    }
+  }
+
+  async function act(action) {
+    if (!gameId || busy || !state || state.status !== "playing") return;
+    busy = true;
+    try {
+      const res = await api("action", { game_id: gameId, action: action });
+      if (res.status === 200) {
+        state = res.data;
+        updateUI();
+      }
+    } catch (e) {
+      // Network blip: keep the current board; next tick retries.
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function claim() {
+    if (!gameId) { showMessage("Start a challenge first."); return; }
+    try {
+      const res = await api("claim", { game_id: gameId });
+      const data = res.data || {};
+      showMessage(data.message || "Verification incomplete.");
+    } catch (e) {
+      showMessage("Could not reach the verification gateway.");
+    }
+  }
+
+  document.addEventListener("keydown", function (ev) {
+    const key = ev.key;
+    if (key === "ArrowLeft") { ev.preventDefault(); act("left"); }
+    else if (key === "ArrowRight") { ev.preventDefault(); act("right"); }
+    else if (key === "ArrowUp" || key === "x" || key === "X") { ev.preventDefault(); act("rotate"); }
+    else if (key === "ArrowDown") { ev.preventDefault(); act("soft_drop"); }
+    else if (key === " " || key === "Spacebar") { ev.preventDefault(); act("hard_drop"); }
+  });
+
+  document.getElementById("claim").addEventListener("click", claim);
+  document.getElementById("newgame").addEventListener("click", newGame);
+  document.getElementById("overlay-retry").addEventListener("click", newGame);
+
+  newGame();
+})();
+</script>
+</body>
+</html>

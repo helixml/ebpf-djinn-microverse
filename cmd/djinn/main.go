@@ -523,6 +523,9 @@ func serveUntilSignal(srv *microverse.Server, portal *bpfctl.Portal, opts serveO
 		srv.Metrics.SetOnSessionEnd(func(microverse.SessionSnapshot) {
 			uploader.Trigger()
 		})
+		srv.Metrics.SetOnTetrisActivity(func() {
+			uploader.Trigger()
+		})
 		go func() {
 			defer close(uploadDone)
 			uploader.Start(uploadCtx)
