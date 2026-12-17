@@ -870,3 +870,57 @@ func TestLeaderboardEntryFilter(t *testing.T) {
 		})
 	}
 }
+
+func TestLeaderboardDefaultSortByCommands(t *testing.T) {
+	app, handler := newTestServer(t, config{})
+	now := time.Now().UTC()
+	report := telemetryReport{
+		NodeID: "test",
+		SentAt: now,
+		Metrics: metricsSnapshot{
+			RecentSessions: []sessionSnapshot{
+				{
+					ID:              1,
+					Source:          "ssh",
+					RemoteIP:        "198.51.100.10",
+					StartedAt:       now.Add(-2 * time.Hour),
+					EndedAt:         now,
+					DurationSeconds: 7200,
+					Commands:        5,
+				},
+				{
+					ID:              2,
+					Source:          "jupyter-kernel",
+					RemoteIP:        "198.51.100.20",
+					StartedAt:       now.Add(-5 * time.Minute),
+					EndedAt:         now,
+					DurationSeconds: 30,
+					Commands:        500,
+				},
+			},
+		},
+	}
+	if _, err := ingestReport(t.Context(), app, config{}, nil, "", report, now); err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/djinn/leaderboard", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("leaderboard failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var lb leaderboardResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &lb); err != nil {
+		t.Fatal(err)
+	}
+	if qp := parseLeaderboardQuery(req, now); qp.SortBy != "commands" {
+		t.Fatalf("expected default sort=commands, got %q", qp.SortBy)
+	}
+	if len(lb.Agents) != 2 || lb.Agents[0].CommandsTotal != 500 || lb.Agents[1].CommandsTotal != 5 {
+		t.Fatalf("expected agents sorted by commands desc, got %+v", lb.Agents)
+	}
+	if len(lb.Sessions) != 2 || lb.Sessions[0].Commands != 500 || lb.Sessions[1].Commands != 5 {
+		t.Fatalf("expected sessions sorted by commands desc, got %+v", lb.Sessions)
+	}
+}

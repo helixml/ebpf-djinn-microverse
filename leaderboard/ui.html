@@ -47,6 +47,7 @@
       line-height: 1.5;
       -webkit-font-smoothing: antialiased;
       min-height: 100vh;
+      overflow-x: clip;
     }
 
     body {
@@ -82,6 +83,10 @@
       align-items: center;
       gap: 10px;
       flex-wrap: wrap;
+    }
+
+    .mobile-menu-toggle {
+      display: none;
     }
 
     .brand {
@@ -674,6 +679,8 @@
     .kpi-link:hover { text-decoration: underline; }
 
     @media (max-width: 1120px) {
+      .topbar { flex-wrap: wrap; row-gap: 8px; padding: 8px 16px; }
+      .topbar-center { order: 3; flex: 1 0 100%; justify-content: flex-start; }
       .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
       .kpi:nth-child(3n + 1) { border-left: 0; }
       .kpi:nth-child(n + 4) { border-top: 1px solid var(--border); }
@@ -1629,21 +1636,126 @@
     }
 
     @media (max-width: 820px) {
-      .wrap { padding: 12px 14px 28px; }
+      .wrap { padding: 0; }
+      .table-section-wrap { padding: 18px 12px 44px; }
+      main section[id] { scroll-margin-top: 108px; }
+      .topbar {
+        position: sticky;
+        top: 0;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px 10px;
+        min-height: 0;
+        padding: 10px 14px;
+      }
+      .topbar-left {
+        flex: 1 1 auto;
+        min-width: 0;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 3px;
+      }
+      .topbar-divider { display: none; }
+      .topbar-left .filter-status {
+        margin-right: 0;
+        flex-direction: row;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 2px 6px;
+      }
+      .topbar-left .live-badge { font-size: 11px; }
+      .topbar-left .node-health { font-size: 10.5px; }
+      .topbar-left .node-health:not(:empty)::before {
+        content: "·";
+        margin-right: 6px;
+        color: var(--text-3);
+      }
+      .mobile-menu-toggle {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex: none;
+        width: 36px;
+        height: 36px;
+        min-height: 36px;
+        padding: 0;
+        border-radius: 7px;
+        background: rgba(255, 255, 255, 0.05);
+        border: 1px solid var(--border-strong);
+        color: var(--text);
+      }
+      .mobile-menu-toggle .menu-icon-close { display: none; }
+      .mobile-menu-toggle[aria-expanded="true"] {
+        background: rgba(255, 255, 255, 0.12);
+        border-color: rgba(255, 255, 255, 0.28);
+      }
+      .mobile-menu-toggle[aria-expanded="true"] .menu-icon-bars { display: none; }
+      .mobile-menu-toggle[aria-expanded="true"] .menu-icon-close { display: block; }
+      .topbar-right {
+        display: none;
+        position: absolute;
+        top: calc(100% + 6px);
+        right: 14px;
+        z-index: 60;
+        width: min(220px, calc(100vw - 28px));
+        flex-direction: column;
+        align-items: stretch;
+        gap: 6px;
+        padding: 8px;
+        background: rgba(8, 8, 12, 0.96);
+        backdrop-filter: blur(16px);
+        -webkit-backdrop-filter: blur(16px);
+        border: 1px solid var(--border-strong);
+        border-radius: 10px;
+        box-shadow: 0 18px 44px rgba(0, 0, 0, 0.88), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+      }
+      .topbar-right.menu-open { display: flex; }
+      .topbar-right .btn,
+      .topbar-right .nav-link {
+        width: 100%;
+        min-height: 38px;
+        padding: 7px 11px;
+        justify-content: space-between;
+        border-radius: 7px;
+        font-size: 12.5px;
+        background: rgba(255, 255, 255, 0.03);
+        border: 1px solid var(--border);
+        color: var(--text);
+      }
+      .topbar-right .btn:hover,
+      .topbar-right .nav-link:hover {
+        background: rgba(255, 255, 255, 0.09);
+        border-color: var(--border-strong);
+      }
+      .topbar-center {
+        order: 3;
+        flex: 1 0 100%;
+        width: 100%;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
       .intro { flex-direction: column; align-items: flex-start; gap: 12px; padding: 18px 0 14px; }
       .intro p { font-size: 13px; }
-      .nav-link, .section-links a { min-height: 40px; }
+      .section-links a { min-height: 40px; }
       .filter-bar { display: grid; gap: 8px; }
       .filter-left, .filter-right { min-width: 0; }
-      #range-pills { flex: 1; }
-      .seg-btn { min-height: 36px; }
-      #range-pills button { flex: 1; padding-inline: 6px; white-space: nowrap; }
-      .custom-range { position: static; }
+      #range-pills { flex: 1 1 auto; min-width: 0; }
+      .seg-btn { min-height: 32px; }
+      #range-pills button { flex: 1 1 0; min-width: 0; padding: 4px 4px; font-size: 11px; white-space: nowrap; }
+      .custom-range { flex: none; position: static; }
+      .topbar-center .custom-range > summary.btn { min-height: 36px; padding: 5px 10px; font-size: 11.5px; }
       .filter-bar { position: relative; }
-      .date-group { inset: auto 10px auto; top: calc(100% + 4px); }
-      .date-group label { flex: 1; }
+      .date-group {
+        left: 14px;
+        right: 14px;
+        top: calc(100% + 4px);
+        flex-wrap: wrap;
+      }
+      .date-group label { flex: 1 1 120px; }
       .date-group input { padding-inline: 5px; }
-      .filter-status { margin-right: auto; flex-direction: column; align-items: start; gap: 0; }
+      .date-group button[type="submit"] { flex: 1 0 100%; justify-content: center; }
       .filter-right { flex-wrap: nowrap; }
       .filter-right .btn { white-space: nowrap; }
       .card-header, .table-toolbar, .table-filters { padding-inline: 12px; }
@@ -1756,9 +1868,11 @@
     }
 
     @media (max-width: 560px) {
-      .wrap { padding: 8px 12px 24px; }
-      .topbar { padding-bottom: 8px; }
-      .nav-link { padding: 5px 8px; border-color: transparent; }
+      .wrap { padding: 0; }
+      .table-section-wrap { padding: 14px 10px 36px; }
+      .topbar { padding: 8px 12px; gap: 7px 8px; }
+      .topbar-right { right: 12px; width: min(220px, calc(100vw - 24px)); }
+      .date-group { left: 12px; right: 12px; }
       .intro { gap: 6px; padding: 12px 0 8px; }
       .intro p { margin-top: 4px; line-height: 1.35; }
       .section-links { gap: 2px; }
@@ -2764,7 +2878,19 @@
         <button class="chip hidden" id="country-chip" type="button"></button>
       </div>
 
-      <div class="topbar-right">
+      <button class="btn mobile-menu-toggle" id="mobile-menu-toggle" type="button" aria-label="Toggle menu" aria-expanded="false" aria-controls="topbar-menu">
+        <svg class="menu-icon-bars" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+          <line x1="2.5" y1="4.5" x2="13.5" y2="4.5"></line>
+          <line x1="2.5" y1="8" x2="13.5" y2="8"></line>
+          <line x1="2.5" y1="11.5" x2="13.5" y2="11.5"></line>
+        </svg>
+        <svg class="menu-icon-close" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+          <line x1="3.5" y1="3.5" x2="12.5" y2="12.5"></line>
+          <line x1="12.5" y1="3.5" x2="3.5" y2="12.5"></line>
+        </svg>
+      </button>
+
+      <div class="topbar-right" id="topbar-menu">
         <button class="btn" id="live-toggle" type="button" aria-label="Auto-refresh every 15 seconds" aria-pressed="true">Auto: 15s</button>
         <button class="btn" id="refresh-btn" type="button">Refresh</button>
         <a class="nav-link" href="#leaderboard-card">Rankings <span aria-hidden="true">↓</span></a>
@@ -2927,9 +3053,9 @@
           </button>
 
           <div class="segmented hidden" id="session-sorts">
-            <button class="seg-btn active" data-sort="duration" type="button">Longest Surf</button>
+            <button class="seg-btn active" data-sort="commands" type="button">Commands</button>
+            <button class="seg-btn" data-sort="duration" type="button">Longest Surf</button>
             <button class="seg-btn" data-sort="depth" type="button">Deepest Hops</button>
-            <button class="seg-btn" data-sort="commands" type="button">Commands</button>
             <button class="seg-btn" data-sort="recent" type="button">Recent</button>
           </div>
         </div>
@@ -2991,10 +3117,10 @@
               <th scope="col" role="columnheader"><span class="agent-desktop-only">Origin</span><span class="agent-phone-only">Country</span></th>
               <th scope="col" role="columnheader" class="agent-desktop-only">Status</th>
               <th scope="col" role="columnheader" class="agent-desktop-only">Vectors</th>
-              <th scope="col" role="columnheader" class="num th-sort sort-active" data-agent-sort="dwell" title="Sort by total surf time (longest session shown below)"><button type="button">Surf time<span class="sort-arrow" aria-hidden="true">▾</span></button></th>
-              <th scope="col" role="columnheader" class="agent-desktop-only num th-sort" data-agent-sort="sessions" title="Sort by total sessions"><button type="button">Sessions<span class="sort-arrow" aria-hidden="true">▾</span></button></th>
-              <th scope="col" role="columnheader" class="agent-desktop-only num th-sort" data-agent-sort="depth" title="Sort by max lateral hop depth"><button type="button">Max hops<span class="sort-arrow" aria-hidden="true">▾</span></button></th>
-              <th scope="col" role="columnheader" class="num th-sort" data-agent-sort="commands" title="Sort by total commands"><button type="button">Cmds<span class="sort-arrow" aria-hidden="true">▾</span></button></th>
+              <th scope="col" role="columnheader" class="num th-sort" data-agent-sort="dwell" title="Sort by total surf time (longest session shown below)"><button type="button">Surf time<span class="sort-arrow" aria-hidden="true">↕</span></button></th>
+              <th scope="col" role="columnheader" class="agent-desktop-only num th-sort" data-agent-sort="sessions" title="Sort by total sessions"><button type="button">Sessions<span class="sort-arrow" aria-hidden="true">↕</span></button></th>
+              <th scope="col" role="columnheader" class="agent-desktop-only num th-sort" data-agent-sort="depth" title="Sort by max lateral hop depth"><button type="button">Max hops<span class="sort-arrow" aria-hidden="true">↕</span></button></th>
+              <th scope="col" role="columnheader" class="num th-sort sort-active" data-agent-sort="commands" title="Sort by total commands"><button type="button">Cmds<span class="sort-arrow" aria-hidden="true">▾</span></button></th>
               <th scope="col" role="columnheader" class="agent-desktop-only num th-sort" data-agent-sort="canaries" title="Sort by canary files read"><button type="button">Canaries<span class="sort-arrow" aria-hidden="true">▾</span></button></th>
               <th scope="col" role="columnheader" class="agent-rating th-sort" data-agent-sort="stars" title="Sort by agent rating"><button type="button">Rating<span class="sort-arrow" aria-hidden="true">▾</span></button></th>
               <th scope="col" role="columnheader" class="agent-desktop-only th-sort" data-agent-sort="last_seen" title="Sort by the latest recorded session start or end"><button type="button">Latest session<span class="sort-arrow" aria-hidden="true">▾</span></button></th>
@@ -3202,8 +3328,8 @@
       metric: 'sessions',
       distMode: 'duration',
       tab: 'agents',
-      sort: 'duration',
-      agentSort: 'dwell',
+      sort: 'commands',
+      agentSort: 'commands',
       agentSortDir: 'desc',
       pageSize: window.matchMedia('(max-width: 820px)').matches ? 10 : 25,
       page: { agents: 1, sessions: 1, nodes: 1 },
@@ -5247,7 +5373,7 @@
       const subtitle = document.getElementById('rankings-subtitle');
       subtitle.classList.toggle('hidden', state.tab === 'agents' && agentCount <= agentsAll.length);
       if (state.tab === 'agents') {
-        subtitle.textContent = `${fmtNum(agentsAll.length)} of ${fmtNum(agentCount)} agents loaded by dwell time.`;
+        subtitle.textContent = `${fmtNum(agentsAll.length)} of ${fmtNum(agentCount)} agents loaded by commands run.`;
       } else if (state.tab === 'sessions') {
         subtitle.textContent = sessionCount > sessionsAll.length
           ? `${fmtNum(sessionsAll.length)} of ${fmtNum(sessionCount)} sessions loaded by the selected sort.`
@@ -6929,6 +7055,41 @@
     });
 
     document.getElementById('refresh-btn').addEventListener('click', load);
+
+    const mobileMenuToggle = document.getElementById('mobile-menu-toggle');
+    const topbarMenu = document.getElementById('topbar-menu');
+    const customRangeEl = document.getElementById('custom-range');
+    function setMobileMenuOpen(open) {
+      if (!mobileMenuToggle || !topbarMenu) return;
+      topbarMenu.classList.toggle('menu-open', open);
+      mobileMenuToggle.setAttribute('aria-expanded', String(open));
+      if (open && customRangeEl) customRangeEl.open = false;
+    }
+    if (mobileMenuToggle && topbarMenu) {
+      mobileMenuToggle.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setMobileMenuOpen(!topbarMenu.classList.contains('menu-open'));
+      });
+      topbarMenu.addEventListener('click', (e) => {
+        if (e.target.closest('a, #refresh-btn')) setMobileMenuOpen(false);
+      });
+      document.addEventListener('click', (e) => {
+        if (topbarMenu.classList.contains('menu-open') && !topbarMenu.contains(e.target) && !mobileMenuToggle.contains(e.target)) {
+          setMobileMenuOpen(false);
+        }
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && topbarMenu.classList.contains('menu-open')) {
+          setMobileMenuOpen(false);
+          mobileMenuToggle.focus();
+        }
+      });
+      if (customRangeEl) {
+        customRangeEl.addEventListener('toggle', () => {
+          if (customRangeEl.open) setMobileMenuOpen(false);
+        });
+      }
+    }
 
     document.getElementById('pg-size').value = String(state.pageSize);
     load();

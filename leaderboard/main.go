@@ -731,7 +731,7 @@ func parseLeaderboardQuery(req *http.Request, now time.Time) queryParams {
 	q := req.URL.Query()
 	sortBy := strings.ToLower(strings.TrimSpace(q.Get("sort")))
 	if sortBy == "" {
-		sortBy = "duration"
+		sortBy = "commands"
 	}
 	limit := 100
 	if raw := strings.ToLower(strings.TrimSpace(q.Get("limit"))); raw != "" {
@@ -1568,13 +1568,13 @@ func buildLeaderboard(app core.App, qp queryParams, now time.Time, fullIPs bool)
 		agents = append(agents, ag.entry)
 	}
 	sort.Slice(agents, func(i, j int) bool {
+		if agents[i].CommandsTotal != agents[j].CommandsTotal {
+			return agents[i].CommandsTotal > agents[j].CommandsTotal
+		}
 		if agents[i].TotalDwellSeconds != agents[j].TotalDwellSeconds {
 			return agents[i].TotalDwellSeconds > agents[j].TotalDwellSeconds
 		}
-		if agents[i].SessionsTotal != agents[j].SessionsTotal {
-			return agents[i].SessionsTotal > agents[j].SessionsTotal
-		}
-		return agents[i].CommandsTotal > agents[j].CommandsTotal
+		return agents[i].SessionsTotal > agents[j].SessionsTotal
 	})
 	matchingAgents, matchingSessions := len(agents), len(sessions)
 	agentsLimit := qp.AgentsLimit
