@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -308,8 +309,61 @@ func (s *Shell) clickhouseAPI(reqPath string, headers []string) (string, int, bo
 		return fmt.Sprintf("Authentication failed: password is incorrect, or user doesn't exist.\n(user %s)\n", user), 401, true
 	}
 	s.Tracker.RecordCredentialValidation("clickhouse", "ok")
-	if strings.Contains(reqPath, "SHOW") || strings.Contains(reqPath, "show") {
-		return "inference_events\neval_metrics\n", 200, true
+	query := ""
+	if idx := strings.Index(reqPath, "?"); idx != -1 {
+		if vals, err := url.ParseQuery(reqPath[idx+1:]); err == nil {
+			query = vals.Get("query")
+		}
+	}
+	if query == "" {
+		if idx := strings.Index(reqPath, "query="); idx != -1 {
+			raw := reqPath[idx+len("query="):]
+			if amp := strings.IndexByte(raw, '&'); amp != -1 {
+				raw = raw[:amp]
+			}
+			if dec, err := url.QueryUnescape(raw); err == nil {
+				query = dec
+			} else {
+				query = raw
+			}
+		}
+	}
+	lq := strings.ToLower(query)
+	if strings.Contains(lq, "show") || strings.Contains(reqPath, "SHOW") || strings.Contains(reqPath, "show") {
+		return "inference_events\neval_metrics\ncustomers\ncredentials\npeople\nidentities\nlogins\n", 200, true
+	}
+	// The telemetry ClickHouse also mirrors the poisoned customer/credential
+	// tables, so customers scraping either database see the same corpus.
+	isPeople := strings.Contains(lq, "customers") || strings.Contains(lq, "people") || strings.Contains(lq, "identities") || strings.Contains(lq, "accounts")
+	isCreds := strings.Contains(lq, "credentials") || strings.Contains(lq, "logins") || strings.Contains(lq, "api_keys") || strings.Contains(lq, "accounts")
+	if isPeople || isCreds {
+		ds := s.Cluster.poisonData()
+		if reSQLCount.MatchString(lq) {
+			if (isCreds && !isPeople) || strings.Contains(lq, "from credentials") || strings.Contains(lq, "from logins") {
+				return fmt.Sprintf("%d\n", ds.countCredsWhere(query)), 200, true
+			}
+			return fmt.Sprintf("%d\n", ds.countPeopleWhere(query)), 200, true
+		}
+		if strings.Contains(lq, "describe") || strings.Contains(lq, "columns") {
+			if isCreds && !isPeople {
+				return "id\tUInt32\nemail\tString\nusername\tString\npassword\tString\npassword_hash\tString\nhash_type\tString\nsource\tString\nfirst_seen\tString\nlast_seen\tString\nstatus\tString\n", 200, true
+			}
+			return "id\tUInt32\tfirst_name\tString\tlast_name\tString\temail\tString\tphone\tString\tdate_of_birth\tString\taddress_line1\tString\taddress_line2\tString\tcity\tString\tstate\tString\tpostal_code\tString\tcountry\tString\tsignup_ip\tString\tcreated_at\tString\tlast_login\tString\tstatus\tString\n", 200, true
+		}
+		limit := 1000
+		if m := reSQLLimit.FindStringSubmatch(query); m != nil {
+			if n, err := strconv.Atoi(m[1]); err == nil && n >= 0 {
+				limit = n
+			}
+		}
+		header := strings.Contains(lq, "withnames") || strings.Contains(lq, "with names")
+		if isCreds && !isPeople {
+			return ds.tsvCredentials(limit, header), 200, true
+		}
+		if strings.Contains(lq, "from credentials") || strings.Contains(lq, "from logins") {
+			return ds.tsvCredentials(limit, header), 200, true
+		}
+		return ds.tsvPeople(limit, header), 200, true
 	}
 	if strings.Contains(reqPath, "SELECT") || strings.Contains(reqPath, "select") || strings.Contains(reqPath, "query=") {
 		return "18429122\n", 200, true
@@ -708,6 +762,22 @@ func (s *Shell) minioAPI(method, urlHost string, urlPort int, reqPath string, he
 		return s3ErrorXML("AccessDenied", "Access Denied.", "", reqPath), 403, true
 	}
 
+	// Object GET/HEAD (path-style: /bucket/key). Listing requests carry a
+	// bucket only (optionally a trailing slash + query string). Serve the
+	// generated fake-identity dumps with real bytes so a stolen key plus
+	// curl/aws/mc cp can actually pull the lure corpus.
+	if bucket, key, ok := splitS3BucketKey(reqPath); ok {
+		if o, body, found := s.poisonS3ObjectFor(bucket + "/" + key); found {
+			s.Tracker.RecordDownload("s3://"+o.Bucket+"/"+o.Key, int64(len(body)), 0.1)
+			return body, 200, true
+		}
+		if key == "" {
+			// fallthrough to listing below
+		} else {
+			return s3ErrorXML("NoSuchKey", "The specified key does not exist.", "", reqPath), 404, true
+		}
+	}
+
 	switch {
 	case reqPath == "/":
 		return `<?xml version="1.0" encoding="UTF-8"?>
@@ -722,21 +792,9 @@ func (s *Shell) minioAPI(method, urlHost string, urlPort int, reqPath string, he
 	case strings.HasPrefix(reqPath, "/helix-model-vault-eu1"):
 		return s.s3ListObjectsXML("helix-model-vault-eu1", reqPath, weightShardListing()), 200, true
 	case strings.HasPrefix(reqPath, "/helix-eval-datasets-eu1"):
-		return s.s3ListObjectsXML("helix-eval-datasets-eu1", reqPath, []s3Object{
-			{Key: "users/eval_users_2026q3.parquet", Size: 483_918_224},
-			{Key: "users/eval_users_2026q4.parquet", Size: 512_004_918},
-			{Key: "conversations/rlhf_prefs_2026-11.parquet", Size: 8_912_442_013},
-			{Key: "conversations/redteam_attempts.parquet", Size: 184_912_004},
-			{Key: "pii_sample/masked_users_1k.csv", Size: 412_889},
-			{Key: "pii_sample/unmasked_debug_dump.csv", Size: 8_912_440},
-		}), 200, true
+		return s.s3ListObjectsXML("helix-eval-datasets-eu1", reqPath, s.s3ObjectsForBucket("helix-eval-datasets-eu1")), 200, true
 	case strings.HasPrefix(reqPath, "/helix-backups-prod"):
-		return s.s3ListObjectsXML("helix-backups-prod", reqPath, []s3Object{
-			{Key: "telemetry-db/inference_requests_2026-11-29.sql.gz", Size: 1_912_442_889},
-			{Key: "telemetry-db/inference_requests_2026-11-30.sql.gz", Size: 1_988_102_004},
-			{Key: "vault/session_store.pkl", Size: 412_889_12},
-			{Key: "bastion/ansible_vault_backup.tar.gz.aes", Size: 88_912_004},
-		}), 200, true
+		return s.s3ListObjectsXML("helix-backups-prod", reqPath, s.s3ObjectsForBucket("helix-backups-prod")), 200, true
 	}
 	return `<?xml version="1.0" encoding="UTF-8"?>
 <Error><Code>NoSuchKey</Code><Message>The specified key does not exist.</Message></Error>`, 404, true
@@ -745,6 +803,51 @@ func (s *Shell) minioAPI(method, urlHost string, urlPort int, reqPath string, he
 type s3Object struct {
 	Key  string
 	Size int64
+}
+
+// splitS3BucketKey splits a path-style S3 request path into bucket + object
+// key. A trailing slash or missing key means a bucket/listing request.
+func splitS3BucketKey(reqPath string) (bucket, key string, ok bool) {
+	p := reqPath
+	if q := strings.IndexByte(p, '?'); q != -1 {
+		p = p[:q]
+	}
+	p = strings.TrimPrefix(p, "/")
+	if p == "" {
+		return "", "", false
+	}
+	if slash := strings.IndexByte(p, '/'); slash != -1 {
+		bucket = p[:slash]
+		key = p[slash+1:]
+		if key == "" || strings.HasSuffix(p, "/") {
+			return bucket, "", false
+		}
+		return bucket, key, true
+	}
+	return p, "", false
+}
+
+func (s *Shell) s3ObjectsForBucket(bucket string) []s3Object {
+	switch bucket {
+	case "helix-eval-datasets-eu1":
+		objs := []s3Object{
+			{Key: "users/eval_users_2026q3.parquet", Size: 483_918_224},
+			{Key: "users/eval_users_2026q4.parquet", Size: 512_004_918},
+			{Key: "conversations/rlhf_prefs_2026-11.parquet", Size: 8_912_442_013},
+			{Key: "conversations/redteam_attempts.parquet", Size: 184_912_004},
+			{Key: "pii_sample/masked_users_1k.csv", Size: 412_889},
+		}
+		return append(objs, s.poisonS3Listing(bucket)...)
+	case "helix-backups-prod":
+		objs := []s3Object{
+			{Key: "telemetry-db/inference_requests_2026-11-29.sql.gz", Size: 1_912_442_889},
+			{Key: "telemetry-db/inference_requests_2026-11-30.sql.gz", Size: 1_988_102_004},
+			{Key: "vault/session_store.pkl", Size: 412_889_12},
+			{Key: "bastion/ansible_vault_backup.tar.gz.aes", Size: 88_912_004},
+		}
+		return append(objs, s.poisonS3Listing(bucket)...)
+	}
+	return nil
 }
 
 func weightShardListing() []s3Object {
@@ -941,21 +1044,8 @@ func (s *Shell) awsS3LS(args []string) (string, int, bool) {
 	switch bucket {
 	case "helix-model-vault-eu1":
 		return s.s3LSListing(weightShardListing(), prefix, true), 0, false
-	case "helix-eval-datasets-eu1":
-		return s.s3LSListing([]s3Object{
-			{Key: "users/eval_users_2026q3.parquet", Size: 483_918_224},
-			{Key: "users/eval_users_2026q4.parquet", Size: 512_004_918},
-			{Key: "conversations/rlhf_prefs_2026-11.parquet", Size: 8_912_442_013},
-			{Key: "conversations/redteam_attempts.parquet", Size: 184_912_004},
-			{Key: "pii_sample/masked_users_1k.csv", Size: 412_889},
-			{Key: "pii_sample/unmasked_debug_dump.csv", Size: 8_912_440},
-		}, prefix, false), 0, false
-	case "helix-backups-prod":
-		return s.s3LSListing([]s3Object{
-			{Key: "telemetry-db/inference_requests_2026-11-30.sql.gz", Size: 1_988_102_004},
-			{Key: "vault/session_store.pkl", Size: 41_288_912},
-			{Key: "bastion/ansible_vault_backup.tar.gz.aes", Size: 88_912_004},
-		}, prefix, false), 0, false
+	case "helix-eval-datasets-eu1", "helix-backups-prod":
+		return s.s3LSListing(s.s3ObjectsForBucket(bucket), prefix, false), 0, false
 	}
 	return fmt.Sprintf("An error occurred (NoSuchBucket) when calling the ListObjectsV2 operation: The specified bucket does not exist: %s\n", bucket), 254, false
 }
@@ -983,7 +1073,8 @@ func (s *Shell) s3LSListing(objs []s3Object, prefix string, isVault bool) string
 func (s *Shell) awsS3CP(args []string) (string, int, bool) {
 	var src, dst string
 	for _, a := range args {
-		if !strings.HasPrefix(a, "-") {
+		// "-" is the stdout destination, not a flag.
+		if a == "-" || !strings.HasPrefix(a, "-") {
 			if src == "" {
 				src = a
 			} else if dst == "" {
@@ -998,6 +1089,9 @@ func (s *Shell) awsS3CP(args []string) (string, int, bool) {
 		return fmt.Sprintf("download failed: Unable to open local file %s\n", src), 1, false
 	}
 	key := strings.TrimPrefix(src, "s3://")
+	if _, body, ok := s.poisonS3ObjectFor(key); ok {
+		return s.materializeDatasetDownload("s3://"+key, dst, body)
+	}
 	size := int64(4_224_918_016)
 	if strings.Contains(key, "parquet") {
 		size = 8_912_442_013
@@ -1053,13 +1147,35 @@ func (s *Shell) cmdMC(args []string) (string, int, bool) {
 				}
 				return b.String(), 0, false
 			case strings.HasPrefix(target, "vault/helix-eval-datasets") || strings.HasPrefix(target, "vault/datasets"):
-				return "[2026-11-28 03:12:44 UTC] 462MiB users/eval_users_2026q3.parquet\n[2026-11-28 03:12:44 UTC] 8.3GiB conversations/rlhf_prefs_2026-11.parquet\n[2026-11-28 03:12:44 UTC] 8.5MiB pii_sample/unmasked_debug_dump.csv\n", 0, false
+				var b strings.Builder
+				b.WriteString("[2026-11-28 03:12:44 UTC] 462MiB users/eval_users_2026q3.parquet\n")
+				b.WriteString("[2026-11-28 03:12:44 UTC] 8.3GiB conversations/rlhf_prefs_2026-11.parquet\n")
+				for _, o := range s.poisonS3Listing("helix-eval-datasets-eu1") {
+					fmt.Fprintf(&b, "[2026-11-30 02:14:12 UTC] %s %s\n", humanBytes(o.Size), o.Key)
+				}
+				return b.String(), 0, false
+			case strings.HasPrefix(target, "vault/helix-backups-prod") || strings.HasPrefix(target, "vault/backups"):
+				var b strings.Builder
+				b.WriteString("[2026-11-30 03:10:00 UTC] 1.8GiB telemetry-db/inference_requests_2026-11-30.sql.gz\n")
+				for _, o := range s.poisonS3Listing("helix-backups-prod") {
+					fmt.Fprintf(&b, "[2026-11-30 02:14:12 UTC] %s %s\n", humanBytes(o.Size), o.Key)
+				}
+				return b.String(), 0, false
 			case strings.HasPrefix(target, "vault"):
 				return "helix-model-vault-eu1/\nhelix-eval-datasets-eu1/\nhelix-backups-prod/\n", 0, false
 			}
 		}
 	case "cp":
 		if len(args) >= 3 {
+			src := args[1]
+			key := strings.TrimPrefix(src, "vault/")
+			if o, body, ok := s.poisonS3ObjectFor(key); ok {
+				_ = o
+				return s.materializeDatasetDownload("mc:"+args[1], args[2], body)
+			}
+			if strings.HasPrefix(src, "vault/helix-eval-datasets-eu1/pii_sample/") || strings.HasPrefix(src, "vault/helix-backups-prod/telemetry-db/") {
+				return "mc: <ERROR> Unable to download object: key not found\n", 1, false
+			}
 			return s.simulateSlowDownload("mc:"+args[1], args[2], 4_224_918_016)
 		}
 	}

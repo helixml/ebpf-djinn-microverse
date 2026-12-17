@@ -142,6 +142,24 @@ type Cluster struct {
 	slurmMu     mutexLike
 	slurmJobs   []*slurmJob
 	slurmNextID int
+
+	// Fake customer / credential corpus (poison.go), generated lazily once
+	// per attacker world and shared by all hosts in the cluster.
+	poisonOnce sync.Once
+	poison     *poisonDataset
+}
+
+// poisonData returns the attacker world's fake identity/credential corpus,
+// generating it on first use (fast: at most ~25k records).
+func (c *Cluster) poisonData() *poisonDataset {
+	c.poisonOnce.Do(func() {
+		key := c.worldKey
+		if key == "" {
+			key = c.entryHostname
+		}
+		c.poison = poisonDatasetFor(key)
+	})
+	return c.poison
 }
 
 // LockCommands serializes world-mutating work for this attacker's world.
@@ -167,6 +185,7 @@ func NewCluster(entryHostname string) *Cluster {
 		VFS:  NewVFSForHost(entrySpec),
 	}
 	entryHost.VFS.entryHostname = entrySpec.Hostname
+	entryHost.VFS.poisonShared = c.poisonData
 	c.hosts[entrySpec.IP] = entryHost
 	c.order = append(c.order, entrySpec.IP)
 	c.knownHosts[entrySpec.IP] = true
@@ -450,6 +469,7 @@ func (c *Cluster) GetOrCreateHost(spec *HostSpec) *HostState {
 		Spec: spec,
 		VFS:  NewVFSForHost(spec),
 	}
+	hs.VFS.poisonShared = c.poisonData
 	c.hosts[spec.IP] = hs
 	c.order = append(c.order, spec.IP)
 	return hs
